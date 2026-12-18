@@ -55,6 +55,8 @@ export type Node = {
   auto?: boolean;
   error?: string;
   stopped?: boolean;
+  /** assistant: still being written, or cut off because Cruz closed mid-reply (saved progress shows). */
+  interrupted?: boolean;
   usage?: { prompt: number; completion: number };
   ms?: number;
 };

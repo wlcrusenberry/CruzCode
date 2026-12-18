@@ -51,6 +51,7 @@ export type Node = {
   auto?: boolean;
   error?: string;
   stopped?: boolean;
+  interrupted?: boolean;
   usage?: { prompt: number; completion: number };
   ms?: number;
 };

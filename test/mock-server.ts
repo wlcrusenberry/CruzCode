@@ -2,7 +2,7 @@
 import http from 'node:http';
 
 type Reply = { text?: string; think?: string; calls?: { name: string; args: any }[] };
-export type MockOpts = { rejectTools?: boolean; key?: string; script: (msgs: any[], promptMode: boolean) => Reply };
+export type MockOpts = { rejectTools?: boolean; key?: string; /** ms between streamed chunks */ delayMs?: number; script: (msgs: any[], promptMode: boolean) => Reply };
 
 export function startMock(opts: MockOpts): Promise<{ url: string; requests: any[]; close: () => void }> {
   const requests: any[] = [];
@@ -36,7 +36,10 @@ export function startMock(opts: MockOpts): Promise<{ url: string; requests: any[
       let text = r.text ?? '';
       if (promptMode && r.calls) text += r.calls.map((c) => `\n<tool_call>\n${JSON.stringify({ name: c.name, arguments: c.args })}\n</tool_call>`).join('');
       // stream in small pieces, splitting tags across chunks on purpose
-      for (let i = 0; i < text.length; i += 7) send({ choices: [{ delta: { content: text.slice(i, i + 7) } }] });
+      for (let i = 0; i < text.length; i += 7) {
+        send({ choices: [{ delta: { content: text.slice(i, i + 7) } }] });
+        if (opts.delayMs) await new Promise((r) => setTimeout(r, opts.delayMs));
+      }
       if (!promptMode && r.calls) {
         r.calls.forEach((c, idx) => {
           const args = JSON.stringify(c.args);

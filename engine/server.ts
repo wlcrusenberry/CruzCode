@@ -57,6 +57,9 @@ type Run = { convId: string; nodeId: string; agent: Agent; blocks: Block[]; star
 
 // ---------- native dialogs: through the app (Tauri) when there is one, else AppleScript ----------
 
+/** How often a streaming reply is saved to disk. */
+const CHECKPOINT_MS = Number(process.env.CRUZ_CHECKPOINT_MS) || 3000;
+
 /** The model value that means: pick the best model for each message. */
 const AUTO = '@auto';
 
@@ -481,7 +484,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       if (!Object.values(c.nodes).some((n) => n.role === 'assistant')) c.title = titleFrom(text || atts[0]?.name || 'New chat');
     }
     if (b.auto) userNode.auto = true;
-    const asst: Node = { id: store.newId('n'), parent: userNode.id, role: 'assistant', createdAt: Date.now(), content: '', blocks: [], model: provider.model, route: routed?.reason };
+    const asst: Node = { id: store.newId('n'), parent: userNode.id, role: 'assistant', createdAt: Date.now(), content: '', blocks: [], model: provider.model, route: routed?.reason, interrupted: true };
     c.nodes[asst.id] = asst;
     c.current = asst.id;
     if (!routed) c.model = provider.model;
@@ -495,6 +498,24 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     const u0 = { ...agent.usage };
     let baseLen = agent.messages.length;
     let comp = agent.compactions;
+    // save the reply as it streams, so a crash, quit or power cut keeps everything written so far
+    let lastSaved = '';
+    const checkpoint = () => {
+      try {
+        const blocks = finishBlocks(structuredClone(run.blocks));
+        const sig = JSON.stringify(blocks).length + ':' + agent.messages.length;
+        if (sig === lastSaved) return;
+        lastSaved = sig;
+        const snap: Node = { ...asst, blocks, content: blocksText(blocks), interrupted: true, ms: Date.now() - run.startedAt };
+        if (agent.compactions === comp && agent.messages.length >= baseLen) snap.llm = structuredClone(agent.messages.slice(baseLen));
+        const fresh = store.getConversation(c.id) ?? c;
+        fresh.nodes[asst.id] = snap;
+        store.saveConversation(fresh, false);
+      } catch (e: any) {
+        console.error(`[cruz] checkpoint: ${e?.message ?? e}`);
+      }
+    };
+    const saver = setInterval(checkpoint, CHECKPOINT_MS);
     void (async () => {
       try {
         const history = store.historyOf(c, userNode.parent);
@@ -519,6 +540,8 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
         if (/reach|refused|unreachable|timed out|unknown host|HTTP 5|API key/i.test(msg)) checkSoon(c.profile ?? globalCfg().activeProfile);
       } finally {
         // always end the turn, even if saving fails: a stuck `active` would block every later message
+        clearInterval(saver);
+        delete asst.interrupted;
         active = null;
         try {
           cancelAsks();

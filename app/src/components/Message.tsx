@@ -195,6 +195,19 @@ function AssistantMessage({ node, conv, live, isLast, versionOf }: { node: Node;
             <span>{live?.status ?? (blocks.length ? '' : 'Thinking…')}</span>
           </div>
         )}
+        {!streaming && node.interrupted && !node.stopped && (
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-warn/40 bg-warn/5 px-3 py-2 text-[12.5px] text-fg-2">
+            <CircleStop size={13} className="text-warn" /> Cruz closed before this reply finished. What it wrote so far is saved.
+            {isLast && (
+              <button
+                className="ml-auto rounded-md border border-line px-2.5 py-1 text-fg hover:bg-hover"
+                onClick={() => api('/api/send', { conv: conv.id, text: 'Continue where you left off: finish the task from the point where you were interrupted.' }).catch((e: any) => useStore.getState().toast(e.message, 'err'))}
+              >
+                Continue
+              </button>
+            )}
+          </div>
+        )}
         {!streaming && node.stopped && (
           <div className="flex items-center gap-1.5 text-[12.5px] text-muted">
             <CircleStop size={13} /> Stopped
