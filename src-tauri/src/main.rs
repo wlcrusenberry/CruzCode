@@ -289,7 +289,12 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         ],
     )?;
     let window = Submenu::with_items(app, "Window", true, &[&PredefinedMenuItem::minimize(app, None)?, &PredefinedMenuItem::maximize(app, None)?])?;
-    let help = Submenu::with_items(app, "Help", true, &[&item("shortcuts", "Keyboard Shortcuts", Some("CmdOrCtrl+/"))?])?;
+    let help = Submenu::with_items(
+        app,
+        "Help",
+        true,
+        &[&item("shortcuts", "Keyboard Shortcuts", Some("CmdOrCtrl+/"))?, &sep()?, &item("diagnostics", "Export Diagnostics…", None)?],
+    )?;
     Menu::with_items(app, &[&app_menu, &file, &edit, &view, &chat, &window, &help])
 }
 

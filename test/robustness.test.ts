@@ -121,3 +121,21 @@ test('malformed requests get errors and the engine keeps serving; two sends at o
     mock.close();
   }
 });
+
+test('the log masks secrets and rotates', async () => {
+  const { redact, startLog, log, tailLog, logFile } = await import('../engine/log.ts');
+  assert.equal(redact('key sk-abcdef1234567890 and ghp_ABCDEFGH12345678'), 'key sk-•••• and ghp_••••');
+  assert.match(redact('Authorization: Bearer abc123def456'), /Bearer ••••/);
+  assert.match(redact('"apiKey":"supersecretvalue"'), /"apiKey":"••••"/);
+  assert.match(redact('http://h/x?token=abcdef&x=1'), /token=••••&x=1/);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cruz-log-'));
+  const err = console.error;
+  startLog(dir);
+  console.error = err; // keep test output clean; log() still writes
+  for (let i = 0; i < 2200; i++) log('info', 'x'.repeat(1000) + ` line ${i} sk-shouldnotappear123`);
+  assert.ok(fs.existsSync(logFile() + '.1'), 'rotated');
+  assert.ok(fs.statSync(logFile()).size <= 2_100_000);
+  const tail = tailLog(10);
+  assert.match(tail, /line 2199/);
+  assert.doesNotMatch(tail, /shouldnotappear/);
+});

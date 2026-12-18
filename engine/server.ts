@@ -40,6 +40,7 @@ import { detect, scaffold } from './packaging.ts';
 import { uiDir } from './paths.ts';
 import { adoptLoginPath, openWith, zipFolder, IS_MAC } from './platform.ts';
 import { vaultName } from './vault.ts';
+import { startLog, log, tailLog, logFile, redact } from './log.ts';
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
@@ -92,6 +93,8 @@ async function pickSavePath(defaultName: string): Promise<string | null> {
 // ---------- the server ----------
 
 export async function startGuiServer(opts: { port?: number; openBrowser?: boolean; project?: string; app?: boolean }) {
+  startLog(path.join(store.DATA_DIR, 'logs'));
+  log('info', `Cruz ${VERSION} engine starting · ${process.platform} ${os.release()} ${process.arch} · Node ${process.version} · ${opts.app ? 'app' : 'browser'} mode`);
   if (opts.app) adoptLoginPath();
   const token = process.env.CRUZ_GUI_TOKEN || crypto.randomBytes(24).toString('hex');
   const previewToken = process.env.CRUZ_PREVIEW_TOKEN || crypto.randomBytes(16).toString('hex');
@@ -211,6 +214,33 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     checkConnection(name).catch((e) => console.error(`[cruz] connection check failed: ${e?.message ?? e}`));
   };
 
+  /** A report for troubleshooting: versions, connections and settings (no secrets), and the recent log. */
+  const diagnostics = () => {
+    const g = globalCfg();
+    const safe = structuredClone(g) as any;
+    for (const p of Object.values(safe.profiles ?? {}) as any[]) if (p.apiKey) p.apiKey = '••••';
+    if (safe.github?.token) safe.github.token = '••••';
+    const conns = [...conn.entries()].map(([n, s]) => `  ${n}: ${s.ok ? 'connected' : `not connected (${s.error || 'unchecked'})`} · ${s.baseUrl} · ${s.models.length} models`);
+    return redact(
+      [
+        `Cruz diagnostics · ${new Date().toISOString()}`,
+        `Version ${VERSION} · ${process.platform} ${os.release()} ${process.arch} · Node ${process.version}`,
+        `Data: ${store.DATA_DIR}`,
+        `Secrets: ${vaultName()}`,
+        `Running: ${active ? `a turn in ${active.convId} for ${Math.round((Date.now() - active.startedAt) / 1000)} s` : 'idle'}`,
+        '',
+        'Connections:',
+        ...(conns.length ? conns : ['  (none)']),
+        '',
+        'Settings (secrets removed):',
+        JSON.stringify(safe, null, 2),
+        '',
+        `Log (${logFile() || 'not started'}), most recent last:`,
+        tailLog(2000),
+      ].join('\n'),
+    );
+  };
+
   const state = () => {
     const g = globalCfg();
     return {
@@ -221,6 +251,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       configFile: path.join(HOME, 'config.json'),
       platform: process.platform,
       secretStore: vaultName(),
+      logFile: logFile(),
       home: os.homedir(),
       activeProfile: g.activeProfile,
       github: githubPublic(),
@@ -519,6 +550,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       }
     };
     const saver = setInterval(checkpoint, CHECKPOINT_MS);
+    log('info', `turn start · conv ${c.id} · ${c.mode} · ${provider.model}${routed ? ` (auto: ${routed.reason})` : ''}`);
     void (async () => {
       try {
         const history = store.historyOf(c, userNode.parent);
@@ -559,6 +591,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           fresh.nodes[asst.id] = asst;
           store.saveConversation(fresh);
           broadcast({ type: 'turn_end', conv: c.id, node: asst, contextPct: contextPct(fresh) });
+          log(asst.error ? 'warn' : 'info', `turn end · conv ${c.id} · ${asst.ms} ms · ${asst.usage?.completion ?? 0} tokens${asst.stopped ? ' · stopped' : ''}${asst.error ? ` · error: ${asst.error}` : ''}`);
         } catch (e: any) {
           console.error(`[cruz] could not save the reply: ${e?.message ?? e}`);
           broadcast({ type: 'turn_end', conv: c.id, node: { ...asst, error: asst.error ?? `Couldn't save this reply: ${e?.message ?? e}` } });
@@ -1042,6 +1075,15 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           await G.clone(String(b.url), dest, globalCfg().github?.token);
           return json(res, 200, { folder: dest });
         }
+        case 'POST /api/diagnostics': {
+          const dest = await pickSavePath(`Cruz-diagnostics-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.txt`);
+          if (!dest) return json(res, 200, { cancelled: true });
+          fs.writeFileSync(dest, diagnostics());
+          log('info', `diagnostics exported to ${dest}`);
+          return json(res, 200, { path: dest });
+        }
+        case 'GET /api/diagnostics':
+          return json(res, 200, { text: diagnostics() });
         case 'POST /api/export-all': {
           const dest = await pickSavePath(`Cruz-backup-${new Date().toISOString().slice(0, 10)}.zip`);
           if (!dest) return json(res, 200, { cancelled: true });

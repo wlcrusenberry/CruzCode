@@ -11,6 +11,7 @@ import { ProjectsList, ProjectPage, NewProjectModal } from './components/Project
 import { SearchModal, ShortcutsModal, PackageModal, Toasts } from './components/Dialogs';
 import { copyText } from './components/ui';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { exportDiagnostics } from './lib/diagnostics';
 
 export function App() {
   const view = useStore((s) => s.view);
@@ -91,6 +92,8 @@ function runCommand(cmd: string) {
       return st.setModal({ kind: 'shortcuts' });
     case 'stop':
       return api('/api/stop', {});
+    case 'diagnostics':
+      return exportDiagnostics();
     case 'toggleSidebar': {
       const v = !st.sidebarOpen;
       localStorage.setItem('cruz.sidebar', v ? '1' : '0');

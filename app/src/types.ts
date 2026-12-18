@@ -87,6 +87,7 @@ export type ServerState = {
   configFile: string;
   platform?: string;
   secretStore?: string;
+  logFile?: string;
   home: string;
   activeProfile: string;
   autoRoute?: boolean;

@@ -145,6 +145,8 @@ async function smokeEngine(binPath) {
     if (!/<div id="root">/.test(page)) throw new Error('the engine does not serve the interface');
     if ((await fetch(`${base}/%E0`)).status !== 400) throw new Error('a malformed address was not rejected');
     if ((await fetch(`${base}/api/state`, { headers: { 'x-cruz-token': 'smoke' } })).status !== 200) throw new Error('the engine stopped answering');
+    const diag = await fetch(`${base}/api/diagnostics`, { headers: { 'x-cruz-token': 'smoke' } }).then((r) => r.json());
+    if (!diag.text?.includes(`Version ${VERSION}`) || !/engine starting/.test(diag.text)) throw new Error('diagnostics or the engine log are missing');
     child.stdin.end(); // what the app does when it quits
     const code = await Promise.race([exited, new Promise((r) => setTimeout(() => r('timeout'), 5000))]);
     if (code === 'timeout') throw new Error('the engine did not exit when its app closed');
