@@ -112,7 +112,14 @@ function UserMessage({ node, conv, onEdit }: { node: Node; conv: Conversation; o
 }
 
 function AssistantMessage({ node, conv, live, isLast, versionOf }: { node: Node; conv: Conversation; live?: Props['live']; isLast: boolean; versionOf: Props['versionOf'] }) {
-  const blocks = live?.blocks ?? node.blocks ?? [];
+  const raw = live?.blocks ?? node.blocks ?? [];
+  // a saved error with no error block (older conversations, the command-line tool) still shows; so does plain content
+  const blocks: Block[] = useMemo(() => {
+    let b = raw;
+    if (!live && !b.length && node.content) b = [{ t: 'text', text: node.content } as Block];
+    if (!live && node.error && !b.some((x) => x.t === 'error')) b = [...b, { t: 'error', text: node.error } as Block];
+    return b;
+  }, [raw, live, node.content, node.error]);
   const streaming = !!live;
   const text = useMemo(() => blocks.filter((b) => b.t === 'text').map((b: any) => b.text).join('\n\n'), [blocks]);
   let artIndex = 0;

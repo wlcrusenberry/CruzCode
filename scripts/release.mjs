@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The whole release, for macOS (Apple Silicon, or Intel on an Intel Mac) and Windows x64:
-//   gates (no-Anthropic check, type-checks, tests) → version bump → UI → icons → engines (smoke-tested) →
+//   gates (no-Anthropic check, type-checks, engine and interface tests) → version bump → UI → icons → engines (smoke-tested) →
 //   Tauri builds → verified, versioned files in dist/:
 //     dist/Cruz-<version>-<arch>.dmg
 //     dist/Cruz-<version>-x64-setup.exe
@@ -12,7 +12,7 @@
 //   node scripts/release.mjs --version 3.0.0
 //   node scripts/release.mjs --no-bump  rebuild this version
 //   --mac-only / --windows-only          one platform
-//   --skip-tests                         skip npm test (the type-checks still run)
+//   --skip-tests                         skip the engine and interface tests (the type-checks still run)
 // Windows is cross-built from the Mac. It needs, in ~/.local/cruz-toolchain (or $CRUZ_TOOLCHAIN): LLVM (clang-cl,
 // lld-link), NSIS (nsis/nsis-3.13/bin/makensis), and the Rust target x86_64-pc-windows-msvc with cargo-xwin. The
 // official Windows node.exe for the engine is downloaded from nodejs.org and checked against its published SHA-256.
@@ -105,7 +105,10 @@ const addUpdate = (platform, dir, file) => {
 run('Checking for Anthropic endpoints', node, ['scripts/check-no-anthropic.mjs']);
 run('Type-checking the interface', bin('tsc'), ['--noEmit', '-p', 'app']);
 run('Type-checking the engine', bin('tsc'), ['--noEmit', '-p', 'engine']);
-if (!args.includes('--skip-tests')) run('Running the tests', node, ['--test', 'test/'], { env: { ...process.env, CRUZ_VAULT: 'file' } });
+if (!args.includes('--skip-tests')) {
+  run('Running the engine tests', node, ['--test', 'test/'], { env: { ...process.env, CRUZ_VAULT: 'file' } });
+  run('Running the interface tests', bin('vitest'), ['run', '--config', 'vitest.config.ts']);
+}
 
 // ---------- version ----------
 const current = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;

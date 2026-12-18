@@ -136,7 +136,7 @@ export function stopConversation(conv?: string | null) {
   return api('/api/stop', id ? { conv: id } : {});
 }
 
-function handleEvent(e: any) {
+export function handleEvent(e: any) {
   const st = useStore.getState();
   const set = useStore.setState;
   switch (e.type) {
