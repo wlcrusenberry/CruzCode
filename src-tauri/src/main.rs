@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use tauri::menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_updater::UpdaterExt;
 
 struct Engine {
     child: Mutex<Option<Child>>,
@@ -80,8 +81,49 @@ fn send(stdin: &Arc<Mutex<Option<ChildStdin>>>, v: serde_json::Value) {
     }
 }
 
+/// Updates: the engine passes a manifest address (its own local copy of the user's update feed); the updater
+/// checks the release signature against the public key built into the app before installing anything.
+fn handle_update(app: &AppHandle, stdin: Arc<Mutex<Option<ChildStdin>>>, req: serde_json::Value) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let id = req.get("id").cloned().unwrap_or(serde_json::Value::Null);
+        let install = req.get("kind").and_then(|k| k.as_str()) == Some("installUpdate");
+        let url = req.get("url").and_then(|u| u.as_str()).unwrap_or("");
+        let reply = async {
+            let endpoint = url.parse().map_err(|e| format!("bad update address: {e}"))?;
+            let updater = app.updater_builder().endpoints(vec![endpoint]).map_err(|e| e.to_string())?.build().map_err(|e| e.to_string())?;
+            let Some(update) = updater.check().await.map_err(|e| e.to_string())? else {
+                return Ok::<_, String>(serde_json::json!({ "update": null }));
+            };
+            let info = serde_json::json!({ "version": update.version, "current": update.current_version, "notes": update.body, "date": update.date.map(|d| d.to_string()) });
+            if !install {
+                return Ok(serde_json::json!({ "update": info }));
+            }
+            update.download_and_install(|_, _| {}, || {}).await.map_err(|e| e.to_string())?;
+            Ok(serde_json::json!({ "update": info, "installed": true }))
+        }
+        .await;
+        let installed = matches!(&reply, Ok(v) if v.get("installed").is_some());
+        match reply {
+            Ok(mut v) => {
+                v["id"] = id;
+                send(&stdin, v);
+            }
+            Err(e) => send(&stdin, serde_json::json!({ "id": id, "error": e })),
+        }
+        if installed {
+            // give the engine a moment to tell the window, then start the new version
+            std::thread::sleep(std::time::Duration::from_millis(800));
+            app.restart();
+        }
+    });
+}
+
 /// A dialog the engine asked for: answer with {"id", "path"} (path null when cancelled).
 fn handle_request(app: &AppHandle, stdin: Arc<Mutex<Option<ChildStdin>>>, req: serde_json::Value) {
+    if matches!(req.get("kind").and_then(|k| k.as_str()), Some("checkUpdate") | Some("installUpdate")) {
+        return handle_update(app, stdin, req);
+    }
     let app = app.clone();
     std::thread::spawn(move || {
         let id = req.get("id").cloned().unwrap_or(serde_json::Value::Null);
@@ -221,6 +263,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         &[
             &PredefinedMenuItem::about(app, Some("About Cruz"), Some(about))?,
             &sep()?,
+            &item("updates", "Check for Updates…", None)?,
             &item("settings", "Settings…", Some("CmdOrCtrl+,"))?,
             &sep()?,
             #[cfg(target_os = "macos")]
@@ -293,7 +336,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         app,
         "Help",
         true,
-        &[&item("shortcuts", "Keyboard Shortcuts", Some("CmdOrCtrl+/"))?, &sep()?, &item("diagnostics", "Export Diagnostics…", None)?],
+        &[&item("shortcuts", "Keyboard Shortcuts", Some("CmdOrCtrl+/"))?, &sep()?, &item("diagnostics", "Export Diagnostics…", None)?, #[cfg(not(target_os = "macos"))] &item("updates", "Check for Updates…", None)?],
     )?;
     Menu::with_items(app, &[&app_menu, &file, &edit, &view, &chat, &window, &help])
 }
@@ -307,6 +350,7 @@ fn main() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .menu(build_menu)
         .on_menu_event(|app, e| command(app, e.id().as_ref()))

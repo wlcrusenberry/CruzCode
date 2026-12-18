@@ -81,6 +81,8 @@ export type Config = {
   runCheck?: boolean;
   /** Auto: your model for a kind of task, "profile/model" (code, vision, reasoning, long, chat). */
   routePrefs?: Partial<Record<'code' | 'vision' | 'reasoning' | 'long' | 'chat', string>>;
+  /** Where new versions of Cruz are published: the address of a latest.json made by scripts/release.mjs. */
+  updateFeed?: string;
   /** How many chats may use one model server at once (default: Tiiny 1, others 2). */
   parallelPerServer?: number;
   /** GitHub sign-in for the Git panel: the user's own token. Only ever sent to github.com. */

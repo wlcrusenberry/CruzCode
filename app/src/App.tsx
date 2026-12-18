@@ -3,6 +3,7 @@ import { useEffect } from 'react';
 import { PanelLeftOpen, WifiOff } from 'lucide-react';
 import { useStore, branchPath, stopConversation } from './store';
 import { api } from './api';
+import { checkForUpdates } from './lib/updates';
 import { Sidebar } from './components/Sidebar';
 import { ChatView } from './components/ChatView';
 import { Panel } from './components/Panel';
@@ -94,6 +95,8 @@ function runCommand(cmd: string) {
       return stopConversation();
     case 'diagnostics':
       return exportDiagnostics();
+    case 'updates':
+      return checkForUpdates();
     case 'toggleSidebar': {
       const v = !st.sidebarOpen;
       localStorage.setItem('cruz.sidebar', v ? '1' : '0');

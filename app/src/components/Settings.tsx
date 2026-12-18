@@ -1,6 +1,8 @@
 // Settings: Connections (Ollama, Tiiny, any OpenAI-compatible server: connect, see every model, pick one),
 // Instructions, Appearance, Coding, Data, Shortcuts, About.
 import { exportDiagnostics } from '../lib/diagnostics';
+import { checkForUpdates, installUpdate } from '../lib/updates';
+import type { UpdateCheck } from '../lib/updates';
 import { useEffect, useState } from 'react';
 import clsx from 'clsx';
 import { Plug, ScrollText, Palette, Code2, Database, Keyboard, Info, Plus, Trash2, RefreshCw, Check, Server, Cpu, Laptop, Globe2, ChevronLeft, Search, Loader2, Github, GitBranch, Lock } from 'lucide-react';
@@ -630,6 +632,52 @@ function About() {
       </div>
       <p className="text-fg-2">Cruz runs every request on the models you connect: Ollama, a Tiiny Pocket, or any OpenAI-compatible server. It has no accounts, no telemetry and no cloud service of its own.</p>
       <p className="text-fg-2">The same engine powers the <code>cruz</code> command-line tool.</p>
+      <Updates />
+    </div>
+  );
+}
+
+function Updates() {
+  const { cfg, setCfg, reload } = useConfig();
+  const [dirty, setDirty] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [result, setResult] = useState<UpdateCheck | null>(null);
+  if (!cfg) return null;
+  return (
+    <div className="mt-4 space-y-3 rounded-xl border border-line p-4">
+      <div className="text-[13px] font-medium">Updates</div>
+      <Field label="Update feed" hint="The address of the latest.json your releases publish (scripts/release.mjs writes it to dist/updates). Cruz checks it every few hours and installs only versions signed with your release key.">
+        <input className={inputCls} value={cfg.updateFeed ?? ''} onChange={(e) => (setCfg({ ...cfg, updateFeed: e.target.value }), setDirty(true))} placeholder="https://example.com/cruz/latest.json" />
+      </Field>
+      <div className="flex items-center gap-2">
+        {dirty && (
+          <Button
+            onClick={async () => {
+              try {
+                await api('/api/config', { updateFeed: cfg.updateFeed ?? '' });
+                setDirty(false);
+                void reload();
+              } catch (e: any) {
+                useStore.getState().toast(e.message, 'err');
+              }
+            }}
+          >
+            Save
+          </Button>
+        )}
+        <Button
+          disabled={checking || dirty}
+          onClick={async () => {
+            setChecking(true);
+            setResult(await checkForUpdates());
+            setChecking(false);
+          }}
+        >
+          {checking ? 'Checking…' : 'Check for Updates'}
+        </Button>
+        {result?.update && !result.appOnly && <Button onClick={() => void installUpdate(result.update!)}>Install {result.update.version} and restart</Button>}
+      </div>
+      {result?.update?.notes && <p className="whitespace-pre-wrap text-[12.5px] text-muted">{result.update.notes}</p>}
     </div>
   );
 }

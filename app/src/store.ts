@@ -176,6 +176,9 @@ function handleEvent(e: any) {
         return l;
       });
       break;
+    case 'update':
+      if (e.update?.version) void import('./lib/updates').then((m) => m.offerUpdate(e.update));
+      break;
     case 'turn_end': {
       const conv = st.conv;
       if (conv && conv.id === e.conv) {

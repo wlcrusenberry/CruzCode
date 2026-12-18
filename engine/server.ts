@@ -101,6 +101,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
   if (opts.app) adoptLoginPath();
   const token = process.env.CRUZ_GUI_TOKEN || crypto.randomBytes(24).toString('hex');
   const previewToken = process.env.CRUZ_PREVIEW_TOKEN || crypto.randomBytes(16).toString('hex');
+  const updateToken = crypto.randomBytes(16).toString('hex');
   const clients = new Set<http.ServerResponse>();
   const pending = new Map<string, { resolve: (v: string | number) => void; req: AskRequest; run?: Run }>();
   const conn = new Map<string, ConnStatus>();
@@ -253,6 +254,47 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
         tailLog(2000),
       ].join('\n'),
     );
+  };
+
+  // ---------- updates ----------
+  const updateFeed = () => {
+    const f = String(globalCfg().updateFeed ?? '').trim();
+    return /^https?:\/\//i.test(f) ? f : '';
+  };
+  /** The feed's latest.json, checked, with each platform's url resolved against the feed address. */
+  const updateManifest = async () => {
+    const feed = updateFeed();
+    if (!feed) throw new Error('No update feed is set');
+    const r = await fetch(feed, { signal: AbortSignal.timeout(20000), headers: { accept: 'application/json' } });
+    if (!r.ok) throw new Error(`The update feed answered ${r.status} ${r.statusText}`);
+    const m: any = await r.json();
+    if (!m || typeof m.version !== 'string' || !m.platforms || typeof m.platforms !== 'object') throw new Error('The update feed is not a Cruz latest.json');
+    for (const pl of Object.values(m.platforms) as any[]) if (pl?.url) pl.url = new URL(String(pl.url), feed).toString();
+    return m;
+  };
+  let lastUpdate: any = null;
+  const checkForUpdate = async (): Promise<any> => {
+    if (!updateFeed()) return { configured: false };
+    if (!viaHost()) {
+      // no app around us (browser mode): report what the feed offers
+      const m = await updateManifest();
+      return { configured: true, update: m.version !== VERSION ? { version: m.version, notes: m.notes ?? '' } : null, current: VERSION, appOnly: true };
+    }
+    const r = await hostRequest({ kind: 'checkUpdate', url: `http://127.0.0.1:${port}/u/${updateToken}/latest.json` });
+    if (r?.error) throw new Error(r.error);
+    lastUpdate = r?.update ?? null;
+    return { configured: true, update: lastUpdate, current: VERSION };
+  };
+  const autoCheck = async () => {
+    try {
+      const r = await checkForUpdate();
+      if (r.update) {
+        log('info', `update available: ${r.update.version}`);
+        broadcast({ type: 'update', update: r.update });
+      }
+    } catch (e: any) {
+      log('warn', `update check failed: ${e?.message ?? e}`);
+    }
   };
 
   const state = () => {
@@ -878,6 +920,15 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     if (req.headers.host !== `127.0.0.1:${port}` && req.headers.host !== `localhost:${port}`) return json(res, 403, { error: 'bad host' });
     const p = url.pathname;
 
+    // the update manifest for the app's updater: the user's feed, with relative download links made absolute
+    if (p === `/u/${updateToken}/latest.json`) {
+      try {
+        return json(res, 200, await updateManifest());
+      } catch (e: any) {
+        return json(res, 502, { error: e?.message ?? String(e) });
+      }
+    }
+
     // project previews: /p/<previewToken>/<conversation id>/<file>, loaded in sandboxed frames
     if (p.startsWith('/p/')) {
       const [, , t, convId, ...rest] = p.split('/');
@@ -1009,6 +1060,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
             runCheck: g.runCheck !== false,
             routePrefs: g.routePrefs ?? {},
             parallelPerServer: g.parallelPerServer ?? null,
+            updateFeed: g.updateFeed ?? '',
             configFile: path.join(HOME, 'config.json'),
           });
         }
@@ -1044,6 +1096,12 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
             const prefs: Record<string, string> = {};
             for (const k of ['code', 'vision', 'reasoning', 'long', 'chat']) if (typeof b.routePrefs[k] === 'string' && b.routePrefs[k]) prefs[k] = b.routePrefs[k];
             g.routePrefs = prefs;
+          }
+          if (typeof b.updateFeed === 'string') {
+            const f = b.updateFeed.trim();
+            if (f && !/^https?:\/\/\S+$/i.test(f)) return json(res, 400, { error: 'The update feed must be an http(s) address of a latest.json' });
+            if (f) g.updateFeed = f;
+            else delete g.updateFeed;
           }
           if (b.parallelPerServer !== undefined) {
             const n = Math.round(Number(b.parallelPerServer));
@@ -1219,6 +1277,22 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           log('info', `diagnostics exported to ${dest}`);
           return json(res, 200, { path: dest });
         }
+        case 'GET /api/update':
+          try {
+            return json(res, 200, await checkForUpdate());
+          } catch (e: any) {
+            return json(res, 200, { configured: !!updateFeed(), error: e?.message ?? String(e), current: VERSION });
+          }
+        case 'POST /api/update/install': {
+          if (!viaHost()) return json(res, 400, { error: 'Updates are installed by the Cruz app.' });
+          if (!updateFeed()) return json(res, 400, { error: 'Set an update feed first.' });
+          if (runs.size) return json(res, 409, { error: 'Wait for the running replies to finish (or stop them) before updating.' });
+          log('info', 'installing update');
+          const r = await hostRequest({ kind: 'installUpdate', url: `http://127.0.0.1:${port}/u/${updateToken}/latest.json` });
+          if (r?.error) return json(res, 500, { error: r.error });
+          broadcast({ type: 'update_installed', update: r?.update ?? null });
+          return json(res, 200, { installed: !!r?.installed, update: r?.update ?? null });
+        }
         case 'GET /api/route-stats':
           return json(res, 200, { stats: routeStats() });
         case 'POST /api/route-stats/reset':
@@ -1345,6 +1419,11 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
 
   // check every saved connection in the background
   for (const n of Object.keys(globalCfg().profiles)) checkSoon(n);
+  // in the app: look for a new version shortly after start, then every 6 hours
+  if (viaHost()) {
+    setTimeout(() => void autoCheck(), 20_000).unref();
+    setInterval(() => void autoCheck(), 6 * 3600_000).unref();
+  }
   if (opts.project) {
     const proj = path.resolve(expandHome(opts.project));
     if (fs.existsSync(proj)) store.createConversation({ mode: 'project', folder: proj, title: path.basename(proj), profile: globalCfg().activeProfile });

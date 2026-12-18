@@ -16,6 +16,17 @@
 // Windows is cross-built from the Mac. It needs, in ~/.local/cruz-toolchain (or $CRUZ_TOOLCHAIN): LLVM (clang-cl,
 // lld-link), NSIS (nsis/nsis-3.13/bin/makensis), and the Rust target x86_64-pc-windows-msvc with cargo-xwin. The
 // official Windows node.exe for the engine is downloaded from nodejs.org and checked against its published SHA-256.
+//
+// Updates: when the updater key exists (~/.cruz-release/updater.key, or $TAURI_SIGNING_PRIVATE_KEY[_PATH]), each
+// build also writes signed update bundles to dist/updates/<version>/ and the feed dist/updates/latest.json.
+// Upload the dist/updates folder anywhere (a GitHub release, S3, any web server) and set Settings → About →
+// Update feed to the address of latest.json. Cruz installs only bundles signed with this key.
+//
+// Code signing (optional; see SIGNING.md):
+//   macOS:   APPLE_SIGNING_IDENTITY="Developer ID Application: …"  (+ APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID, or
+//            APPLE_API_ISSUER, APPLE_API_KEY, APPLE_API_KEY_PATH to notarize). Without it the app is ad-hoc signed.
+//   Windows: CRUZ_WIN_SIGN_COMMAND='osslsigncode sign -pkcs12 cert.pfx -pass … -t http://timestamp.digicert.com -in %1 -out %1.signed && mv %1.signed %1'
+//            (%1 is the file to sign). Without it the installer is unsigned.
 import { spawnSync, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -63,6 +74,32 @@ if (WIN) {
   // makensis needs a UTF-8 locale (NSIS bug #1165), or it crashes generating the language tables
   winEnv = { ...process.env, CI: 'true', LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8', PATH: [nsisBin, llvmBin, cargoBin, process.env.PATH].join(path.delimiter) };
 }
+
+// ---------- update signing and code signing ----------
+const keyFile = process.env.TAURI_SIGNING_PRIVATE_KEY_PATH || path.join(os.homedir(), '.cruz-release', 'updater.key');
+const updaterKey = process.env.TAURI_SIGNING_PRIVATE_KEY || (fs.existsSync(keyFile) ? fs.readFileSync(keyFile, 'utf8').trim() : '');
+const signEnv = updaterKey ? { TAURI_SIGNING_PRIVATE_KEY: updaterKey, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD ?? '' } : {};
+const configOverride = {};
+if (!updaterKey) {
+  configOverride.bundle = { createUpdaterArtifacts: false };
+  console.log(`! No updater key (${keyFile}): building without update bundles. Create one with: npx tauri signer generate -w ${keyFile}`);
+}
+const winSign = process.env.CRUZ_WIN_SIGN_COMMAND;
+const tauriArgs = (extra) => [...extra, ...(Object.keys(configOverride).length ? ['--config', JSON.stringify(configOverride)] : [])];
+const appleId = process.env.APPLE_SIGNING_IDENTITY;
+console.log(`  macOS signing: ${appleId ? `${appleId}${process.env.APPLE_ID || process.env.APPLE_API_KEY ? ' + notarization' : ' (not notarized: no APPLE_ID/APPLE_API_KEY)'}` : 'ad hoc (no APPLE_SIGNING_IDENTITY)'}`);
+console.log(`  Windows signing: ${winSign ? 'CRUZ_WIN_SIGN_COMMAND' : 'unsigned (no CRUZ_WIN_SIGN_COMMAND)'}`);
+const updates = { platforms: {} };
+/** Copy one platform's update bundle and signature into dist/updates/<dir>/ and note it for latest.json. */
+const addUpdate = (platform, dir, file) => {
+  const sigFile = `${file}.sig`;
+  if (!fs.existsSync(file) || !fs.existsSync(sigFile)) fail(`The update bundle or its signature is missing: ${file}`);
+  const name = path.basename(file).replace(/\s+/g, '_');
+  const dest = path.join(DIST, 'updates', dir);
+  fs.mkdirSync(dest, { recursive: true });
+  fs.copyFileSync(file, path.join(dest, name), fs.constants.COPYFILE_EXCL);
+  updates.platforms[platform] = { signature: fs.readFileSync(sigFile, 'utf8').trim(), url: `${dir}/${encodeURIComponent(name)}` };
+};
 
 // ---------- gates: nothing is built or bumped unless the code passes ----------
 run('Checking for Anthropic endpoints', node, ['scripts/check-no-anthropic.mjs']);
@@ -159,12 +196,16 @@ async function smokeEngine(binPath) {
   }
 }
 
+// each build's update bundles get their own folder, never overwritten
+let updateDir = VERSION;
+for (let n = 2; fs.existsSync(path.join(DIST, 'updates', updateDir)); n++) updateDir = `${VERSION}-build${n}`;
+
 // ---------- macOS ----------
 if (MAC) {
   run('Building the Mac engine', node, ['scripts/build-engine.mjs']);
   const engineBin = path.join(ROOT, 'src-tauri', 'binaries', `cruz-engine-${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}-apple-darwin`);
   await smokeEngine(engineBin);
-  run('Building Cruz.app and the DMG (Tauri)', bin('tauri'), ['build', '--bundles', 'app,dmg'], { env: { ...process.env, CI: 'true' } });
+  run('Building Cruz.app and the DMG (Tauri)', bin('tauri'), tauriArgs(['build', '--bundles', 'app,dmg']), { env: { ...process.env, ...signEnv, CI: 'true' } });
 
   const bundleDir = path.join(ROOT, 'src-tauri', 'target', 'release', 'bundle');
   const app = path.join(bundleDir, 'macos', 'Cruz.app');
@@ -182,9 +223,14 @@ if (MAC) {
   if (ver.status !== 0) fail(`The DMG does not verify: ${ver.stderr}`);
   console.log('  ✓ app contents, version, signature and DMG checksum');
   fs.mkdirSync(DIST, { recursive: true });
+  if (appleId) {
+    const gk = spawnSync('spctl', ['--assess', '--type', 'execute', '-vv', app], { encoding: 'utf8' });
+    console.log(gk.status === 0 ? '  ✓ Gatekeeper accepts Cruz.app' : `  ! Gatekeeper: ${(gk.stderr || gk.stdout).trim()}`);
+  }
   const out = freeName(dmgName(VERSION));
   fs.copyFileSync(path.join(dmgDir, dmg), out, fs.constants.COPYFILE_EXCL);
   outputs.push(out);
+  if (updaterKey) addUpdate(`darwin-${arch === 'aarch64' ? 'aarch64' : 'x86_64'}`, updateDir, path.join(bundleDir, 'macos', 'Cruz.app.tar.gz'));
 }
 
 // ---------- Windows ----------
@@ -210,7 +256,8 @@ if (WIN) {
     run('Unpacking node.exe', 'unzip', ['-q', '-o', zip, `node-${v}-win-x64/node.exe`, '-d', dir]);
   }
   run('Building the Windows engine', node, ['scripts/build-engine.mjs', '--target', WIN_TARGET, '--node-exe', winNode]);
-  run('Building the Windows installer (Tauri, NSIS)', bin('tauri'), ['build', '--runner', 'cargo-xwin', '--target', WIN_TARGET, '--bundles', 'nsis'], { env: winEnv });
+  if (winSign) configOverride.bundle = { ...(configOverride.bundle ?? {}), windows: { signCommand: winSign } };
+  run('Building the Windows installer (Tauri, NSIS)', bin('tauri'), tauriArgs(['build', '--runner', 'cargo-xwin', '--target', WIN_TARGET, '--bundles', 'nsis']), { env: { ...winEnv, ...signEnv } });
 
   console.log('\n▸ Verifying the Windows installer');
   const rel = path.join(ROOT, 'src-tauri', 'target', WIN_TARGET, 'release');
@@ -229,6 +276,22 @@ if (WIN) {
   const out = freeName(exeName(VERSION));
   fs.copyFileSync(path.join(nsisDir, setup), out, fs.constants.COPYFILE_EXCL);
   outputs.push(out);
+  if (updaterKey) addUpdate('windows-x86_64', updateDir, path.join(nsisDir, setup));
+}
+
+// ---------- the update feed ----------
+if (updaterKey && Object.keys(updates.platforms).length) {
+  const feed = path.join(DIST, 'updates', 'latest.json');
+  let prev = {};
+  try {
+    prev = JSON.parse(fs.readFileSync(feed, 'utf8'));
+  } catch {}
+  // a one-platform build keeps the other platform's entry when it is the same version
+  const keep = prev.version === VERSION ? (prev.platforms ?? {}) : {};
+  const manifest = { version: VERSION, notes: process.env.CRUZ_RELEASE_NOTES || `Cruz ${VERSION}`, pub_date: new Date().toISOString(), platforms: { ...keep, ...updates.platforms } };
+  fs.writeFileSync(feed, JSON.stringify(manifest, null, 2) + '\n');
+  outputs.push(feed);
+  console.log(`\n✓ Update feed: dist/updates/latest.json (${Object.keys(manifest.platforms).join(', ')})`);
 }
 
 console.log('');
