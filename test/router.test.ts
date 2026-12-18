@@ -89,3 +89,33 @@ test('detects and runs project checks', async () => {
   assert.match(results[1].output, /boom/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('your model choice wins; experience shifts close calls; untested models are unaffected', async () => {
+  const { route, learnedBonus, statKey } = await import('../engine/router.ts');
+  const cands = [
+    { profile: 'O', profileType: 'ollama', model: { id: 'qwen2.5-coder:14b' } },
+    { profile: 'O', profileType: 'ollama', model: { id: 'deepseek-coder-v2:16b' } },
+    { profile: 'O', profileType: 'ollama', model: { id: 'llama3.1:8b' } },
+  ];
+  const task = { kind: 'code' as const, label: 'code', needsTools: true };
+  const plain = route(cands, task)!;
+  // preference
+  const pref = route(cands, task, { prefs: { code: 'O/llama3.1:8b' } })!;
+  assert.equal(pref.model, 'llama3.1:8b');
+  assert.match(pref.reason, /your choice/);
+  // a preference for a model that isn't connected is ignored
+  assert.equal(route(cands, task, { prefs: { code: 'X/gone' } })!.model, plain.model);
+  // repeated failures move Auto off its first pick
+  const other = cands.find((c) => c.model.id === 'llama3.1:8b')!; // also uses tools: a fair alternative
+  const stats = { [statKey('code', 'O', plain.model)]: { ok: 0, fail: 6 }, [statKey('code', 'O', other.model.id)]: { ok: 6, fail: 0 } };
+  const learned = route(cands, task, { stats })!;
+  assert.equal(learned.model, other.model.id);
+  assert.match(learned.reason, /did well on code before/);
+  // the bonus needs a couple of outcomes and is bounded
+  assert.equal(learnedBonus({ ok: 1, fail: 0 }), 0);
+  assert.ok(learnedBonus({ ok: 100, fail: 0 }) <= 30);
+  assert.ok(learnedBonus({ ok: 0, fail: 100 }) >= -30);
+  // one bad reply among many good ones doesn't flip a strong first choice
+  const mostlyGood = { [statKey('code', 'O', plain.model)]: { ok: 9, fail: 1 } };
+  assert.equal(route(cands, task, { stats: mostlyGood })!.model, plain.model);
+});

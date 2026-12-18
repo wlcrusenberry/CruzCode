@@ -77,6 +77,12 @@ export type Config = {
   directMode?: boolean;
   /** Run the project's checks after each task and send failures back to the model. Default true. */
   autoValidate?: boolean;
+  /** Validation also starts the app (dev/start script) and loads its page. Default true. */
+  runCheck?: boolean;
+  /** Auto: your model for a kind of task, "profile/model" (code, vision, reasoning, long, chat). */
+  routePrefs?: Partial<Record<'code' | 'vision' | 'reasoning' | 'long' | 'chat', string>>;
+  /** How many chats may use one model server at once (default: Tiiny 1, others 2). */
+  parallelPerServer?: number;
   /** GitHub sign-in for the Git panel: the user's own token. Only ever sent to github.com. */
   github?: { token?: string; login?: string; name?: string; avatar?: string };
 };

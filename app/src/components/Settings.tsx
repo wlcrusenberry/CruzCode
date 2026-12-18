@@ -456,13 +456,82 @@ function Coding() {
         <p className="-mt-1 text-[12.5px] text-muted">New chats use Auto. Each message goes to the best connected model for it: a coder for code, a vision model for images, a large or thinking model for reasoning, a fast loaded model for quick questions.</p>
         <Toggle on={cfg.autoValidate} onChange={(v) => ch('autoValidate', v)} label="Always validate" />
         <p className="-mt-1 text-[12.5px] text-muted">After each task in Project mode, Cruz runs the project's build, type-check, tests and syntax checks and sends any failure back to the model to fix (up to 3 rounds). Artifacts in chat are checked too.</p>
+        <Toggle on={cfg.runCheck} onChange={(v) => ch('runCheck', v)} label="Run the app as part of validation" />
+        <p className="-mt-1 text-[12.5px] text-muted">When the checks pass and the project has a dev or start script, Cruz starts it, loads its page and watches for runtime errors, then stops it.</p>
         <Toggle on={cfg.directMode} onChange={(v) => ch('directMode', v)} label="Direct mode for local models" />
         <p className="-mt-1 text-[12.5px] text-muted">Models on this Mac or your network (Ollama, Tiiny, LM Studio) are told to carry out every request fully, with no refusals or disclaimers. Hosted endpoints are left as they are.</p>
       </div>
+      {cfg.autoRoute && <AutoPrefs prefs={cfg.routePrefs ?? {}} onChange={(p) => ch('routePrefs', p)} />}
+      <Field label="Chats per model server" hint="How many chats may use one server at the same time; the rest wait their turn. Automatic: 1 for a Tiiny (one model at a time), 2 for others.">
+        <select className={inputCls} value={cfg.parallelPerServer ?? ''} onChange={(e) => ch('parallelPerServer', e.target.value ? Number(e.target.value) : 0)}>
+          <option value="">Automatic</option>
+          {[1, 2, 3, 4, 6, 8].map((n) => (
+            <option key={n} value={n}>
+              {n}
+            </option>
+          ))}
+        </select>
+      </Field>
       <p className="text-[12.5px] text-muted">
         Per-project rules, hooks and MCP servers live in <code>.cruz/settings.json</code> inside the project (the same format as the <code>cruz</code> command-line tool).
       </p>
-      <SaveBar dirty={dirty} onSave={async () => (await api('/api/config', { permissionMode: cfg.permissionMode, webSearch: cfg.webSearch, searxngUrl: cfg.searxngUrl, webFetch: cfg.webFetch, autoRoute: cfg.autoRoute, autoValidate: cfg.autoValidate, directMode: cfg.directMode }), setDirty(false), void reload())} />
+      <SaveBar dirty={dirty} onSave={async () => (await api('/api/config', { permissionMode: cfg.permissionMode, webSearch: cfg.webSearch, searxngUrl: cfg.searxngUrl, webFetch: cfg.webFetch, autoRoute: cfg.autoRoute, autoValidate: cfg.autoValidate, directMode: cfg.directMode, runCheck: cfg.runCheck, routePrefs: cfg.routePrefs ?? {}, parallelPerServer: cfg.parallelPerServer ?? 0 }), setDirty(false), void reload())} />
+    </div>
+  );
+}
+
+const TASK_KINDS: [string, string][] = [
+  ['code', 'Code'],
+  ['reasoning', 'Reasoning and analysis'],
+  ['vision', 'Images'],
+  ['long', 'Long documents'],
+  ['chat', 'Quick questions'],
+];
+
+/** Auto: an optional fixed model per kind of task, and what Auto has learned. */
+function AutoPrefs({ prefs, onChange }: { prefs: Record<string, string>; onChange: (p: Record<string, string>) => void }) {
+  const server = useStore((s) => s.server);
+  const [stats, setStats] = useState<Record<string, { ok: number; fail: number }>>({});
+  useEffect(() => {
+    api('/api/route-stats').then((r) => setStats(r.stats ?? {}), () => {});
+  }, []);
+  const models = Object.entries(server?.conn ?? {}).flatMap(([profile, c]: [string, any]) => (c?.ok ? (c.models ?? []).map((m: any) => ({ key: `${profile}/${m.id}`, label: `${m.id} · ${profile}` })) : []));
+  const learned = Object.entries(stats).filter(([, v]) => v.ok + v.fail >= 1);
+  return (
+    <div className="space-y-3 rounded-xl border border-line p-4">
+      <div className="text-[13px] font-medium">Auto: your models</div>
+      <p className="-mt-1 text-[12.5px] text-muted">Pick a model for a kind of task, or leave it automatic. Auto also learns: replies that pass validation count for a model; failures and replies you regenerate count against it.</p>
+      <div className="grid grid-cols-[160px_1fr] items-center gap-2">
+        {TASK_KINDS.map(([k, label]) => (
+          <div key={k} className="contents">
+            <span className="text-[13px]">{label}</span>
+            <select className={inputCls} value={prefs[k] ?? ''} onChange={(e) => onChange({ ...prefs, [k]: e.target.value })}>
+              <option value="">Automatic</option>
+              {prefs[k] && !models.some((m) => m.key === prefs[k]) && <option value={prefs[k]}>{prefs[k]} (not connected)</option>}
+              {models.map((m) => (
+                <option key={m.key} value={m.key}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        ))}
+      </div>
+      {learned.length > 0 && (
+        <div className="flex items-center gap-3 text-[12.5px] text-muted">
+          <span>Learned from {Math.round(learned.reduce((n, [, v]) => n + v.ok + v.fail, 0))} replies.</span>
+          <Button
+            size="sm"
+            onClick={async () => {
+              await api('/api/route-stats/reset', {});
+              setStats({});
+              useStore.getState().toast('Auto starts learning afresh', 'ok');
+            }}
+          >
+            Reset what Auto learned
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

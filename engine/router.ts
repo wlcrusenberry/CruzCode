@@ -86,13 +86,35 @@ function score(c: Candidate, task: Task): { s: number; why: string[] } {
   return { s, why };
 }
 
-/** The best model for this task; null if no server is connected. */
-export function route(cands: Candidate[], task: Task): Route | null {
+/** What Auto has seen each model do on each kind of task: `${kind}|${profile}|${model}` → outcomes. */
+export type RouteStats = Record<string, { ok: number; fail: number }>;
+export type RoutePrefs = Partial<Record<TaskKind, string>>;
+export const statKey = (kind: TaskKind | string, profile: string, model: string) => `${kind}|${profile}|${model}`;
+
+/** Score bonus from experience (scores run ~0-100): up to ±30 once a model has a few outcomes on this kind of task. */
+export function learnedBonus(st?: { ok: number; fail: number }): number {
+  if (!st) return 0;
+  const n = st.ok + st.fail;
+  if (n < 2) return 0;
+  return Math.max(-30, Math.min(30, ((st.ok - 1.5 * st.fail) / (n + 2)) * 40));
+}
+
+/** The best model for this task; null if no server is connected. Your preference wins; then score + experience. */
+export function route(cands: Candidate[], task: Task, opts: { stats?: RouteStats; prefs?: RoutePrefs } = {}): Route | null {
   const usable = cands.filter((c) => !isEmbedding(c.model));
   if (!usable.length) return null;
+  const pref = opts.prefs?.[task.kind];
+  const chosen = pref ? usable.find((c) => `${c.profile}/${c.model.id}` === pref) : undefined;
+  if (chosen) return { profile: chosen.profile, model: chosen.model.id, task, reason: `${task.label} → ${chosen.model.id.replace(/:latest$/, '')}, your choice for ${task.label}`, score: 100 };
   let best: { c: Candidate; s: number; why: string[] } | null = null;
   for (const c of usable) {
     const r = score(c, task);
+    const st = opts.stats?.[statKey(task.kind, c.profile, c.model.id)];
+    const bonus = learnedBonus(st);
+    if (bonus) {
+      r.s += bonus;
+      if (Math.abs(bonus) >= 1) r.why.push(`${bonus > 0 ? 'did well' : 'struggled'} on ${task.label} before (${st!.ok}/${st!.ok + st!.fail})`);
+    }
     if (!best || r.s > best.s) best = { c, ...r };
   }
   const b = best!;

@@ -33,7 +33,7 @@ import type { Conversation, Node, Attachment } from './store.ts';
 import { systemPromptFor } from './chat.ts';
 import { classify as classifyTask, route as routeTask, isLocalUrl } from './router.ts';
 import type { Candidate } from './router.ts';
-import { detectChecks, staticChecks, runCheck, failureReport, artifactProblems } from './validate.ts';
+import { detectChecks, staticChecks, runCheck, failureReport, artifactProblems, appRunCommand, runApp } from './validate.ts';
 import type { CheckResult } from './validate.ts';
 import * as G from './git.ts';
 import { classify, extractText } from './extract.ts';
@@ -41,6 +41,7 @@ import { detect, scaffold } from './packaging.ts';
 import { uiDir } from './paths.ts';
 import { adoptLoginPath, openWith, zipFolder, IS_MAC } from './platform.ts';
 import { vaultName } from './vault.ts';
+import { routeStats, recordOutcome, resetRouteStats } from './routestats.ts';
 import { knowledgeTool, needsSearch, embedKnowledge, embeddingModel } from './knowledge.ts';
 import { startLog, log, tailLog, logFile, redact } from './log.ts';
 
@@ -57,7 +58,7 @@ const mask = (k?: string) => (k ? `••••${k.slice(-4)}` : '');
 const expandHome = (p: string) => p.replace(/^~(?=$|\/)/, os.homedir());
 
 type ConnStatus = { ok: boolean; error: string; checking: boolean; models: ModelInfo[]; baseUrl: string; checkedAt: number };
-type Run = { convId: string; nodeId: string; agent: Agent; blocks: Block[]; startedAt: number; status: string | null; stopped: boolean; changed: Set<string>; worked: boolean; abort: AbortController };
+type Run = { validation?: 'pass' | 'fail'; convId: string; nodeId: string; agent: Agent; blocks: Block[]; startedAt: number; status: string | null; stopped: boolean; changed: Set<string>; worked: boolean; abort: AbortController };
 
 // ---------- native dialogs: through the app (Tauri) when there is one, else AppleScript ----------
 
@@ -470,8 +471,11 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
         const root = c.folder!;
         const checks = detectChecks(root, [...run.changed]);
         const statics = staticChecks(root, [...run.changed]);
-        if (!checks.length && !statics.length) return final;
-        if (attempt === 1) vlog(run, `Validating: ${[...statics.map((x) => x.label), ...checks.map((x) => x.label)].join(', ')}`);
+        // run the app too, when code changed and the project has a dev/start script
+        const codeChanged = [...run.changed].some((f) => !/\.(md|txt|png|jpe?g|gif|svg|ico)$/i.test(f));
+        const appRun = codeChanged && globalCfg().runCheck !== false ? appRunCommand(root) : null;
+        if (!checks.length && !statics.length && !appRun) return final;
+        if (attempt === 1) vlog(run, `Validating: ${[...statics.map((x) => x.label), ...checks.map((x) => x.label), ...(appRun ? [appRun.label] : [])].join(', ')}`);
         run.status = 'Validating…';
         broadcast({ type: 'status', conv: run.convId, node: run.nodeId, text: 'Validating…' });
         const results: CheckResult[] = [...statics];
@@ -481,7 +485,13 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           results.push(r);
           if (!r.ok && /install$/.test(ch.label)) break; // nothing else can pass without dependencies
         }
+        if (appRun && !run.stopped && results.every((r) => r.ok)) {
+          run.status = 'Running the app…';
+          broadcast({ type: 'status', conv: run.convId, node: run.nodeId, text: run.status });
+          results.push(await runApp(root, appRun, run.abort.signal));
+        }
         const failed = results.filter((r) => !r.ok);
+        run.validation = failed.length ? 'fail' : 'pass';
         if (!failed.length) {
           vlog(run, `✓ Validation passed: ${results.map((r) => r.label).join(', ')}`);
           return final;
@@ -502,10 +512,14 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     for (let attempt = 1; attempt <= 2 && !run.stopped; attempt++) {
       const problems = artifactProblems(final);
       if (!problems.length) {
-        if (/<artifact\b/.test(final)) vlog(run, '✓ Artifact checked');
+        if (/<artifact\b/.test(final)) {
+          vlog(run, '✓ Artifact checked');
+          run.validation = 'pass';
+        }
         return final;
       }
       vlog(run, `✗ Artifact check failed: ${problems.join('; ')}${attempt < 2 ? ' · fixing…' : ''}`);
+      run.validation = 'fail';
       if (attempt === 2) return final;
       const again = await agent.send(`Cruz checked your artifact and found problems:\n${problems.map((p) => `- ${p}`).join('\n')}\n\nFix them and write the whole artifact again with the same id.`);
       if (again) final = again;
@@ -573,7 +587,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       if (![...conn.values()].some((x) => x.ok)) await Promise.all(Object.keys(g0.profiles).map((n) => checkConnection(n)));
       const cands: Candidate[] = [];
       for (const [name, st] of conn) if (st.ok && g0.profiles[name]) for (const m of st.models) cands.push({ profile: name, profileType: g0.profiles[name].type, model: m });
-      routed = routeTask(cands, task);
+      routed = routeTask(cands, task, { stats: routeStats(), prefs: g0.routePrefs });
       if (!routed) throw new Error('Auto needs a connected model server. Check Settings → Connections.');
     }
     const agent = await agentFor(routed ? { ...c, profile: routed.profile, model: routed.model } : c);
@@ -584,6 +598,8 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     let userNode: Node;
     if (b.regenerate) {
       const a = c.nodes[String(b.regenerate)];
+      // regenerating an Auto reply means it wasn't good enough: Auto learns from that
+      if (a?.routeKind && a.routeProfile && a.model && !a.error) recordOutcome(a.routeKind, a.routeProfile, a.model, false);
       if (!a?.parent) throw new Error('Nothing to regenerate');
       userNode = c.nodes[a.parent];
       if (!userNode) throw new Error('Nothing to regenerate');
@@ -598,7 +614,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       if (!Object.values(c.nodes).some((n) => n.role === 'assistant')) c.title = titleFrom(text || atts[0]?.name || 'New chat');
     }
     if (b.auto) userNode.auto = true;
-    const asst: Node = { id: store.newId('n'), parent: userNode.id, role: 'assistant', createdAt: Date.now(), content: '', blocks: [], model: provider.model, route: routed?.reason, interrupted: true };
+    const asst: Node = { id: store.newId('n'), parent: userNode.id, role: 'assistant', createdAt: Date.now(), content: '', blocks: [], model: provider.model, route: routed?.reason, routeKind: routed?.task.kind, routeProfile: routed?.profile, interrupted: true };
     c.nodes[asst.id] = asst;
     c.current = asst.id;
     if (!routed) c.model = provider.model;
@@ -690,6 +706,10 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           fresh.nodes[asst.id] = asst;
           store.saveConversation(fresh);
           broadcast({ type: 'turn_end', conv: c.id, node: asst, contextPct: contextPct(fresh) });
+          if (routed && !run.stopped) {
+            const good = asst.error ? false : run.validation ? run.validation === 'pass' : true;
+            recordOutcome(routed.task.kind, routed.profile, provider.model, good);
+          }
           log(asst.error ? 'warn' : 'info', `turn end · conv ${c.id} · ${asst.ms} ms · ${asst.usage?.completion ?? 0} tokens${asst.stopped ? ' · stopped' : ''}${asst.error ? ` · error: ${asst.error}` : ''}`);
         } catch (e: any) {
           console.error(`[cruz] could not save the reply: ${e?.message ?? e}`);
@@ -986,6 +1006,9 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
             autoRoute: g.autoRoute !== false,
             directMode: g.directMode !== false,
             autoValidate: g.autoValidate !== false,
+            runCheck: g.runCheck !== false,
+            routePrefs: g.routePrefs ?? {},
+            parallelPerServer: g.parallelPerServer ?? null,
             configFile: path.join(HOME, 'config.json'),
           });
         }
@@ -1016,7 +1039,17 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
               else delete (g as any)[k];
             }
           if (typeof b.webFetch === 'boolean') g.webFetch = b.webFetch;
-          for (const k of ['autoRoute', 'directMode', 'autoValidate'] as const) if (typeof b[k] === 'boolean') g[k] = b[k];
+          for (const k of ['autoRoute', 'directMode', 'autoValidate', 'runCheck'] as const) if (typeof b[k] === 'boolean') g[k] = b[k];
+          if (b.routePrefs && typeof b.routePrefs === 'object') {
+            const prefs: Record<string, string> = {};
+            for (const k of ['code', 'vision', 'reasoning', 'long', 'chat']) if (typeof b.routePrefs[k] === 'string' && b.routePrefs[k]) prefs[k] = b.routePrefs[k];
+            g.routePrefs = prefs;
+          }
+          if (b.parallelPerServer !== undefined) {
+            const n = Math.round(Number(b.parallelPerServer));
+            if (n >= 1 && n <= 8) g.parallelPerServer = n;
+            else delete g.parallelPerServer;
+          }
           if (['duckduckgo', 'searxng', 'off'].includes(b.webSearch)) g.webSearch = b.webSearch;
           if (['default', 'acceptEdits', 'plan', 'yolo'].includes(b.permissionMode)) g.permissionMode = b.permissionMode;
           saveGlobalConfig(g);
@@ -1186,6 +1219,11 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           log('info', `diagnostics exported to ${dest}`);
           return json(res, 200, { path: dest });
         }
+        case 'GET /api/route-stats':
+          return json(res, 200, { stats: routeStats() });
+        case 'POST /api/route-stats/reset':
+          resetRouteStats();
+          return json(res, 200, { ok: true });
         case 'GET /api/diagnostics':
           return json(res, 200, { text: diagnostics() });
         case 'POST /api/export-all': {

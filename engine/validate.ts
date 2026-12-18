@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
+import net from 'node:net';
 import { spawn, spawnSync } from 'node:child_process';
 import { which, shellFor, findBash, killTree, IS_WIN } from './platform.ts';
 
@@ -190,4 +191,101 @@ export function artifactProblems(text: string): string[] {
     else if (a.type === 'svg' && !/<svg[\s\S]*<\/svg>/.test(a.content)) p.push(`Artifact "${a.title}" (${a.id}): the SVG is incomplete (no closing </svg>).`);
   }
   return p;
+}
+
+// ---------- run it: start the app the way its scripts say, load its page, catch runtime errors ----------
+
+const RUNTIME_ERROR = /(\bError:|\bERR!|Failed to compile|SyntaxError|TypeError|ReferenceError|Cannot find module|Module not found|Unhandled|EADDRINUSE|Traceback \(most recent call last\))/;
+
+/** How to start this project, or null when there is nothing to run (no dev/start script). */
+export function appRunCommand(root: string): { label: string; cmd: string } | null {
+  let pkg: any;
+  try {
+    pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  } catch {
+    return null;
+  }
+  const s = pkg?.scripts ?? {};
+  const deps = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) };
+  const web = ['vite', 'next', 'react-scripts', 'astro', '@sveltejs/kit', 'nuxt', 'parcel', 'webpack-dev-server'].some((d) => d in deps);
+  const name = web && s.dev ? 'dev' : s.start ? 'start' : s.dev ? 'dev' : null;
+  if (!name || (/\b(watch|nodemon)\b/.test(String(s[name])) && !web)) return null;
+  const pm = exists(root, 'pnpm-lock.yaml') && has('pnpm') ? 'pnpm' : exists(root, 'yarn.lock') && has('yarn') ? 'yarn' : 'npm';
+  return { label: `run: ${pm} run ${name}`, cmd: `${pm} run ${name}` };
+}
+
+const freePort = () =>
+  new Promise<number>((resolve) => {
+    const srv = net.createServer();
+    srv.listen(0, '127.0.0.1', () => {
+      const p = (srv.address() as net.AddressInfo).port;
+      srv.close(() => resolve(p));
+    });
+    srv.on('error', () => resolve(0));
+  });
+
+/** Start the app, wait for its address (or for it to exit), request the page, and report what went wrong. */
+export async function runApp(root: string, run: { label: string; cmd: string }, signal?: AbortSignal, timeoutMs = 45_000): Promise<CheckResult> {
+  const t0 = Date.now();
+  const port = await freePort();
+  return new Promise((resolve) => {
+    const sh = shellFor(run.cmd, { login: true });
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(sh.file, sh.args, { cwd: root, env: { ...process.env, PORT: port ? String(port) : process.env.PORT, BROWSER: 'none', FORCE_COLOR: '0', NO_COLOR: '1' }, detached: !IS_WIN, windowsHide: true });
+    } catch (e: any) {
+      return resolve({ label: run.label, ok: false, output: String(e?.message ?? e), ms: 0 });
+    }
+    let out = '';
+    let urlSeenAt = -1;
+    let done = false;
+    const finish = (ok: boolean, note: string) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      killTree(child, 'SIGTERM');
+      setTimeout(() => killTree(child, 'SIGKILL'), 1500);
+      const clean = out.replace(/\x1b\[[0-9;]*m/g, '').trim();
+      resolve({ label: run.label, ok, output: [note, tail(clean, 60)].filter(Boolean).join('\n'), ms: Date.now() - t0 });
+    };
+    const onAbort = () => finish(true, 'stopped');
+    signal?.addEventListener('abort', onAbort, { once: true });
+    const timer = setTimeout(() => finish(true, `started and still running after ${Math.round(timeoutMs / 1000)} s (no address printed)`), timeoutMs);
+    const onData = (b: Buffer) => {
+      out += b.toString();
+      if (out.length > 200_000) out = out.slice(-100_000);
+      if (urlSeenAt >= 0 || done) return;
+      const plain = out.replace(/\x1b\[[0-9;]*m/g, '');
+      const m = plain.match(/https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):(\d+)[^\s'"]*/);
+      // servers that only say "listening on port 3000"
+      const p = m ? null : plain.match(/(?:listening|running|started|ready|serving)[^\n]*?(?:port\s*:?\s*|:)(\d{2,5})\b/i);
+      if (!m && !p) return;
+      urlSeenAt = out.length;
+      const url = m ? m[0].replace('0.0.0.0', '127.0.0.1').replace(/[).,]+$/, '') : `http://127.0.0.1:${p![1]}/`;
+      void (async () => {
+        try {
+          const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
+          const body = await res.text();
+          await new Promise((r) => setTimeout(r, 1500)); // let the dev server report errors from that request
+          const after = out.slice(urlSeenAt).replace(/\x1b\[[0-9;]*m/g, '');
+          if (res.status >= 500) return finish(false, `${url} answered ${res.status} ${res.statusText}`);
+          if (RUNTIME_ERROR.test(after)) return finish(false, `${url} loaded, but the app reported an error:`);
+          if (!body.trim()) return finish(false, `${url} answered with an empty page`);
+          finish(true, `${url} answered ${res.status}`);
+        } catch (e: any) {
+          finish(false, `the app printed ${url} but it could not be loaded: ${e?.message ?? e}`);
+        }
+      })();
+    };
+    child.stdin?.on('error', () => {});
+    child.stdin?.end(); // an app waiting for keyboard input gets end-of-input instead of hanging the check
+    child.stdout!.on('data', onData);
+    child.stderr!.on('data', onData);
+    child.on('error', (e) => finish(false, `could not start: ${e.message}`));
+    child.on('close', (code) => {
+      if (done || urlSeenAt >= 0) return;
+      finish(code === 0, code === 0 ? 'ran and exited cleanly' : `exited with code ${code} before it was ready`);
+    });
+  });
 }

@@ -52,6 +52,9 @@ export type Node = {
   model?: string;
   /** assistant: why Auto picked this model. user: sent by Cruz itself (an automatic fix request). */
   route?: string;
+  /** assistant: the kind of task and the server Auto chose (for learning from outcomes). */
+  routeKind?: string;
+  routeProfile?: string;
   auto?: boolean;
   error?: string;
   stopped?: boolean;
