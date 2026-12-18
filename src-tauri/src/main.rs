@@ -1,0 +1,348 @@
+// Cruz: the desktop app (macOS and Windows). It starts the Cruz engine (a bundled single executable), waits for the address it prints,
+// and opens the window on it. The engine asks for native dialogs with "@@{json}" lines on stdout and gets the
+// answers as JSON lines on stdin; when the app quits, stdin closes and the engine exits.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use tauri::menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_dialog::DialogExt;
+
+struct Engine {
+    child: Mutex<Option<Child>>,
+    stdin: Arc<Mutex<Option<ChildStdin>>>,
+}
+
+/// A lock that survives a panic in another thread (the data is still usable; never take the app down over it).
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Start a program without a console window flashing up on Windows.
+fn quiet(c: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    c
+}
+
+fn home_dir() -> PathBuf {
+    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_default()
+}
+
+fn open_external(url: &str) {
+    #[cfg(target_os = "macos")]
+    let r = Command::new("/usr/bin/open").arg(url).spawn();
+    #[cfg(windows)]
+    let r = quiet(&mut Command::new("rundll32.exe")).args(["url.dll,FileProtocolHandler", url]).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let r = Command::new("xdg-open").arg(url).spawn();
+    if let Err(e) = r {
+        eprintln!("[cruz] couldn't open {url}: {e}");
+    }
+}
+
+fn engine_command(app: &AppHandle) -> Result<Command, String> {
+    // Development: CRUZ_ENGINE="node /path/to/bin/cruz.js" runs the engine from source.
+    if let Ok(cmd) = std::env::var("CRUZ_ENGINE") {
+        let mut parts = cmd.split_whitespace();
+        let mut c = Command::new(parts.next().unwrap_or("node"));
+        c.args(parts);
+        return Ok(c);
+    }
+    let exe = std::env::current_exe().map_err(|e| format!("Couldn't find Cruz's own location: {e}"))?;
+    let dir = exe.parent().ok_or("Couldn't find Cruz's folder")?.to_path_buf();
+    let name = if cfg!(windows) { "cruz-engine.exe" } else { "cruz-engine" };
+    let path = dir.join(name);
+    if !path.exists() {
+        return Err(format!("The Cruz engine is missing ({}). Reinstall Cruz.", path.display()));
+    }
+    let mut c = Command::new(path);
+    quiet(&mut c);
+    if let Ok(res) = app.path().resource_dir() {
+        // Windows resource paths can carry the \\?\ prefix, which Node handles but other tools don't
+        let s = res.to_string_lossy().trim_start_matches(r"\\?\").to_string();
+        c.env("CRUZ_RESOURCES", s);
+    }
+    Ok(c)
+}
+
+fn send(stdin: &Arc<Mutex<Option<ChildStdin>>>, v: serde_json::Value) {
+    if let Some(s) = lock(stdin).as_mut() {
+        let _ = writeln!(s, "{}", v);
+        let _ = s.flush();
+    }
+}
+
+/// A dialog the engine asked for: answer with {"id", "path"} (path null when cancelled).
+fn handle_request(app: &AppHandle, stdin: Arc<Mutex<Option<ChildStdin>>>, req: serde_json::Value) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let id = req.get("id").cloned().unwrap_or(serde_json::Value::Null);
+        let kind = req.get("kind").and_then(|k| k.as_str()).unwrap_or("");
+        let home = home_dir();
+        let path: Option<String> = match kind {
+            "pickFolder" => {
+                let title = req.get("title").and_then(|t| t.as_str()).unwrap_or("Choose a folder").to_string();
+                app.dialog()
+                    .file()
+                    .set_title(&title)
+                    .set_can_create_directories(true)
+                    .set_directory(&home)
+                    .blocking_pick_folder()
+                    .and_then(|p| p.into_path().ok())
+                    .map(|p| p.to_string_lossy().into_owned())
+            }
+            "saveFile" => {
+                let name = req.get("name").and_then(|t| t.as_str()).unwrap_or("Untitled").to_string();
+                app.dialog()
+                    .file()
+                    .set_file_name(&name)
+                    .set_directory(home.join("Downloads"))
+                    .set_can_create_directories(true)
+                    .blocking_save_file()
+                    .and_then(|p| p.into_path().ok())
+                    .map(|p| p.to_string_lossy().into_owned())
+            }
+            _ => None,
+        };
+        send(&stdin, serde_json::json!({ "id": id, "path": path }));
+    });
+}
+
+fn start_engine(app: &AppHandle) -> Result<(), String> {
+    let mut cmd = engine_command(app)?;
+    cmd.arg("--gui-server")
+        .env("CRUZ_HOST", "tauri")
+        .env("CRUZ_GUI_APP", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit());
+    let mut child = cmd.spawn().map_err(|e| format!("Couldn't start the Cruz engine: {e}"))?;
+    let stdout = child.stdout.take().ok_or("no stdout")?;
+    let stdin = Arc::new(Mutex::new(child.stdin.take()));
+    app.manage(Engine { child: Mutex::new(Some(child)), stdin: stdin.clone() });
+
+    let app2 = app.clone();
+    std::thread::spawn(move || {
+        let mut opened = false;
+        for line in BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break };
+            if let Some(url) = line.strip_prefix("CRUZ_GUI_URL=") {
+                if !opened {
+                    opened = true;
+                    let url = url.trim().to_string();
+                    let app3 = app2.clone();
+                    let _ = app2.run_on_main_thread(move || open_window(&app3, &url));
+                }
+            } else if let Some(json) = line.strip_prefix("@@") {
+                if let Ok(req) = serde_json::from_str::<serde_json::Value>(json) {
+                    handle_request(&app2, stdin.clone(), req);
+                }
+            } else if !line.trim().is_empty() {
+                eprintln!("[engine] {line}");
+            }
+        }
+        // The engine ended. If it never came up, say so; otherwise the app has nothing left to show.
+        let app3 = app2.clone();
+        let _ = app2.run_on_main_thread(move || {
+            if !opened {
+                app3.dialog()
+                    .message("The Cruz engine stopped before it started. Reinstall Cruz, or run it from Terminal to see the error.")
+                    .title("Cruz couldn't start")
+                    .blocking_show();
+            }
+            app3.exit(1);
+        });
+    });
+    Ok(())
+}
+
+fn open_window(app: &AppHandle, url: &str) {
+    let Ok(parsed) = url.parse() else { return };
+    let origin = url.split("/?").next().unwrap_or(url).to_string();
+    let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(parsed));
+    #[cfg(target_os = "macos")]
+    let builder = builder.title_bar_style(tauri::TitleBarStyle::Visible);
+    let w = builder
+        .title("Cruz")
+        .inner_size(1320.0, 860.0)
+        .min_inner_size(760.0, 520.0)
+        .disable_drag_drop_handler() // let the page take dropped files
+        .on_navigation(move |u| {
+            // stay on the engine's page; anything else opens in the default browser
+            let s = u.as_str();
+            if s.starts_with(&origin) || s.starts_with("about:") || s.starts_with("blob:") || s.starts_with("data:") {
+                return true;
+            }
+            if s.starts_with("http://") || s.starts_with("https://") || s.starts_with("mailto:") {
+                open_external(s);
+            }
+            false
+        })
+        .build();
+    match w {
+        Ok(w) => {
+            let _ = w.set_focus();
+        }
+        Err(e) => {
+            app.dialog().message(format!("Couldn't open the Cruz window: {e}")).title("Cruz").blocking_show();
+            app.exit(1);
+        }
+    }
+}
+
+fn command(app: &AppHandle, cmd: &str) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.eval(&format!("window.cruzCommand && window.cruzCommand({:?})", cmd));
+        let _ = w.set_focus();
+    }
+}
+
+fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let item = |id: &str, label: &str, accel: Option<&str>| MenuItem::with_id(app, id, label, true, accel);
+    let sep = || PredefinedMenuItem::separator(app);
+    let about = AboutMetadata {
+        name: Some("Cruz".into()),
+        version: Some(app.package_info().version.to_string()),
+        comments: Some("A local-first AI chat and coding app. Runs on your own models.".into()),
+        ..Default::default()
+    };
+    let app_menu = Submenu::with_items(
+        app,
+        "Cruz",
+        true,
+        &[
+            &PredefinedMenuItem::about(app, Some("About Cruz"), Some(about))?,
+            &sep()?,
+            &item("settings", "Settings…", Some("CmdOrCtrl+,"))?,
+            &sep()?,
+            #[cfg(target_os = "macos")]
+            &PredefinedMenuItem::services(app, None)?,
+            #[cfg(target_os = "macos")]
+            &sep()?,
+            #[cfg(target_os = "macos")]
+            &PredefinedMenuItem::hide(app, None)?,
+            #[cfg(target_os = "macos")]
+            &PredefinedMenuItem::hide_others(app, None)?,
+            #[cfg(target_os = "macos")]
+            &PredefinedMenuItem::show_all(app, None)?,
+            #[cfg(target_os = "macos")]
+            &sep()?,
+            &PredefinedMenuItem::quit(app, None)?,
+        ],
+    )?;
+    let file = Submenu::with_items(
+        app,
+        "File",
+        true,
+        &[
+            &item("new", "New Chat", Some("CmdOrCtrl+N"))?,
+            &item("newProject", "New Project…", Some("CmdOrCtrl+Shift+O"))?,
+            &sep()?,
+            &item("search", "Search Chats…", Some("CmdOrCtrl+K"))?,
+            &sep()?,
+            &item("package", if cfg!(windows) { "Package as App…" } else { "Package as Mac App (DMG)…" }, None)?,
+            &sep()?,
+            &PredefinedMenuItem::close_window(app, None)?,
+        ],
+    )?;
+    let edit = Submenu::with_items(
+        app,
+        "Edit",
+        true,
+        &[
+            &PredefinedMenuItem::undo(app, None)?,
+            &PredefinedMenuItem::redo(app, None)?,
+            &sep()?,
+            &PredefinedMenuItem::cut(app, None)?,
+            &PredefinedMenuItem::copy(app, None)?,
+            &PredefinedMenuItem::paste(app, None)?,
+            &PredefinedMenuItem::select_all(app, None)?,
+        ],
+    )?;
+    let view = Submenu::with_items(
+        app,
+        "View",
+        true,
+        &[
+            &item("toggleSidebar", "Toggle Sidebar", Some("CmdOrCtrl+B"))?,
+            &item("togglePanel", "Toggle Artifacts Panel", Some("CmdOrCtrl+\\"))?,
+            &sep()?,
+            &PredefinedMenuItem::fullscreen(app, None)?,
+        ],
+    )?;
+    let chat = Submenu::with_items(
+        app,
+        "Chat",
+        true,
+        &[
+            &item("regenerate", "Regenerate Reply", Some("CmdOrCtrl+R"))?,
+            &item("copyLast", "Copy Last Reply", Some("CmdOrCtrl+Shift+C"))?,
+            &item("stop", "Stop", Some("CmdOrCtrl+."))?,
+        ],
+    )?;
+    let window = Submenu::with_items(app, "Window", true, &[&PredefinedMenuItem::minimize(app, None)?, &PredefinedMenuItem::maximize(app, None)?])?;
+    let help = Submenu::with_items(app, "Help", true, &[&item("shortcuts", "Keyboard Shortcuts", Some("CmdOrCtrl+/"))?])?;
+    Menu::with_items(app, &[&app_menu, &file, &edit, &view, &chat, &window, &help])
+}
+
+fn main() {
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+            }
+        }))
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .menu(build_menu)
+        .on_menu_event(|app, e| command(app, e.id().as_ref()))
+        .setup(|app| {
+            if let Err(e) = start_engine(app.handle()) {
+                app.dialog().message(e).title("Cruz couldn't start").blocking_show();
+                std::process::exit(1);
+            }
+            Ok(())
+        })
+        .build(tauri::generate_context!());
+    let app = match app {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("Cruz couldn't start: {e}");
+            std::process::exit(1);
+        }
+    };
+
+    app.run(|app, event| match event {
+        RunEvent::Exit => {
+            if let Some(engine) = app.try_state::<Engine>() {
+                lock(&engine.stdin).take(); // closing stdin tells the engine to exit
+                if let Some(mut child) = lock(&engine.child).take() {
+                    for _ in 0..20 {
+                        if let Ok(Some(_)) = child.try_wait() {
+                            return;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                    }
+                    let _ = child.kill();
+                }
+            }
+        }
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen { has_visible_windows: false, .. } => {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        }
+        _ => {}
+    });
+}

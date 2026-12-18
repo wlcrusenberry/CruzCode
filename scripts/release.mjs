@@ -1,0 +1,233 @@
+#!/usr/bin/env node
+// The whole release, for macOS (Apple Silicon, or Intel on an Intel Mac) and Windows x64:
+//   gates (no-Anthropic check, type-checks, tests) → version bump → UI → icons → engines (smoke-tested) →
+//   Tauri builds → verified, versioned files in dist/:
+//     dist/Cruz-<version>-<arch>.dmg
+//     dist/Cruz-<version>-x64-setup.exe
+// The gates run before the bump, so a failing build never uses up a version number. Nothing in dist/ is ever
+// overwritten: a rebuild of the same version is saved as …-build2, …-build3.
+//   node scripts/release.mjs            next patch version (2.1.0 → 2.1.1), Mac and Windows
+//   node scripts/release.mjs --minor    next minor version (2.1.3 → 2.2.0)
+//   node scripts/release.mjs --major    next major version
+//   node scripts/release.mjs --version 3.0.0
+//   node scripts/release.mjs --no-bump  rebuild this version
+//   --mac-only / --windows-only          one platform
+//   --skip-tests                         skip npm test (the type-checks still run)
+// Windows is cross-built from the Mac. It needs, in ~/.local/cruz-toolchain (or $CRUZ_TOOLCHAIN): LLVM (clang-cl,
+// lld-link), NSIS (nsis/nsis-3.13/bin/makensis), and the Rust target x86_64-pc-windows-msvc with cargo-xwin. The
+// official Windows node.exe for the engine is downloaded from nodejs.org and checked against its published SHA-256.
+import { spawnSync, spawn } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const args = process.argv.slice(2);
+const arch = process.arch === 'arm64' ? 'aarch64' : 'x64';
+const DIST = path.join(ROOT, 'dist');
+const MAC = !args.includes('--windows-only');
+const WIN = !args.includes('--mac-only');
+const WIN_TARGET = 'x86_64-pc-windows-msvc';
+const TOOLS = process.env.CRUZ_TOOLCHAIN || path.join(os.homedir(), '.local', 'cruz-toolchain');
+const dmgName = (v) => `Cruz-${v}-${arch}.dmg`;
+const exeName = (v) => `Cruz-${v}-x64-setup.exe`;
+const released = (v) => fs.existsSync(path.join(DIST, dmgName(v))) || fs.existsSync(path.join(DIST, exeName(v)));
+const node = process.execPath;
+const bin = (p) => path.join(ROOT, 'node_modules', '.bin', p);
+const fail = (msg) => {
+  console.error(`\n✗ ${msg}`);
+  process.exit(1);
+};
+const run = (label, cmd, a, opts = {}) => {
+  console.log(`\n▸ ${label}`);
+  const r = spawnSync(cmd, a, { cwd: ROOT, stdio: 'inherit', ...opts });
+  if (r.status !== 0) fail(`${label} failed${r.error ? `: ${r.error.message}` : ''}`);
+};
+
+// ---------- Windows toolchain (checked up front, before any work) ----------
+let winEnv = null;
+if (WIN) {
+  const llvm = fs.existsSync(TOOLS) ? fs.readdirSync(TOOLS).filter((d) => /^LLVM-/.test(d)).sort().pop() : undefined;
+  const llvmBin = llvm && path.join(TOOLS, llvm, 'bin');
+  const nsisBin = path.join(TOOLS, 'nsis', 'nsis-3.13', 'bin');
+  const cargoBin = path.join(os.homedir(), '.cargo', 'bin');
+  const missing = [];
+  if (!llvmBin || !fs.existsSync(path.join(llvmBin, 'clang-cl'))) missing.push(`LLVM (clang-cl, lld-link) in ${TOOLS}/LLVM-*`);
+  if (!fs.existsSync(path.join(nsisBin, 'makensis'))) missing.push(`NSIS makensis in ${nsisBin}`);
+  if (!fs.existsSync(path.join(cargoBin, 'cargo-xwin'))) missing.push('cargo-xwin (cargo install --locked cargo-xwin)');
+  const targets = spawnSync(path.join(cargoBin, 'rustup'), ['target', 'list', '--installed'], { encoding: 'utf8' }).stdout ?? '';
+  if (!targets.includes(WIN_TARGET)) missing.push(`the Rust target (rustup target add ${WIN_TARGET})`);
+  if (missing.length) fail(`The Windows build needs:\n  - ${missing.join('\n  - ')}\nOr build only the Mac app with --mac-only.`);
+  // makensis needs a UTF-8 locale (NSIS bug #1165), or it crashes generating the language tables
+  winEnv = { ...process.env, CI: 'true', LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8', PATH: [nsisBin, llvmBin, cargoBin, process.env.PATH].join(path.delimiter) };
+}
+
+// ---------- gates: nothing is built or bumped unless the code passes ----------
+run('Checking for Anthropic endpoints', node, ['scripts/check-no-anthropic.mjs']);
+run('Type-checking the interface', bin('tsc'), ['--noEmit', '-p', 'app']);
+run('Type-checking the engine', bin('tsc'), ['--noEmit', '-p', 'engine']);
+if (!args.includes('--skip-tests')) run('Running the tests', node, ['--test', 'test/']);
+
+// ---------- version ----------
+const current = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
+const bump = (v, kind) => {
+  const [a, b, c] = v.split('.').map(Number);
+  return kind === 'major' ? `${a + 1}.0.0` : kind === 'minor' ? `${a}.${b + 1}.0` : `${a}.${b}.${c + 1}`;
+};
+let VERSION = current;
+const vi = args.indexOf('--version');
+if (vi >= 0) VERSION = args[vi + 1];
+else if (!args.includes('--no-bump')) {
+  VERSION = bump(current, args.includes('--major') ? 'major' : args.includes('--minor') ? 'minor' : 'patch');
+  while (released(VERSION)) VERSION = bump(VERSION, 'patch'); // never reuse a released number
+}
+if (!/^\d+\.\d+\.\d+$/.test(VERSION ?? '')) fail(`Not a version number: ${VERSION}`);
+if (VERSION !== current) {
+  // one version everywhere: package.json, the Tauri app, the Rust crate, the engine
+  const edit = (rel, fn) => {
+    const f = path.join(ROOT, rel);
+    const before = fs.readFileSync(f, 'utf8');
+    const after = fn(before);
+    if (after === before) throw new Error(`Could not set the version in ${rel}`);
+    fs.writeFileSync(f, after);
+  };
+  edit('package.json', (s) => s.replace(/"version":\s*"[^"]+"/, `"version": "${VERSION}"`));
+  edit('src-tauri/tauri.conf.json', (s) => s.replace(/"version":\s*"[^"]+"/, `"version": "${VERSION}"`));
+  edit('src-tauri/Cargo.toml', (s) => s.replace(/(\[package\][\s\S]*?\nversion\s*=\s*")[^"]+"/, `$1${VERSION}"`));
+  edit('engine/config.ts', (s) => s.replace(/export const VERSION = '[^']+'/, `export const VERSION = '${VERSION}'`));
+  console.log(`\n▸ Version ${current} → ${VERSION}`);
+} else console.log(`\n▸ Rebuilding version ${VERSION}`);
+
+run('Building the interface', bin('vite'), ['build']);
+if (!fs.existsSync(path.join(ROOT, 'app', 'dist', 'index.html'))) fail('The interface build has no index.html');
+run('Drawing the icons', node, ['scripts/icons.mjs']);
+
+/** A free name in dist/: the name itself, else name-build2, -build3, … */
+const freeName = (name) => {
+  const ext = name.endsWith('-setup.exe') ? '-setup.exe' : path.extname(name);
+  const stem = name.slice(0, -ext.length);
+  let out = path.join(DIST, name);
+  for (let n = 2; fs.existsSync(out); n++) out = path.join(DIST, `${stem}-build${n}${ext}`);
+  return out;
+};
+const sha256 = (f) => crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
+const outputs = [];
+
+// ---------- engine smoke test: the real binary starts, serves its API, and exits when its app goes away ----------
+async function smokeEngine(binPath) {
+  console.log('\n▸ Smoke-testing the engine (start, API, shutdown)');
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'cruz-smoke-'));
+  const env = { ...process.env, CRUZ_DATA: path.join(data, 'data'), CRUZ_HOME: path.join(data, 'home'), CRUZ_PROJECTS_DIR: path.join(data, 'p'), CRUZ_GUI_TOKEN: 'smoke', CRUZ_RESOURCES: ROOT };
+  const child = spawn(binPath, ['--gui-server'], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+  let out = '';
+  child.stdout.on('data', (d) => (out += d));
+  child.stderr.on('data', (d) => (out += d));
+  const exited = new Promise((r) => child.on('exit', (code) => r(code)));
+  try {
+    const url = await new Promise((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error(`no address after 20 s:\n${out}`)), 20000);
+      const poll = setInterval(() => {
+        const m = out.match(/CRUZ_GUI_URL=(\S+)/);
+        if (m) {
+          clearInterval(poll);
+          clearTimeout(t);
+          resolve(m[1]);
+        }
+      }, 50);
+      child.on('exit', (c) => reject(new Error(`the engine exited (${c}) before starting:\n${out}`)));
+    });
+    const base = new URL(url).origin;
+    const st = await fetch(`${base}/api/state`, { headers: { 'x-cruz-token': 'smoke' } }).then((r) => r.json());
+    if (st.version !== VERSION) throw new Error(`the engine reports ${st.version}, expected ${VERSION}`);
+    const page = await fetch(`${base}/`).then((r) => r.text());
+    if (!/<div id="root">/.test(page)) throw new Error('the engine does not serve the interface');
+    if ((await fetch(`${base}/%E0`)).status !== 400) throw new Error('a malformed address was not rejected');
+    if ((await fetch(`${base}/api/state`, { headers: { 'x-cruz-token': 'smoke' } })).status !== 200) throw new Error('the engine stopped answering');
+    child.stdin.end(); // what the app does when it quits
+    const code = await Promise.race([exited, new Promise((r) => setTimeout(() => r('timeout'), 5000))]);
+    if (code === 'timeout') throw new Error('the engine did not exit when its app closed');
+    console.log(`  ✓ starts, serves ${VERSION}, rejects bad input, exits cleanly`);
+  } catch (e) {
+    child.kill('SIGKILL');
+    fail(`Engine smoke test: ${e.message}`);
+  } finally {
+    fs.rmSync(data, { recursive: true, force: true });
+  }
+}
+
+// ---------- macOS ----------
+if (MAC) {
+  run('Building the Mac engine', node, ['scripts/build-engine.mjs']);
+  const engineBin = path.join(ROOT, 'src-tauri', 'binaries', `cruz-engine-${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}-apple-darwin`);
+  await smokeEngine(engineBin);
+  run('Building Cruz.app and the DMG (Tauri)', bin('tauri'), ['build', '--bundles', 'app,dmg'], { env: { ...process.env, CI: 'true' } });
+
+  const bundleDir = path.join(ROOT, 'src-tauri', 'target', 'release', 'bundle');
+  const app = path.join(bundleDir, 'macos', 'Cruz.app');
+  console.log('\n▸ Verifying Cruz.app and the DMG');
+  for (const p of ['Contents/MacOS/Cruz', 'Contents/MacOS/cruz-engine', 'Contents/Resources/ui/index.html', 'Contents/Resources/skills'])
+    if (!fs.existsSync(path.join(app, p))) fail(`Cruz.app is missing ${p}`);
+  const plist = fs.readFileSync(path.join(app, 'Contents', 'Info.plist'), 'utf8');
+  if (!plist.includes(`<string>${VERSION}</string>`)) fail(`Cruz.app's Info.plist does not say ${VERSION}`);
+  const sig = spawnSync('codesign', ['--verify', '--deep', '--strict', app], { encoding: 'utf8' });
+  if (sig.status !== 0) fail(`Cruz.app's signature does not verify: ${sig.stderr}`);
+  const dmgDir = path.join(bundleDir, 'dmg');
+  const dmg = fs.readdirSync(dmgDir).filter((f) => f.endsWith('.dmg') && f.includes(VERSION)).pop();
+  if (!dmg) fail(`No ${VERSION} DMG in ${dmgDir}`);
+  const ver = spawnSync('hdiutil', ['verify', path.join(dmgDir, dmg)], { encoding: 'utf8' });
+  if (ver.status !== 0) fail(`The DMG does not verify: ${ver.stderr}`);
+  console.log('  ✓ app contents, version, signature and DMG checksum');
+  fs.mkdirSync(DIST, { recursive: true });
+  const out = freeName(dmgName(VERSION));
+  fs.copyFileSync(path.join(dmgDir, dmg), out, fs.constants.COPYFILE_EXCL);
+  outputs.push(out);
+}
+
+// ---------- Windows ----------
+if (WIN) {
+  // the official node.exe of this exact Node version, checked against nodejs.org's published hash
+  const v = process.version;
+  const dir = path.join(TOOLS, 'node-win');
+  const winNode = path.join(dir, `node-${v}-win-x64`, 'node.exe');
+  if (!fs.existsSync(winNode)) {
+    console.log(`\n▸ Downloading the official Node ${v} for Windows (nodejs.org)`);
+    fs.mkdirSync(dir, { recursive: true });
+    const zip = path.join(dir, `node-${v}-win-x64.zip`);
+    const get = async (u) => {
+      const r = await fetch(u);
+      if (!r.ok) fail(`${u}: HTTP ${r.status}`);
+      return Buffer.from(await r.arrayBuffer());
+    };
+    const sums = (await get(`https://nodejs.org/dist/${v}/SHASUMS256.txt`)).toString();
+    const want = sums.split('\n').find((l) => l.endsWith(`  node-${v}-win-x64.zip`))?.split(/\s+/)[0];
+    const buf = await get(`https://nodejs.org/dist/${v}/node-${v}-win-x64.zip`);
+    if (!want || crypto.createHash('sha256').update(buf).digest('hex') !== want) fail('The Node download does not match its published SHA-256');
+    fs.writeFileSync(zip, buf);
+    run('Unpacking node.exe', 'unzip', ['-q', '-o', zip, `node-${v}-win-x64/node.exe`, '-d', dir]);
+  }
+  run('Building the Windows engine', node, ['scripts/build-engine.mjs', '--target', WIN_TARGET, '--node-exe', winNode]);
+  run('Building the Windows installer (Tauri, NSIS)', bin('tauri'), ['build', '--runner', 'cargo-xwin', '--target', WIN_TARGET, '--bundles', 'nsis'], { env: winEnv });
+
+  console.log('\n▸ Verifying the Windows installer');
+  const rel = path.join(ROOT, 'src-tauri', 'target', WIN_TARGET, 'release');
+  const nsisDir = path.join(rel, 'bundle', 'nsis');
+  const setup = fs.readdirSync(nsisDir).filter((f) => f.endsWith('-setup.exe') && f.includes(VERSION)).pop();
+  if (!setup) fail(`No ${VERSION} installer in ${nsisDir}`);
+  const buf = fs.readFileSync(path.join(nsisDir, setup));
+  if (buf.toString('latin1', 0, 2) !== 'MZ' || !buf.includes(Buffer.from('NullsoftInst'))) fail('The installer is not an NSIS Windows program');
+  const script = fs.readFileSync(path.join(rel, 'nsis', 'x64', 'installer.nsi'), 'utf8');
+  for (const want of ['/oname=cruz-engine.exe', '/oname=ui\\index.html', '/oname=skills\\', `!define VERSION "${VERSION}"`])
+    if (!script.includes(want)) fail(`The installer does not include ${want}`);
+  const app = fs.readFileSync(path.join(rel, 'Cruz.exe'));
+  if (app.readUInt16LE(app.readUInt32LE(0x3c) + 4) !== 0x8664) fail('Cruz.exe is not an x64 Windows program');
+  console.log('  ✓ NSIS installer with Cruz.exe, the engine, the interface and skills');
+  fs.mkdirSync(DIST, { recursive: true });
+  const out = freeName(exeName(VERSION));
+  fs.copyFileSync(path.join(nsisDir, setup), out, fs.constants.COPYFILE_EXCL);
+  outputs.push(out);
+}
+
+console.log('');
+for (const f of outputs) console.log(`✓ ${path.relative(ROOT, f)}  ${(fs.statSync(f).size / 1e6).toFixed(0)} MB  sha256 ${sha256(f).slice(0, 16)}…`);

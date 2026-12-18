@@ -1,0 +1,153 @@
+// TodoWrite, Task (subagents), AskUserQuestion, ExitPlanMode, Skill.
+import { skillsDir } from '../paths.ts';
+import fs from 'node:fs';
+import path from 'node:path';
+import { obj, ToolError } from './types.ts';
+import type { Tool, Todo } from './types.ts';
+import { color, println, choose, canAsk, ask, renderMarkdown, emit, guiMode } from '../ui.ts';
+import { HOME } from '../config.ts';
+
+export function renderTodos(todos: Todo[]) {
+  if (guiMode()) return emit({ type: 'todos', todos });
+  if (!todos.length) return;
+  for (const t of todos) {
+    const mark = t.status === 'completed' ? color.green('☑') : t.status === 'in_progress' ? color.orange('◐') : color.gray('☐');
+    const text = t.status === 'completed' ? color.gray(t.content) : t.status === 'in_progress' ? color.bold(t.content) : t.content;
+    println(`    ${mark} ${text}`);
+  }
+}
+
+export const TodoWrite: Tool = {
+  name: 'TodoWrite',
+  description:
+    'Keep a task list for work with several steps; the user sees it. Send the whole list each time. Exactly one item should be in_progress while you work. ' +
+    'Mark items completed as soon as they are done. Skip it for simple one-step requests.',
+  parameters: obj(
+    {
+      todos: {
+        type: 'array',
+        items: obj({ content: { type: 'string' }, status: { type: 'string', enum: ['pending', 'in_progress', 'completed'] } }, ['content', 'status']),
+      },
+    },
+    ['todos'],
+  ),
+  readOnly: true,
+  summarize: (i) => `${i.todos?.filter((t: Todo) => t.status === 'completed').length ?? 0}/${i.todos?.length ?? 0} done`,
+  async run(i, ctx) {
+    if (!Array.isArray(i.todos)) throw new ToolError('todos must be an array.');
+    ctx.state.todos = i.todos.map((t: any) => ({ content: String(t.content ?? ''), status: ['pending', 'in_progress', 'completed'].includes(t.status) ? t.status : 'pending' }));
+    if (!ctx.quiet) renderTodos(ctx.state.todos);
+    const left = ctx.state.todos.filter((t) => t.status !== 'completed').length;
+    return `Task list updated (${left} not done). Keep working through it.`;
+  },
+};
+
+export const Task: Tool = {
+  name: 'Task',
+  description:
+    'Hand a self-contained task to a subagent with a fresh context, and get back its final report. Good for broad searches ("where is X handled?") or ' +
+    'research that would fill your context with file contents. subagent_type "explore" is read-only and fast; "general-purpose" can also edit and run commands. ' +
+    'Write a complete prompt: the subagent sees none of this conversation. Several Task calls in one reply run one after another.',
+  parameters: obj(
+    {
+      description: { type: 'string', description: '3-5 word summary' },
+      prompt: { type: 'string', description: 'The full task, with every detail the subagent needs and what to report back' },
+      subagent_type: { type: 'string', enum: ['explore', 'general-purpose'] },
+    },
+    ['description', 'prompt'],
+  ),
+  readOnly: true, // the subagent asks for permission itself for anything that writes
+  summarize: (i) => `${i.subagent_type ?? 'general-purpose'}: ${i.description ?? ''}`,
+  async run(i, ctx) {
+    if (ctx.isSub) throw new ToolError('Subagents cannot start subagents.');
+    return ctx.runSubagent(String(i.prompt ?? ''), i.subagent_type === 'explore' ? 'explore' : 'general-purpose', String(i.description ?? 'task'));
+  },
+};
+
+export const AskUserQuestion: Tool = {
+  name: 'AskUserQuestion',
+  description: 'Ask the user a question when you truly cannot proceed without their decision. Give 2-4 short options; they can also type their own answer.',
+  parameters: obj({ question: { type: 'string' }, options: { type: 'array', items: { type: 'string' } } }, ['question']),
+  readOnly: true,
+  summarize: (i) => i.question,
+  async run(i) {
+    if (!canAsk()) return 'The user is not available to answer. Make the most reasonable choice, and say which one you made.';
+    const opts: string[] = Array.isArray(i.options) ? i.options.map(String).slice(0, 6) : [];
+    if (!opts.length) {
+      const a = await ask(`${color.cyan('?')} ${i.question}\n${color.cyan('›')} `);
+      return a ? `The user answered: ${a}` : 'The user gave no answer.';
+    }
+    const k = await choose(`${color.cyan('?')} ${color.bold(i.question)}`, [...opts, 'Type something else']);
+    if (k === opts.length) {
+      const a = await ask(color.cyan('› '));
+      return `The user answered: ${a}`;
+    }
+    return `The user chose: ${opts[k]}`;
+  },
+};
+
+export const ExitPlanMode: Tool = {
+  name: 'ExitPlanMode',
+  description: 'In plan mode, present your finished plan (markdown) to the user for approval. Only call this once you have researched enough to give a concrete plan.',
+  parameters: obj({ plan: { type: 'string' } }, ['plan']),
+  readOnly: true,
+  summarize: () => '',
+  async run(i, ctx) {
+    if (guiMode()) emit({ type: 'plan', text: String(i.plan ?? '') });
+    else println('\n' + color.bold('Plan') + '\n' + renderMarkdown(String(i.plan ?? '')) + '\n');
+    if (!canAsk()) {
+      ctx.setMode('default');
+      return 'Plan recorded. Proceed with it.';
+    }
+    const k = await choose('Proceed with this plan?', ['Yes, and accept edits automatically', 'Yes, and ask before each edit', 'No, keep planning']);
+    if (k === 2) {
+      const why = await ask(color.gray('What should change? ') );
+      return `The user did not approve the plan. Stay in plan mode and revise it.${why ? ` Their feedback: ${why}` : ''}`;
+    }
+    ctx.setMode(k === 0 ? 'acceptEdits' : 'default');
+    return 'The user approved the plan. Plan mode is off: carry it out now, keeping a TodoWrite list.';
+  },
+};
+
+// ---------- skills: folders with a SKILL.md, as in Claude Code ----------
+
+export type SkillInfo = { name: string; description: string; file: string };
+
+export function discoverSkills(cwd: string): SkillInfo[] {
+  const roots = [skillsDir(), path.join(HOME, 'skills'), path.join(cwd, '.cruz', 'skills'), path.join(cwd, '.claude', 'skills')];
+  const found = new Map<string, SkillInfo>();
+  for (const r of roots) {
+    let dirs: string[] = [];
+    try {
+      dirs = fs.readdirSync(r);
+    } catch {
+      continue;
+    }
+    for (const d of dirs) {
+      const file = path.join(r, d, 'SKILL.md');
+      if (!fs.existsSync(file)) continue;
+      const text = fs.readFileSync(file, 'utf8');
+      const fm = text.match(/^---\n([\s\S]*?)\n---/);
+      const get = (k: string) => fm?.[1].match(new RegExp(`^${k}:\\s*(.*)$`, 'm'))?.[1].trim().replace(/^["']|["']$/g, '');
+      found.set(get('name') || d, { name: get('name') || d, description: get('description') || '', file });
+    }
+  }
+  return [...found.values()];
+}
+
+export function makeSkillTool(skills: SkillInfo[]): Tool {
+  return {
+    name: 'Skill',
+    description: 'Load a skill: a set of instructions for a kind of task. Call it before doing a task that a listed skill covers, then follow what it says. Skills: ' +
+      skills.map((s) => `"${s.name}" (${s.description})`).join('; '),
+    parameters: obj({ name: { type: 'string' } }, ['name']),
+    readOnly: true,
+    summarize: (i) => i.name,
+    async run(i) {
+      const s = skills.find((k) => k.name === i.name);
+      if (!s) throw new ToolError(`No skill "${i.name}". Available: ${skills.map((k) => k.name).join(', ')}`);
+      const body = fs.readFileSync(s.file, 'utf8').replace(/^---\n[\s\S]*?\n---\n?/, '');
+      return `Skill "${s.name}" (files in ${path.dirname(s.file)}):\n\n${body}`;
+    },
+  };
+}

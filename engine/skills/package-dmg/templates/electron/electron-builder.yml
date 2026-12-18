@@ -1,0 +1,19 @@
+# electron-builder settings: `npx electron-builder --mac dmg zip`
+appId: __BUNDLE_ID__
+productName: __APP_NAME__
+directories:
+  output: dist-desktop
+files:
+  - packaging/electron/main.cjs
+  - __WEB_DIR__/**/*
+  - package.json
+extraMetadata:
+  main: packaging/electron/main.cjs
+mac:
+  category: public.app-category.productivity
+  target:
+    - target: dmg
+    - target: zip
+  # icon: packaging/icon.icns
+dmg:
+  title: __APP_NAME__ ${version}

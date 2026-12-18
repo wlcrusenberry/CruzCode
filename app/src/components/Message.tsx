@@ -1,0 +1,381 @@
+// One message: the user's bubble, or Cruz's reply drawn from its blocks (thinking, text with artifacts, tool
+// cards, diffs, to-dos, permission questions), with copy / edit / regenerate and ‹ 1/2 › version switching.
+import { memo, useMemo, useState } from 'react';
+import clsx from 'clsx';
+import {
+  Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, Pencil, RefreshCw, Brain, Terminal, FileText, FilePen, Search, Globe,
+  ListTodo, Bot, AlertTriangle, FolderTree, Wrench, ShieldQuestion, Code2, FileCode2, Image as ImageIcon, Boxes, Network, Paperclip, CircleStop, Info, Sparkles, ShieldCheck, ShieldAlert,
+} from 'lucide-react';
+import { Markdown } from './Markdown';
+import { Button, copyText, Spinner, fmtBytes } from './ui';
+import { api, attachmentUrl } from '../api';
+import { useStore, siblings } from '../store';
+import type { Block, Conversation, Node } from '../types';
+import { parseSegments } from '../lib/artifacts';
+import type { Artifact } from '../lib/artifacts';
+
+type Props = { node: Node; conv: Conversation; live?: { blocks: Block[]; status: string | null } | null; isLast: boolean; onEdit?: (n: Node) => void; versionOf: (key: string) => { version: number; versions: number } };
+
+export const Message = memo(function Message({ node, conv, live, isLast, onEdit, versionOf }: Props) {
+  if (node.role === 'user') return <UserMessage node={node} conv={conv} onEdit={onEdit} />;
+  return <AssistantMessage node={node} conv={conv} live={live} isLast={isLast} versionOf={versionOf} />;
+});
+
+function BranchNav({ conv, node }: { conv: Conversation; node: Node }) {
+  const sibs = siblings(conv, node);
+  if (sibs.length < 2) return null;
+  const i = sibs.findIndex((s) => s.id === node.id);
+  const go = (k: number) => api(`/api/conversations/${conv.id}/update`, { current: sibs[k].id });
+  const busy = !!useStore.getState().live;
+  return (
+    <div className="flex items-center text-[12px] text-muted">
+      <button disabled={i <= 0 || busy} onClick={() => go(i - 1)} className="rounded p-0.5 hover:bg-hover hover:text-fg disabled:opacity-30">
+        <ChevronLeft size={14} />
+      </button>
+      <span className="tabular-nums">
+        {i + 1} / {sibs.length}
+      </span>
+      <button disabled={i >= sibs.length - 1 || busy} onClick={() => go(i + 1)} className="rounded p-0.5 hover:bg-hover hover:text-fg disabled:opacity-30">
+        <ChevronRight size={14} />
+      </button>
+    </div>
+  );
+}
+
+function CopyBtn({ text, label }: { text: string; label?: string }) {
+  const [ok, setOk] = useState(false);
+  return (
+    <button
+      title="Copy"
+      onClick={async () => {
+        await copyText(text);
+        setOk(true);
+        setTimeout(() => setOk(false), 1300);
+      }}
+      className="flex items-center gap-1 rounded-md p-1.5 text-muted hover:bg-hover hover:text-fg"
+    >
+      {ok ? <Check size={14} /> : <Copy size={14} />}
+      {label && <span className="text-[12px]">{label}</span>}
+    </button>
+  );
+}
+
+function UserMessage({ node, conv, onEdit }: { node: Node; conv: Conversation; onEdit?: (n: Node) => void }) {
+  const [expanded, setExpanded] = useState(false);
+  const long = node.content.length > 1600 || node.content.split('\n').length > 24;
+  return (
+    <div className="group/msg flex flex-col items-end gap-1.5 fade-in">
+      {!!node.attachments?.length && (
+        <div className="flex max-w-[85%] flex-wrap justify-end gap-2">
+          {node.attachments.map((a) =>
+            a.kind === 'image' ? (
+              <img key={a.id} src={attachmentUrl(a.id)} alt={a.name} className="h-28 max-w-[220px] rounded-xl border border-line object-cover" />
+            ) : (
+              <div key={a.id} className="flex items-center gap-2 rounded-xl border border-line bg-card px-3 py-2 text-[12.5px]">
+                <Paperclip size={14} className="text-muted" />
+                <div>
+                  <div className="max-w-[220px] truncate font-medium">{a.name}</div>
+                  <div className="text-[11px] text-muted">{fmtBytes(a.size)}{a.chars ? ` · ${a.chars.toLocaleString()} chars` : ''}</div>
+                </div>
+              </div>
+            ),
+          )}
+        </div>
+      )}
+      {node.auto && (
+        <div className="flex items-center gap-1.5 text-[11.5px] text-muted">
+          <ShieldAlert size={12} className="text-warn" /> Sent automatically by Cruz's validation
+        </div>
+      )}
+      {node.content && (
+        <div className={clsx('relative max-w-[85%] rounded-2xl rounded-br-md px-4 py-2.5 leading-relaxed', node.auto ? 'border border-line bg-bg-2 text-[13px] text-fg-2' : 'bg-user text-[15px]')}>
+          <div className={clsx('whitespace-pre-wrap break-words', long && !expanded && 'max-h-80 overflow-hidden [mask-image:linear-gradient(to_bottom,black_75%,transparent)]')}>{node.content}</div>
+          {long && (
+            <button onClick={() => setExpanded(!expanded)} className="mt-1 flex items-center gap-1 text-[12px] text-muted hover:text-fg">
+              {expanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />} {expanded ? 'Show less' : 'Show more'}
+            </button>
+          )}
+        </div>
+      )}
+      <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover/msg:opacity-100">
+        <BranchNav conv={conv} node={node} />
+        <CopyBtn text={node.content} />
+        {onEdit && (
+          <button title="Edit" onClick={() => onEdit(node)} className="rounded-md p-1.5 text-muted hover:bg-hover hover:text-fg">
+            <Pencil size={14} />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function AssistantMessage({ node, conv, live, isLast, versionOf }: { node: Node; conv: Conversation; live?: Props['live']; isLast: boolean; versionOf: Props['versionOf'] }) {
+  const blocks = live?.blocks ?? node.blocks ?? [];
+  const streaming = !!live;
+  const text = useMemo(() => blocks.filter((b) => b.t === 'text').map((b: any) => b.text).join('\n\n'), [blocks]);
+  let artIndex = 0;
+  const lastText = blocks.map((b) => b.t).lastIndexOf('text');
+  const regenerate = async () => {
+    try {
+      await api('/api/send', { conv: conv.id, regenerate: node.id });
+    } catch (e: any) {
+      useStore.getState().toast(e.message, 'err');
+    }
+  };
+  return (
+    <div className="group/msg fade-in">
+      <div className="flex flex-col gap-3">
+        {blocks.map((b, i) => {
+          switch (b.t) {
+            case 'thinking':
+              return <Thinking key={i} text={b.text} live={streaming && !!b.open} />;
+            case 'text': {
+              const segs = parseSegments(b.text);
+              return (
+                <div key={i} className="text-[15px]">
+                  {segs.map((s, k) =>
+                    s.kind === 'md' ? (
+                      s.text.trim() ? <Markdown key={k} text={s.text} streaming={streaming && i === lastText} /> : null
+                    ) : (
+                      <ArtifactCard key={k} art={s.art} artKey={`${node.id}:${artIndex++}`} versionOf={versionOf} />
+                    ),
+                  )}
+                </div>
+              );
+            }
+            case 'tool':
+              return <ToolCard key={i} b={b} />;
+            case 'todos':
+              return <Todos key={i} todos={b.todos} />;
+            case 'plan':
+              return (
+                <div key={i} className="rounded-xl border border-accent/40 bg-accent-soft/40 p-4">
+                  <div className="mb-2 flex items-center gap-2 text-[13px] font-semibold text-accent">
+                    <ListTodo size={15} /> Proposed plan
+                  </div>
+                  <Markdown text={b.text} />
+                </div>
+              );
+            case 'route':
+              return (
+                <div key={i} className="flex w-fit items-center gap-1.5 rounded-full border border-line bg-bg-2 px-2.5 py-1 text-[12px] text-fg-2" title="Auto picked this model for the task">
+                  <Sparkles size={12} className="shrink-0 text-accent" /> Auto: {b.text}
+                </div>
+              );
+            case 'log': {
+              const ok = b.text.startsWith('✓');
+              const bad = b.text.startsWith('✗');
+              const Icon = ok ? ShieldCheck : bad ? ShieldAlert : Info;
+              return (
+                <div key={i} className={clsx('flex items-start gap-2 text-[12.5px]', ok ? 'text-ok' : bad ? 'text-warn' : 'text-muted')}>
+                  <Icon size={13} className="mt-0.5 shrink-0" /> {b.text.replace(/^[✓✗]\s*/, '')}
+                </div>
+              );
+            }
+            case 'error':
+              return (
+                <div key={i} className="flex items-start gap-2.5 rounded-xl border border-err/40 bg-err/10 px-4 py-3 text-[13.5px]">
+                  <AlertTriangle size={16} className="mt-0.5 shrink-0 text-err" />
+                  <div className="min-w-0 flex-1 whitespace-pre-wrap break-words">{b.text}</div>
+                  {!streaming && isLast && (
+                    <Button size="sm" variant="outline" onClick={regenerate}>
+                      <RefreshCw size={13} /> Retry
+                    </Button>
+                  )}
+                </div>
+              );
+            case 'ask':
+              return <AskCard key={i} b={b} />;
+          }
+        })}
+        {streaming && (
+          <div className="flex items-center gap-2 text-[13px] text-muted">
+            <span className="caret" />
+            <span>{live?.status ?? (blocks.length ? '' : 'Thinking…')}</span>
+          </div>
+        )}
+        {!streaming && node.stopped && (
+          <div className="flex items-center gap-1.5 text-[12.5px] text-muted">
+            <CircleStop size={13} /> Stopped
+          </div>
+        )}
+      </div>
+      {!streaming && (
+        <div className={clsx('mt-2 flex items-center gap-0.5 transition-opacity', isLast ? 'opacity-100' : 'opacity-0 group-hover/msg:opacity-100')}>
+          <CopyBtn text={text} />
+          <button title="Regenerate (⌘R)" onClick={regenerate} className="rounded-md p-1.5 text-muted hover:bg-hover hover:text-fg">
+            <RefreshCw size={14} />
+          </button>
+          <BranchNav conv={conv} node={node} />
+          <span className="ml-2 text-[11.5px] text-muted" title={node.usage ? `${node.usage.prompt.toLocaleString()} prompt + ${node.usage.completion.toLocaleString()} reply tokens` : ''}>
+            {node.model}
+            {node.ms ? ` · ${(node.ms / 1000).toFixed(1)}s` : ''}
+            {node.usage?.completion && node.ms ? ` · ${Math.round(node.usage.completion / (node.ms / 1000))} tok/s` : ''}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Thinking({ text, live }: { text: string; live: boolean }) {
+  const [open, setOpen] = useState(false);
+  const words = text.trim().split(/\s+/).length;
+  return (
+    <div className="rounded-xl border border-line bg-bg-2/60">
+      <button onClick={() => setOpen(!open)} className="flex w-full items-center gap-2 px-3.5 py-2 text-[13px] text-fg-2 hover:text-fg">
+        <Brain size={14} className={clsx(live && 'pulse text-accent')} />
+        <span>{live ? 'Thinking…' : 'Thought process'}</span>
+        <span className="text-[11.5px] text-muted">{words.toLocaleString()} words</span>
+        <ChevronDown size={14} className={clsx('ml-auto transition-transform', open && 'rotate-180')} />
+      </button>
+      {(open || live) && (
+        <div className={clsx('border-t border-line px-4 py-3 text-[13px] leading-relaxed whitespace-pre-wrap text-fg-2', live && !open && 'max-h-28 overflow-hidden [mask-image:linear-gradient(to_top,black_60%,transparent)] flex flex-col justify-end')}>
+          {live && !open ? text.slice(-900) : text}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const TOOL_ICON: Record<string, any> = {
+  Bash: Terminal, Shell: Terminal, BashOutput: Terminal, KillShell: Terminal, Read: FileText, Write: FilePen, Edit: FilePen, MultiEdit: FilePen,
+  Glob: FolderTree, LS: FolderTree, Grep: Search, WebFetch: Globe, WebSearch: Globe, TodoWrite: ListTodo, Task: Bot, Skill: Boxes, AskUserQuestion: ShieldQuestion,
+};
+const TOOL_LABEL: Record<string, string> = { Bash: 'Ran', Read: 'Read', Write: 'Wrote', Edit: 'Edited', MultiEdit: 'Edited', Glob: 'Listed', LS: 'Listed', Grep: 'Searched', WebFetch: 'Fetched', WebSearch: 'Searched the web', TodoWrite: 'Updated to-dos', Task: 'Subagent', Skill: 'Loaded skill' };
+
+function ToolCard({ b }: { b: Extract<Block, { t: 'tool' }> }) {
+  const [open, setOpen] = useState(false);
+  const Icon = TOOL_ICON[b.name] ?? (b.name.startsWith('mcp__') ? Network : Wrench);
+  const running = !b.done;
+  const diff = b.diff;
+  const hasBody = !!(b.result || diff);
+  const showDiff = diff && (open || diff.lines.length <= 14);
+  return (
+    <div className={clsx('overflow-hidden rounded-xl border bg-card/60', b.isError ? 'border-err/40' : 'border-line', b.sub && 'ml-6')}>
+      <button onClick={() => hasBody && setOpen(!open)} className="flex w-full min-w-0 items-center gap-2.5 px-3.5 py-2 text-left text-[13px]">
+        {running ? <Spinner size={13} /> : <Icon size={14} className={clsx('shrink-0', b.isError ? 'text-err' : 'text-fg-2')} />}
+        <span className="shrink-0 font-medium">{TOOL_LABEL[b.name] ?? b.name.replace(/^mcp__/, '').replace(/__/g, ' · ')}</span>
+        <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-muted">{b.summary}</span>
+        {diff && (
+          <span className="shrink-0 font-mono text-[11.5px]">
+            <span className="text-ok">+{diff.added}</span> <span className="text-err">−{diff.removed}</span>
+          </span>
+        )}
+        {hasBody && <ChevronDown size={14} className={clsx('shrink-0 text-muted transition-transform', open && 'rotate-180')} />}
+      </button>
+      {showDiff && <DiffView diff={diff!} />}
+      {!diff && b.result && (open || b.isError) && (
+        <pre className={clsx('max-h-80 overflow-auto border-t border-line bg-code px-4 py-2.5 font-mono text-[12px] leading-relaxed whitespace-pre-wrap', b.isError ? 'text-err' : 'text-fg-2')}>{b.result}</pre>
+      )}
+    </div>
+  );
+}
+
+function DiffView({ diff }: { diff: NonNullable<Extract<Block, { t: 'tool' }>['diff']> }) {
+  return (
+    <div className="max-h-96 overflow-auto border-t border-line bg-code py-1.5 font-mono text-[12px] leading-[1.55]">
+      {diff.lines.map((l, i) => (
+        <div key={i} className={clsx('flex whitespace-pre', l.kind === '+' && 'bg-[var(--add)]', l.kind === '-' && 'bg-[var(--del)]')}>
+          <span className="w-12 shrink-0 pr-3 text-right text-muted/70 select-none">{l.n || ''}</span>
+          <span className={clsx('w-4 shrink-0 select-none', l.kind === '+' ? 'text-ok' : l.kind === '-' ? 'text-err' : 'text-muted')}>{l.kind === ' ' ? '' : l.kind}</span>
+          <span className="pr-4">{l.text}</span>
+        </div>
+      ))}
+      {diff.more > 0 && <div className="px-4 py-1 text-muted">… {diff.more} more lines</div>}
+    </div>
+  );
+}
+
+function Todos({ todos }: { todos: { content: string; status: string }[] }) {
+  if (!todos.length) return null;
+  const done = todos.filter((t) => t.status === 'completed').length;
+  return (
+    <div className="rounded-xl border border-line bg-card/60 px-4 py-3">
+      <div className="mb-2 flex items-center gap-2 text-[12.5px] font-medium text-fg-2">
+        <ListTodo size={14} /> To-dos <span className="text-muted">{done}/{todos.length}</span>
+      </div>
+      <ul className="space-y-1 text-[13.5px]">
+        {todos.map((t, i) => (
+          <li key={i} className="flex items-start gap-2">
+            <span className={clsx('mt-[3px] flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full border', t.status === 'completed' ? 'border-ok bg-ok text-white' : t.status === 'in_progress' ? 'border-accent' : 'border-line-2')}>
+              {t.status === 'completed' && <Check size={9} strokeWidth={3} />}
+              {t.status === 'in_progress' && <span className="pulse h-1.5 w-1.5 rounded-full bg-accent" />}
+            </span>
+            <span className={clsx(t.status === 'completed' && 'text-muted line-through', t.status === 'in_progress' && 'font-medium')}>{t.content}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function AskCard({ b }: { b: Extract<Block, { t: 'ask' }> }) {
+  const [text, setText] = useState('');
+  const r = b.req;
+  const reply = (value: number | string) => api('/api/answer', { id: b.id, value });
+  if (b.answer !== undefined)
+    return (
+      <div className="flex items-center gap-2 text-[12.5px] text-muted">
+        <ShieldQuestion size={13} /> {r.kind === 'permission' ? `${r.tool ?? 'Action'}:` : r.question} <span className="text-fg-2">{b.answer || '(no answer)'}</span>
+      </div>
+    );
+  return (
+    <div className="rounded-xl border border-accent/50 bg-card p-4 shadow-pop">
+      <div className="mb-2 flex items-center gap-2 text-[13.5px] font-semibold">
+        <ShieldQuestion size={15} className="text-accent" /> {r.kind === 'permission' ? `Allow ${r.tool ?? 'this action'}?` : r.question}
+      </div>
+      {r.kind === 'permission' && r.question && <div className="mb-2 text-[13px] text-fg-2">{r.question}</div>}
+      {r.detail && <pre className="mb-3 max-h-60 overflow-auto rounded-lg border border-line bg-code px-3 py-2 font-mono text-[12px] whitespace-pre-wrap">{r.detail}</pre>}
+      {r.kind === 'text' ? (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void reply(text);
+          }}
+          className="flex gap-2"
+        >
+          <input autoFocus value={text} onChange={(e) => setText(e.target.value)} className="flex-1 rounded-lg border border-line-2 bg-bg px-3 py-1.5 text-[13.5px] outline-none focus:border-accent" />
+          <Button variant="primary" type="submit">
+            Send
+          </Button>
+        </form>
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          {(r.options ?? ['Yes', 'No']).map((o, i) => (
+            <Button key={i} size="sm" variant={i === (r.def ?? 0) ? 'primary' : /^no\b|deny|don't/i.test(o) ? 'ghost' : 'outline'} onClick={() => reply(i)}>
+              {o}
+            </Button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const ART_ICON: Record<string, any> = { html: Code2, react: Code2, svg: ImageIcon, markdown: FileText, mermaid: Network, code: FileCode2, project: Boxes };
+const ART_LABEL: Record<string, string> = { html: 'Web page', react: 'React component', svg: 'Image', markdown: 'Document', mermaid: 'Diagram', code: 'Code', project: 'Project' };
+
+function ArtifactCard({ art, artKey, versionOf }: { art: Artifact; artKey: string; versionOf: Props['versionOf'] }) {
+  const panel = useStore((s) => s.panel);
+  const setPanel = useStore((s) => s.setPanel);
+  const Icon = ART_ICON[art.type] ?? FileCode2;
+  const v = versionOf(artKey);
+  const selected = panel.open && panel.tab === 'artifact' && panel.artifactKey === artKey;
+  const lines = art.type === 'project' ? `${art.files?.length ?? 0} files` : `${art.content.split('\n').length} lines`;
+  return (
+    <button
+      onClick={() => setPanel({ open: !selected || !panel.open, tab: 'artifact', artifactKey: artKey, adhoc: null })}
+      className={clsx('my-3 flex w-full max-w-md items-center gap-3 rounded-xl border bg-card p-2.5 text-left transition-colors hover:border-line-2 hover:bg-hover', selected ? 'border-accent/70' : 'border-line')}
+    >
+      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-line bg-bg-2 text-fg-2">{art.complete ? <Icon size={19} /> : <Spinner size={16} />}</span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[14px] font-medium">{art.title}</span>
+        <span className="block truncate text-[12px] text-muted">
+          {art.complete ? `${ART_LABEL[art.type]} · ${lines}${v.versions > 1 ? ` · version ${v.version} of ${v.versions}` : ''}` : `Writing… ${lines}`}
+        </span>
+      </span>
+    </button>
+  );
+}

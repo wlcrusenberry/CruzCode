@@ -1,0 +1,369 @@
+// Local storage for the app: conversations (as message trees, so edits and regenerations branch like Claude),
+// Projects (instructions + knowledge files + an optional folder), and attachments. Plain JSON files.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import type { Msg, ContentPart } from './provider.ts';
+import type { Block } from './blocks.ts';
+
+export const DATA_DIR =
+  process.env.CRUZ_DATA ||
+  (process.platform === 'darwin'
+    ? path.join(os.homedir(), 'Library', 'Application Support', 'Cruz')
+    : process.platform === 'win32'
+      ? path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'Cruz')
+      : path.join(os.homedir(), '.cruz', 'data'));
+export const PROJECTS_DIR = process.env.CRUZ_PROJECTS_DIR || path.join(os.homedir(), 'Cruz Projects');
+
+const dir = (...p: string[]) => {
+  const d = path.join(DATA_DIR, ...p);
+  fs.mkdirSync(d, { recursive: true });
+  return d;
+};
+export const newId = (prefix = '') => prefix + Date.now().toString(36) + crypto.randomBytes(4).toString('hex');
+
+function writeAtomic(file: string, data: string) {
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, data);
+  fs.renameSync(tmp, file);
+}
+
+// ---------- conversations ----------
+
+export type Attachment = { id: string; name: string; mime: string; size: number; kind: 'image' | 'text' | 'document' | 'binary'; chars?: number };
+
+export type Node = {
+  id: string;
+  parent: string | null;
+  role: 'user' | 'assistant';
+  createdAt: number;
+  /** user: what they typed. assistant: the final answer text (for copying and search). */
+  content: string;
+  attachments?: Attachment[];
+  /** user: the message as sent to the model (attachments expanded). */
+  sent?: string | ContentPart[];
+  /** assistant: what the window shows (text, thinking, tool cards, …). */
+  blocks?: Block[];
+  /** assistant: the model-facing messages this turn added (user message included). */
+  llm?: Msg[];
+  /** assistant: the whole model-facing history after a compaction during this turn (replaces everything before). */
+  base?: Msg[];
+  model?: string;
+  /** assistant: why Auto picked this model. user: sent by Cruz itself (an automatic fix request). */
+  route?: string;
+  auto?: boolean;
+  error?: string;
+  stopped?: boolean;
+  usage?: { prompt: number; completion: number };
+  ms?: number;
+};
+
+export type Conversation = {
+  id: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  starred?: boolean;
+  projectId?: string | null;
+  /** chat: Claude.ai-style chat with artifacts. project: the coding agent working in `folder`. */
+  mode: 'chat' | 'project';
+  folder?: string | null;
+  profile?: string;
+  model?: string;
+  permissionMode?: 'default' | 'acceptEdits' | 'plan' | 'yolo';
+  webSearch?: boolean;
+  nodes: Record<string, Node>;
+  /** The leaf of the branch on screen. */
+  current: string | null;
+};
+
+export type ConversationMeta = Pick<Conversation, 'id' | 'title' | 'createdAt' | 'updatedAt' | 'starred' | 'projectId' | 'mode' | 'folder' | 'model'> & { preview: string };
+
+const convFile = (id: string) => path.join(dir('conversations'), `${id.replace(/[^\w-]/g, '')}.json`);
+const convCache = new Map<string, Conversation>();
+let metaCache: Map<string, ConversationMeta> | null = null;
+
+/** Repair a conversation read from disk so a hand-edited or damaged file can't crash the app. */
+export function normalizeConversation(raw: any, id?: string): Conversation | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const c = raw as Conversation;
+  if (typeof c.id !== 'string' || !c.id) {
+    if (!id) return undefined;
+    c.id = id;
+  }
+  const nodes: Record<string, Node> = {};
+  if (c.nodes && typeof c.nodes === 'object')
+    for (const [k, n] of Object.entries(c.nodes as Record<string, any>)) {
+      if (!n || typeof n !== 'object' || (n.role !== 'user' && n.role !== 'assistant')) continue;
+      n.id = typeof n.id === 'string' ? n.id : k;
+      if (typeof n.content !== 'string') n.content = String(n.content ?? '');
+      if (n.parent !== null && typeof n.parent !== 'string') n.parent = null;
+      if (typeof n.createdAt !== 'number') n.createdAt = 0;
+      if (n.blocks !== undefined && !Array.isArray(n.blocks)) delete n.blocks;
+      nodes[n.id] = n;
+    }
+  for (const n of Object.values(nodes)) if (n.parent && !nodes[n.parent]) n.parent = null;
+  c.nodes = nodes;
+  if (typeof c.current !== 'string' || !nodes[c.current]) c.current = Object.values(nodes).sort((a, b) => b.createdAt - a.createdAt)[0]?.id ?? null;
+  if (typeof c.title !== 'string') c.title = 'Untitled';
+  if (c.mode !== 'chat' && c.mode !== 'project') c.mode = 'chat';
+  if (typeof c.createdAt !== 'number') c.createdAt = 0;
+  if (typeof c.updatedAt !== 'number') c.updatedAt = c.createdAt;
+  return c;
+}
+
+function metaOf(c: Conversation): ConversationMeta {
+  const first = Object.values(c.nodes).find((n) => n.role === 'user' && !n.parent);
+  return { id: c.id, title: c.title, createdAt: c.createdAt, updatedAt: c.updatedAt, starred: c.starred, projectId: c.projectId, mode: c.mode, folder: c.folder, model: c.model, preview: (first?.content ?? '').slice(0, 140) };
+}
+
+export function listConversations(): ConversationMeta[] {
+  if (!metaCache) {
+    metaCache = new Map();
+    for (const f of fs.readdirSync(dir('conversations'))) {
+      if (!f.endsWith('.json')) continue;
+      try {
+        const c = normalizeConversation(JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'conversations', f), 'utf8')), f.slice(0, -5));
+        if (c) metaCache.set(c.id, metaOf(c));
+      } catch {}
+    }
+  }
+  return [...metaCache.values()].sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+export function getConversation(id: string): Conversation | undefined {
+  if (typeof id !== 'string' || !/^[\w-]{1,80}$/.test(id)) return undefined; // ids only, never a path
+  const hit = convCache.get(id);
+  if (hit) return hit;
+  try {
+    const c = normalizeConversation(JSON.parse(fs.readFileSync(convFile(id), 'utf8')), id);
+    if (!c) return undefined;
+    convCache.set(id, c);
+    if (convCache.size > 30) convCache.delete(convCache.keys().next().value!);
+    return c;
+  } catch {
+    return undefined;
+  }
+}
+
+export function createConversation(init: Partial<Conversation> = {}): Conversation {
+  const now = Date.now();
+  const c: Conversation = { id: newId('c'), title: 'New chat', createdAt: now, updatedAt: now, mode: 'chat', nodes: {}, current: null, ...init };
+  saveConversation(c);
+  return c;
+}
+
+export function saveConversation(c: Conversation, touch = true) {
+  if (touch) c.updatedAt = Date.now();
+  convCache.set(c.id, c);
+  writeAtomic(convFile(c.id), JSON.stringify(c));
+  listConversations();
+  metaCache!.set(c.id, metaOf(c));
+}
+
+export function deleteConversation(id: string) {
+  convCache.delete(id);
+  metaCache?.delete(id);
+  fs.rmSync(convFile(id), { force: true });
+}
+
+/** Root → leaf list of nodes on the branch ending at `leaf`. */
+export function pathTo(c: Conversation, leaf: string | null): Node[] {
+  const out: Node[] = [];
+  const seen = new Set<string>(); // a cycle in parent links (a damaged file) must not loop forever
+  for (let n = leaf ? c.nodes[leaf] : undefined; n && !seen.has(n.id); n = n.parent ? c.nodes[n.parent] : undefined) {
+    seen.add(n.id);
+    out.unshift(n);
+  }
+  return out;
+}
+
+export function childrenOf(c: Conversation, parent: string | null): Node[] {
+  return Object.values(c.nodes).filter((n) => n.parent === parent).sort((a, b) => a.createdAt - b.createdAt);
+}
+
+/** The newest leaf under a node: where to land after switching to another version. */
+export function deepestLeaf(c: Conversation, id: string): string {
+  let cur = id;
+  for (;;) {
+    const kids = childrenOf(c, cur);
+    if (!kids.length) return cur;
+    cur = kids[kids.length - 1].id;
+  }
+}
+
+/** The model-facing history along a branch. */
+export function historyOf(c: Conversation, leaf: string | null): Msg[] {
+  let h: Msg[] = [];
+  for (const n of pathTo(c, leaf)) {
+    if (n.role !== 'assistant') continue;
+    if (n.base) h = [...n.base];
+    else if (n.llm) h.push(...n.llm);
+  }
+  return h;
+}
+
+export function conversationMarkdown(c: Conversation): string {
+  const lines = [`# ${c.title}`, '', `_Exported from Cruz · ${new Date(c.updatedAt).toLocaleString()}_`, ''];
+  for (const n of pathTo(c, c.current)) {
+    if (n.role === 'user') {
+      lines.push('## You', '', n.content);
+      for (const a of n.attachments ?? []) lines.push(`- 📎 ${a.name}`);
+    } else {
+      lines.push(`## Cruz${n.model ? ` (${n.model})` : ''}`, '');
+      for (const b of n.blocks ?? []) {
+        if (b.t === 'text') lines.push(b.text);
+        else if (b.t === 'tool') lines.push(`> **${b.name}** ${b.summary ?? ''}${b.result ? `\n> \`\`\`\n> ${b.result.split('\n').slice(0, 8).join('\n> ')}\n> \`\`\`` : ''}`);
+        else if (b.t === 'error') lines.push(`> ⚠️ ${b.text}`);
+      }
+    }
+    lines.push('');
+  }
+  return lines.join('\n');
+}
+
+export function searchConversations(q: string): { id: string; title: string; snippet: string; updatedAt: number }[] {
+  const needle = q.toLowerCase();
+  const out: { id: string; title: string; snippet: string; updatedAt: number }[] = [];
+  for (const m of listConversations()) {
+    if (m.title.toLowerCase().includes(needle)) {
+      out.push({ id: m.id, title: m.title, snippet: m.preview, updatedAt: m.updatedAt });
+      continue;
+    }
+    const c = getConversation(m.id);
+    if (!c) continue;
+    for (const n of Object.values(c.nodes)) {
+      const i = n.content.toLowerCase().indexOf(needle);
+      if (i >= 0) {
+        out.push({ id: m.id, title: m.title, snippet: n.content.slice(Math.max(0, i - 50), i + 90), updatedAt: m.updatedAt });
+        break;
+      }
+    }
+    if (out.length >= 50) break;
+  }
+  return out;
+}
+
+// ---------- projects (Claude-style: instructions, knowledge, conversations) ----------
+
+export type Knowledge = { id: string; name: string; size: number; chars: number; addedAt: number };
+export type Project = {
+  id: string;
+  name: string;
+  description: string;
+  instructions: string;
+  /** A folder on disk: conversations in this project can use Project (coding) mode there. */
+  folder?: string | null;
+  knowledge: Knowledge[];
+  createdAt: number;
+  updatedAt: number;
+  starred?: boolean;
+};
+
+const projFile = () => path.join(dir(), 'projects.json');
+let projects: Project[] | null = null;
+
+export function listProjects(): Project[] {
+  if (!projects) {
+    try {
+      const raw = JSON.parse(fs.readFileSync(projFile(), 'utf8'));
+      projects = Array.isArray(raw) ? raw.filter((p: any) => p && typeof p === 'object' && typeof p.id === 'string') : [];
+    } catch (e: any) {
+      if (e?.code !== 'ENOENT' && fs.existsSync(projFile())) {
+        try {
+          fs.copyFileSync(projFile(), `${projFile()}.corrupt-${Date.now()}`);
+        } catch {}
+      }
+      projects = [];
+    }
+  }
+  return projects!;
+}
+const saveProjects = () => writeAtomic(projFile(), JSON.stringify(listProjects(), null, 1));
+
+export function getProject(id?: string | null) {
+  return id ? listProjects().find((p) => p.id === id) : undefined;
+}
+export function createProject(init: Partial<Project>): Project {
+  const now = Date.now();
+  const p: Project = { id: newId('p'), name: init.name?.trim() || 'Untitled project', description: '', instructions: '', folder: null, knowledge: [], createdAt: now, updatedAt: now, ...init };
+  listProjects().unshift(p);
+  saveProjects();
+  return p;
+}
+export function updateProject(id: string, patch: Partial<Project>) {
+  const p = getProject(id);
+  if (!p) throw new Error('No such project');
+  for (const k of ['name', 'description', 'instructions', 'folder', 'starred'] as const) if (patch[k] !== undefined) (p as any)[k] = patch[k];
+  p.updatedAt = Date.now();
+  saveProjects();
+  return p;
+}
+export function deleteProject(id: string) {
+  projects = listProjects().filter((p) => p.id !== id);
+  saveProjects();
+  fs.rmSync(path.join(DATA_DIR, 'knowledge', id), { recursive: true, force: true });
+  for (const m of listConversations()) {
+    if (m.projectId !== id) continue;
+    const c = getConversation(m.id);
+    if (c) {
+      c.projectId = null;
+      saveConversation(c, false);
+    }
+  }
+}
+export function addKnowledge(projectId: string, name: string, text: string, size: number): Knowledge {
+  const p = getProject(projectId);
+  if (!p) throw new Error('No such project');
+  const k: Knowledge = { id: newId('k'), name, size, chars: text.length, addedAt: Date.now() };
+  fs.writeFileSync(path.join(dir('knowledge', projectId), `${k.id}.txt`), text);
+  p.knowledge.push(k);
+  p.updatedAt = Date.now();
+  saveProjects();
+  return k;
+}
+export function removeKnowledge(projectId: string, kid: string) {
+  const p = getProject(projectId);
+  if (!p) return;
+  p.knowledge = p.knowledge.filter((k) => k.id !== kid);
+  fs.rmSync(path.join(DATA_DIR, 'knowledge', projectId, `${kid}.txt`), { force: true });
+  saveProjects();
+}
+export function knowledgeText(projectId: string, kid: string): string {
+  try {
+    return fs.readFileSync(path.join(DATA_DIR, 'knowledge', projectId, `${kid}.txt`), 'utf8');
+  } catch {
+    return '';
+  }
+}
+
+// ---------- attachments ----------
+
+export function attachmentPath(a: Pick<Attachment, 'id' | 'name'>) {
+  return path.join(dir('attachments'), `${a.id}-${a.name.replace(/[^\w.-]+/g, '_').slice(-80)}`);
+}
+export function saveAttachment(name: string, mime: string, data: Buffer, kind: Attachment['kind'], text?: string): Attachment {
+  const a: Attachment = { id: newId('a'), name, mime, size: data.length, kind, chars: text?.length };
+  fs.writeFileSync(attachmentPath(a), data);
+  if (text !== undefined) fs.writeFileSync(attachmentPath(a) + '.txt', text);
+  fs.writeFileSync(attachmentPath(a) + '.json', JSON.stringify(a));
+  return a;
+}
+export function findAttachment(id: string): Attachment | undefined {
+  const d = dir('attachments');
+  const f = fs.readdirSync(d).find((x) => x.startsWith(id + '-') && x.endsWith('.json'));
+  if (!f) return undefined;
+  try {
+    return JSON.parse(fs.readFileSync(path.join(d, f), 'utf8'));
+  } catch {
+    return undefined;
+  }
+}
+export function attachmentText(a: Attachment): string | undefined {
+  try {
+    return fs.readFileSync(attachmentPath(a) + '.txt', 'utf8');
+  } catch {
+    return undefined;
+  }
+}

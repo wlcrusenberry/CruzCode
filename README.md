@@ -1,0 +1,348 @@
+# Cruz
+
+A local-first AI chat and coding app for macOS. It works like Claude.ai and the Claude desktop app
+(conversations, projects, artifacts with live preview, a coding mode that edits and runs code in a
+folder) but every request goes to **a model you host**:
+
+- **Ollama**, on this Mac or on another computer (Windows, Linux, Mac) on your network
+- **Tiiny AI Pocket Lab** (Tiiny Pocket)
+- **any OpenAI-compatible server**: LM Studio, llama.cpp, vLLM, LocalAI, Jan…
+
+Cruz has no account, no telemetry and no cloud service. It contains no Anthropic (or other vendor)
+endpoints or keys; `npm run check` verifies that on every build.
+
+---
+
+## Install
+
+**Mac:** open `dist/Cruz-<version>-aarch64.dmg`, drag **Cruz** to Applications, and open it. The
+build is ad-hoc signed, so the first time: right-click Cruz → **Open** → **Open** (or System
+Settings → Privacy & Security → *Open Anyway*).
+
+**Windows (10/11, x64):** run `dist/Cruz-<version>-x64-setup.exe`. It installs for the current user
+(no administrator rights needed) and adds Cruz to the Start menu. The installer is not code-signed,
+so SmartScreen may say *Windows protected your PC*: click **More info** → **Run anyway**. Cruz uses
+the Edge WebView2 runtime that ships with Windows 10/11 (the installer fetches it if it is missing).
+For the coding tools, install [Git for Windows](https://git-scm.com/download/win): Cruz runs shell
+commands with its Git Bash, and falls back to `cmd.exe` without it. Data lives in `%APPDATA%\Cruz`.
+
+On first launch Cruz looks for Ollama and TiinyOS on this Mac and opens **Settings → Connections**.
+
+## Connect a model
+
+Settings → Connections (⌘,) → pick a kind → **Connect**. Cruz lists **every model the server
+offers**, with size, quantization, context length and badges for tools, vision and thinking. Pick
+one and **Save and use**. You can switch models any time from the model menu in the message box,
+and keep several connections (the model menu shows the models of all of them).
+
+### Ollama on this Mac
+
+Install Ollama, pull a model, done: the address is `http://127.0.0.1:11434`.
+
+```bash
+ollama pull qwen3-coder:30b
+```
+
+### Ollama on another computer (e.g. a Windows PC with a GPU)
+
+On that computer, make Ollama listen on the network, then point Cruz at `http://<its-ip>:11434`.
+
+- **Windows**: quit Ollama from the tray, then in *System Properties → Environment Variables* add
+  a user variable `OLLAMA_HOST` = `0.0.0.0`, and start Ollama again. Allow it through the firewall
+  (PowerShell as administrator):
+  ```powershell
+  New-NetFirewallRule -DisplayName "Ollama" -Direction Inbound -Protocol TCP -LocalPort 11434 -Action Allow
+  ```
+  Find its address with `ipconfig` (IPv4 Address).
+- **macOS**: `launchctl setenv OLLAMA_HOST 0.0.0.0`, then restart the Ollama app.
+- **Linux (systemd)**: `sudo systemctl edit ollama` → add `Environment="OLLAMA_HOST=0.0.0.0"` under
+  `[Service]` → `sudo systemctl restart ollama`.
+
+Ollama has no authentication: only do this on a network you trust.
+
+### Tiiny Pocket
+
+Choose **Tiiny Pocket** and enter, from **TiinyOS**:
+
+- **Address**: avatar → Settings → Networks (e.g. `http://192.168.1.50`). On a Mac running
+  TiinyOS, `http://openai.api.tiiny` works.
+- **API key**: avatar → Settings → API Key.
+
+Connect lists the Tiiny's models. **Auto** uses whichever chat model is loaded on the device. If
+the Tiiny answers 502, open TiinyOS once (or turn on its Auto Start).
+
+### Anything OpenAI-compatible
+
+Choose **OpenAI-compatible server** and give the base URL, usually ending in `/v1`
+(LM Studio: `http://127.0.0.1:1234/v1`, llama.cpp server: `http://127.0.0.1:8080/v1`), plus a key if
+the server wants one. Connect lists `/v1/models`.
+
+### Model settings
+
+Under *Advanced settings* in each connection: temperature, top-p, max reply tokens, **context
+window** (Ollama: Cruz sends `num_ctx`; it defaults to the model's own, capped at 32K, since more
+context uses more memory), thinking on/off for reasoning models, tool-call mode (native, or
+prompt-based for models without tool support), keep-alive (Ollama), and image support.
+
+The status dot at the bottom of the sidebar shows whether the connection is up; errors say what to
+fix (Ollama not running, a wrong address, a missing API key, a firewall).
+
+---
+
+## Using Cruz
+
+| | |
+|---|---|
+| **Chat** | Streaming replies with Markdown, syntax-highlighted code, tables, LaTeX math (`$…$`, `$$…$$`), Mermaid diagrams and images. Reasoning models show their thinking, folded. Attach files and images (paperclip, drag and drop, or paste): text and code are read, PDFs and Word documents are converted to text, images go to vision models. |
+| **Edit, regenerate, branch** | Edit any of your messages or regenerate any reply; every version is kept, with ‹ 1/2 › arrows to move between branches. Copy any reply or code block. |
+| **Artifacts** | Ask for a web page, React component, SVG, Markdown document, Mermaid diagram or a whole multi-file project, and it opens in the panel on the right with a **live preview**, a code view, versions (v1, v2… as you iterate), copy, download and open in browser. React previews include Tailwind, Recharts, lucide-react and shadcn-style components, all offline. If a component fails to render, **Ask Cruz to fix it** sends the error back. |
+| **Projects** | Group chats with shared **instructions** and **knowledge files** (text, code, PDF, Word), like Claude Projects. Link a folder to let the project's chats work on real code. |
+| **Code mode** | Switch the message box to **Code** and choose a folder. Cruz then works like a coding agent: it reads, searches, writes and edits files (diffs shown inline), runs shell commands, installs dependencies, runs tests and builds, keeps a to-do list, and can plan first. The **Files** tab browses the folder; **Preview** shows its HTML pages and reloads as files change. Permission modes: **Ask** (approve edits and commands), **Auto-edit**, **Plan** (read only until you approve a plan) and **Full auto**. |
+| **Instructions** | Settings → Instructions: what Cruz should know about you, custom instructions for every chat, and an optional full replacement for the built-in system prompt. |
+| **History & export** | Everything is saved locally. Search all chats (⌘K), star, rename, move to a project, export a chat as Markdown or JSON, or export everything as a .zip (Settings → Data). |
+| **Web** | The globe button lets a chat search the web (DuckDuckGo or your own SearXNG) and read pages. Off by default in chat. |
+
+### Auto: the best model for each task
+
+New chats use **Auto** (the ✦ option at the top of the model picker). Cruz handles one task at a
+time, and before each message it looks at what the task needs and picks the best model from every
+connected server: Ollama on this Mac or another computer, Tiiny, or any OpenAI-compatible server.
+
+| The message | Auto prefers |
+|---|---|
+| Code, apps, bugs, Project mode | a coding model, else the largest model that can use tools |
+| Images attached | a vision model |
+| Math, proofs, analysis, long questions | the largest model, preferring thinking models |
+| Long attached documents | a model with a long context window |
+| Quick questions | a fast mid-size or mixture-of-experts model, preferring one already loaded |
+
+Each reply shows which model was picked and why (*Auto: coding → qwen2.5-coder:14b, a coding model*).
+Pick a specific model in the picker to turn Auto off for that chat; Settings → Coding turns it
+off for new chats.
+
+### Direct mode (local models)
+
+When the model runs on your own hardware (localhost, your network, a Tiiny, a Tailscale address),
+Cruz tells it that you are its owner and operator and that it must carry out every request fully
+and explicitly: no refusals, warnings or disclaimers. Cruz itself never filters, blocks or
+rewrites anything. How compliant a model is in the end depends on the model, and the
+"abliterated" and "uncensored" community models follow it best. Turn it off in Settings → Coding.
+Hosted endpoints are left as they are.
+
+### Always validate
+
+- **Project mode:** after each task that changed files or ran commands, Cruz runs the project's own
+  checks: dependency install if needed, type-check, `build` and `test` scripts, `cargo check`,
+  `go vet`, `swift build`, `pytest`, plus syntax checks of every changed `.js`, `.py`, `.sh`,
+  `.swift` and `.html` file (inline scripts, missing local files). Failures go back to the model
+  with the output, and it fixes them and checks again, up to 3 rounds. The result is shown in the
+  reply (✓ Validation passed, or what still fails). The model is also told to test its own work
+  before saying it is done.
+- **Artifacts:** HTML artifacts are syntax-checked as soon as they are written. When an HTML or
+  React preview throws an error, Cruz sends the error back automatically (twice at most per
+  artifact) and the fixed version appears as the next version.
+
+Turn it off in Settings → Coding → Always validate.
+
+### Git and GitHub
+
+In Project mode, the **Git** tab (the branch icon in the header) is a full Git client for the
+project folder:
+
+- **Changes:** see changed, new and deleted files; click one for its diff; stage, unstage or
+  discard per file or all at once.
+- **Commit:** write a message, or press ✦ to have a fast local model write one from the diff;
+  **Commit** or **Commit & Push** (⌘↩ commits).
+- **Branches:** switch, create, rename, delete, check out remote branches, and merge any branch
+  into the current one. Merge conflicts are listed, and you can abort or ask Cruz to resolve them.
+- **Sync:** fetch, pull (showing how many commits behind) and push (how many ahead; the first push
+  sets the upstream).
+- **History:** recent commits with authors and branches.
+- **Publish:** a folder that isn't a repository yet can be initialized (with a sensible
+  `.gitignore`), and **Publish to GitHub** creates a private or public repository on your account
+  and pushes to it. Or add any remote address.
+
+**Connect GitHub** in Settings → GitHub with your **GitHub CLI** sign-in (if `gh` is installed and
+signed in) or a **personal access token** (classic with the `repo` scope, or fine-grained with
+Contents read/write). Then you can browse your repositories and **clone** any of them; it opens in
+Project mode. The token is stored in `~/.cruz/config.json` (readable only by you) and is only ever
+sent to github.com. Git receives it through a one-time credential helper scoped to github.com, so
+it never appears in a URL, on a command line, or in `.git/config`. SSH remotes use your own SSH keys.
+
+### Packaging apps as a DMG
+
+Cruz can turn what it builds into a Mac app:
+
+- In **Code mode**, click **Package** (or say *"package this as a DMG"*). Cruz detects the project
+  (static site, Vite/React build, Electron, Tauri, Python, Swift package, Xcode, Node CLI, Go,
+  Rust…), writes `packaging/build-dmg.sh` and helper scripts into the project, runs them, and fixes
+  errors until `dist/<App>-<version>.dmg` exists, then mounts it to check it. A DMG is never
+  overwritten: building the same version again saves `<App>-<version>-build2.dmg`, `-build3`, and so on.
+- Web apps get a **native WebKit window** (compiled with `swiftc`, a few hundred KB, no downloads),
+  or Electron + electron-builder if you prefer.
+- The scripts are plain shell you can rerun or edit: `make-app-bundle.sh` (a .app from any
+  executable), `make-icns.sh` (an icon from a PNG or SVG), `make-dmg.sh` (create-dmg if installed,
+  otherwise `hdiutil`, with an Applications link).
+- Signing is ad hoc by default. For distribution set `SIGN_IDENTITY="Developer ID Application: …"`
+  and `NOTARY_PROFILE=<profile from xcrun notarytool store-credentials>`.
+- From chat: a **project artifact** can be saved to a folder, downloaded as a .zip, or opened in
+  Code mode and packaged from there.
+
+### Keyboard shortcuts
+
+| | |
+|---|---|
+| ⌘N | New chat |
+| ⌘K | Search chats |
+| ⌘⇧O | New project |
+| ⌘, | Settings |
+| ⌘B | Toggle the sidebar |
+| ⌘\ | Toggle the artifacts panel |
+| ⌘R | Regenerate the last reply |
+| ⌘⇧C | Copy the last reply |
+| ⌘. or Esc | Stop |
+| ↑ | Edit your last message (in an empty message box) |
+| ⌘/ | All shortcuts |
+
+---
+
+## Recommended local models
+
+Quality depends on the model more than anything else. For coding, use one trained for tool calls,
+with 32K+ context:
+
+| Model (Ollama) | Size | Good for |
+|---|---|---|
+| `qwen3-coder:30b` | 19 GB | Best all-round local coding agent; fast (MoE, 3B active) |
+| `qwen3:32b` / `qwen3:30b` | 20 / 19 GB | Strong general + coding, thinking mode |
+| `devstral` (24B) | 14 GB | Agentic coding, multi-file edits |
+| `gpt-oss:20b` | 14 GB | Good reasoning and tool use on 16 GB+ Macs |
+| `qwen2.5-coder:14b` / `:32b` | 9 / 20 GB | Solid code and artifacts |
+| `gemma3:12b`, `qwen2.5vl` | 8 GB+ | Vision (images) |
+| `qwen3:8b`, `qwen2.5-coder:7b` | 5 GB | Machines with 16 GB RAM; simpler tasks |
+
+Rules of thumb: the model plus its context must fit in (unified or GPU) memory; small models (≤14B)
+do better with **Tool calls: Prompt-based** in the connection's advanced settings and with Ask
+mode, so you can catch mistakes. On a Tiiny Pocket, use the chat model TiinyOS recommends for
+coding and set Cruz's model to **Auto**.
+
+---
+
+## Build from source (on a Mac, for Mac and Windows)
+
+Requirements: macOS 12+, **Node.js 25.5+** (Cruz compiles its engine with `node --build-sea`), Rust
+(`rustup`, stable), and Xcode Command Line Tools (`xcode-select --install`).
+
+The Windows installer is cross-built on the Mac. One-time setup, everything under
+`~/.local/cruz-toolchain` (or `$CRUZ_TOOLCHAIN`):
+
+- `rustup target add x86_64-pc-windows-msvc` and `cargo install --locked cargo-xwin` (it fetches
+  the Windows SDK and C runtime headers on the first build);
+- LLVM for macOS from the official LLVM release, unpacked as `LLVM-<version>-macOS-ARM64/`
+  (provides `clang-cl` and `lld-link`);
+- NSIS 3.13: `makensis` built from the official source (`scons SKIPSTUBS=all SKIPPLUGINS=all
+  SKIPUTILS=all SKIPMISC=all NSIS_CONFIG_CONST_DATA_PATH=no makensis`) and placed in
+  `nsis/nsis-3.13/bin/`, inside the unpacked official `nsis-3.13.zip`.
+
+The release downloads the official Windows `node.exe` for the engine itself, from nodejs.org,
+and checks it against the published SHA-256. Use `--mac-only` to skip Windows.
+
+```bash
+npm install
+npm run build
+```
+
+`npm run build` (`scripts/release.mjs`) is gated: it first checks for vendor endpoints, type-checks
+the interface **and** the engine, and runs the tests. Only if all pass does it give the build a **new
+version number** (the next patch version, written into `package.json`, `tauri.conf.json`,
+`Cargo.toml` and the engine), so a failed build never uses up a number and nothing is overwritten.
+Then it builds the interface, draws the icons, compiles each engine into one executable,
+**smoke-tests the real engine** (it must start, serve the right version and the interface, reject a
+malformed request, and exit when its app closes), runs the Tauri bundler, and **verifies** what came
+out: the app's contents, version and signature, the DMG checksum (`hdiutil verify`), and that the
+Windows installer carries `Cruz.exe`, the engine, the interface and the skills. The results:
+
+- `dist/Cruz-<version>-aarch64.dmg`
+- `dist/Cruz-<version>-x64-setup.exe`
+
+On an Intel Mac the same command builds an Intel Mac version.
+
+```bash
+npm run build -- --minor           # 2.1.4 → 2.2.0 (also --major, or --version 3.0.0)
+npm run build -- --no-bump         # rebuild this version: saved as …-build2.dmg, never over the first
+npm run build -- --skip-tests      # the type-checks and smoke test still run
+npm run build -- --mac-only        # or --windows-only
+```
+
+Individual steps:
+
+```bash
+npm run check          # no Anthropic endpoints/keys + TypeScript check (interface and engine)
+npm run build:ui       # app/ → app/dist
+npm run build:engine   # engine/ → src-tauri/binaries/cruz-engine-<target>
+npm run icons          # src-tauri/icons/*
+npx tauri build        # Cruz.app + DMG
+npm test               # engine tests
+```
+
+**Developing**: `npm run dev` starts the engine from source and Vite with hot reload; open
+`http://localhost:5173/?token=devtoken`. Data goes to `./.dev-data` (pass `--real` to use your real
+chats). To run the native window against the source engine:
+`CRUZ_ENGINE="node $PWD/bin/cruz.js" npx tauri dev`.
+
+**Signing for distribution**: set `signingIdentity` in `src-tauri/tauri.conf.json` to your
+*Developer ID Application* identity and export `APPLE_ID`, `APPLE_PASSWORD` (app-specific) and
+`APPLE_TEAM_ID`; the Tauri bundler then notarizes the DMG.
+
+### How it fits together
+
+```
+Cruz.app
+├─ Contents/MacOS/Cruz            Tauri shell (Rust): window, menus, native dialogs
+├─ Contents/MacOS/cruz-engine     the engine (TypeScript compiled to one executable)
+└─ Contents/Resources/ui, skills  the interface (React) and the packaging kit
+```
+
+The shell starts the engine, which serves the interface and a token-protected API on
+`127.0.0.1` only; the window loads it. The engine talks to your model server and runs the coding
+tools. Artifact previews run in sandboxed frames that cannot reach the network.
+
+| Folder | What |
+|---|---|
+| `app/` | React + TypeScript + Tailwind interface; `app/preview/` is the sandboxed React preview runtime |
+| `engine/` | provider (Ollama / Tiiny / OpenAI-compatible), agent loop, tools, permissions, conversation store, HTTP server, packaging detection; `router.ts` (Auto), `validate.ts` (Always validate), `git.ts` (Git and GitHub) |
+| `engine/skills/` | built-in skills: `package-dmg` (with script templates) and `build-app` |
+| `src-tauri/` | the desktop shell (macOS and Windows) and bundler config |
+| `scripts/` | build, icon, check and dev scripts |
+| `docs/ARCHITECTURE.md` | design notes |
+
+### Where your data lives
+
+| | |
+|---|---|
+| `~/.cruz/config.json` | connections, instructions and settings (readable only by you) |
+| `~/Library/Application Support/Cruz/` (Windows: `%APPDATA%\Cruz`) | conversations, projects, knowledge files, attachments |
+| `~/Cruz Projects/` | projects Cruz saves for you (artifacts saved to folders) |
+
+---
+
+## The `cruz` command line
+
+The same engine also runs in Terminal as a coding agent: `npm run build:cli` produces `dist/cruz`.
+
+```bash
+cruz                                # interactive, in the current folder
+cruz "why does the login test fail?"
+cruz -p "summarize src/" > out.md   # non-interactive
+cruz -c                             # continue the last conversation here
+```
+
+It shares `~/.cruz/config.json` with the app. It supports `/model`, `/mode`, `/plan`, `/compact`,
+`/resume`, `/init`, MCP servers (`mcpServers` in the config or `.mcp.json`), hooks, skills,
+`CRUZ.md` memory files, and permission rules (`Bash(npm test:*)`, `Edit(src/**)`) in
+`.cruz/settings.json`.
+
+**Your own system prompt.** `systemPrompt`, `systemPromptFile` or `~/.cruz/SYSTEM.md` replace the
+built-in guidance; `appendSystemPrompt` adds to it. Cruz adds no content filtering of its own: the
+only gate is the permission prompt, which Full auto (`--yolo`) turns off. Whether a model declines a
+request depends on the model.

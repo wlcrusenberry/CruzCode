@@ -1,0 +1,97 @@
+import type { Block } from '@engine/blocks.ts';
+export type { Block };
+
+export type ModelInfo = {
+  id: string;
+  loaded?: boolean;
+  thinking?: string;
+  type?: string;
+  contextWindow?: number;
+  size?: number;
+  params?: string;
+  quant?: string;
+  family?: string;
+  tools?: boolean;
+  vision?: boolean;
+  owner?: string;
+};
+
+export type ConnStatus = { ok: boolean; error: string; checking: boolean; models: ModelInfo[]; baseUrl: string; checkedAt: number };
+export type ProfileType = 'ollama' | 'tiiny' | 'openai';
+export type ProfileSummary = { name: string; type: ProfileType; url: string; label: string; model: string; hasKey: boolean };
+
+export type Profile = {
+  type: ProfileType;
+  url: string;
+  apiKey?: string;
+  model?: string;
+  label?: string;
+  contextWindow?: number;
+  maxTokens?: number;
+  temperature?: number;
+  topP?: number;
+  keepAlive?: string;
+  thinking?: 'on' | 'off' | 'default';
+  toolCallMode?: 'auto' | 'native' | 'prompt';
+  vision?: boolean;
+};
+
+export type Attachment = { id: string; name: string; mime: string; size: number; kind: 'image' | 'text' | 'document' | 'binary'; chars?: number };
+
+export type Node = {
+  id: string;
+  parent: string | null;
+  role: 'user' | 'assistant';
+  createdAt: number;
+  content: string;
+  attachments?: Attachment[];
+  blocks?: Block[];
+  model?: string;
+  route?: string;
+  auto?: boolean;
+  error?: string;
+  stopped?: boolean;
+  usage?: { prompt: number; completion: number };
+  ms?: number;
+};
+
+export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'yolo';
+
+export type Conversation = {
+  id: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  starred?: boolean;
+  projectId?: string | null;
+  mode: 'chat' | 'project';
+  folder?: string | null;
+  profile?: string;
+  model?: string;
+  permissionMode?: PermissionMode;
+  webSearch?: boolean;
+  nodes: Record<string, Node>;
+  current: string | null;
+};
+
+export type ConversationMeta = { id: string; title: string; createdAt: number; updatedAt: number; starred?: boolean; projectId?: string | null; mode: 'chat' | 'project'; folder?: string | null; model?: string; preview: string };
+
+export type Knowledge = { id: string; name: string; size: number; chars: number; addedAt: number };
+export type Project = { id: string; name: string; description: string; instructions: string; folder?: string | null; knowledge: Knowledge[]; createdAt: number; updatedAt: number; starred?: boolean };
+
+export type ServerState = {
+  version: string;
+  dataDir: string;
+  projectsDir: string;
+  configFile: string;
+  home: string;
+  activeProfile: string;
+  autoRoute?: boolean;
+  autoValidate?: boolean;
+  profiles: ProfileSummary[];
+  conn: Record<string, ConnStatus>;
+  conversations: ConversationMeta[];
+  projects: Project[];
+  active: { conv: string; node: string; status: string | null } | null;
+  defaults: { permissionMode: PermissionMode; webSearch: string };
+};

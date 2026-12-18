@@ -1,0 +1,103 @@
+// Turns the engine's UI events into the blocks an assistant message is drawn from. Shared by the engine (to store
+// a finished turn) and the window (to draw it live), so both always agree.
+
+export type DiffLine = { n: number; kind: ' ' | '-' | '+'; text: string };
+export type Diff = { file: string; added: number; removed: number; lines: DiffLine[]; more: number };
+export type AskReq = { kind: 'choose' | 'text' | 'permission'; question: string; options?: string[]; def?: number; tool?: string; detail?: string };
+
+export type Block =
+  | { t: 'text'; text: string; open?: boolean }
+  | { t: 'thinking'; text: string; open?: boolean }
+  | { t: 'tool'; name: string; summary: string; sub?: boolean; result?: string; isError?: boolean; diff?: Diff; done?: boolean }
+  | { t: 'todos'; todos: { content: string; status: string }[] }
+  | { t: 'plan'; text: string }
+  | { t: 'log'; text: string }
+  /** Auto picked the model for this task. */
+  | { t: 'route'; text: string }
+  | { t: 'error'; text: string }
+  | { t: 'ask'; id: string; req: AskReq; answer?: string };
+
+export function applyEvent(blocks: Block[], e: any): Block[] {
+  const last = blocks[blocks.length - 1];
+  switch (e.type) {
+    case 'text':
+      if (e.sub) break;
+      if (last?.t === 'text' && last.open) last.text += e.text;
+      else blocks.push({ t: 'text', text: e.text, open: true });
+      break;
+    case 'text_end':
+      for (const b of blocks) if (b.t === 'text') b.open = false;
+      break;
+    case 'reasoning':
+      if (last?.t === 'thinking' && last.open) last.text += e.text;
+      else {
+        closeText(blocks);
+        blocks.push({ t: 'thinking', text: e.text, open: true });
+      }
+      break;
+    case 'tool':
+      closeAll(blocks);
+      blocks.push({ t: 'tool', name: e.name, summary: e.summary ?? '', sub: !!e.sub });
+      break;
+    case 'tool_result': {
+      const b = openTool(blocks, !!e.sub);
+      if (b) Object.assign(b, { result: e.text, isError: !!e.isError, done: true });
+      break;
+    }
+    case 'diff': {
+      const b = openTool(blocks, false, ['Edit', 'Write', 'MultiEdit']) ?? openTool(blocks, true, ['Edit', 'Write', 'MultiEdit']);
+      const diff: Diff = { file: e.file, added: e.added, removed: e.removed, lines: e.lines, more: e.more };
+      if (b) Object.assign(b, { diff, done: true });
+      else blocks.push({ t: 'tool', name: 'Edit', summary: e.file, diff, done: true });
+      break;
+    }
+    case 'todos': {
+      const prev = [...blocks].reverse().find((b) => b.t === 'todos') as Extract<Block, { t: 'todos' }> | undefined;
+      if (prev && blocks.indexOf(prev) >= blocks.length - 2) prev.todos = e.todos;
+      else blocks.push({ t: 'todos', todos: e.todos });
+      break;
+    }
+    case 'plan':
+      blocks.push({ t: 'plan', text: e.text });
+      break;
+    case 'log':
+      blocks.push({ t: 'log', text: e.text });
+      break;
+    case 'error':
+      closeAll(blocks);
+      blocks.push({ t: 'error', text: e.text });
+      break;
+    case 'ask':
+      closeAll(blocks);
+      blocks.push({ t: 'ask', id: e.id, req: e.req });
+      break;
+    case 'ask_done': {
+      const b = blocks.find((x) => x.t === 'ask' && x.id === e.id) as Extract<Block, { t: 'ask' }> | undefined;
+      if (b) b.answer = e.answer;
+      break;
+    }
+  }
+  return blocks;
+}
+
+function closeText(blocks: Block[]) {
+  for (const b of blocks) if (b.t === 'text') b.open = false;
+}
+function closeAll(blocks: Block[]) {
+  for (const b of blocks) if (b.t === 'text' || b.t === 'thinking') b.open = false;
+}
+function openTool(blocks: Block[], sub: boolean, names?: string[]) {
+  return blocks.find((b) => b.t === 'tool' && !b.done && !!b.sub === sub && (!names || names.includes(b.name))) as Extract<Block, { t: 'tool' }> | undefined;
+}
+
+/** At the end of a turn: nothing stays "running". */
+export function finishBlocks(blocks: Block[]) {
+  for (const b of blocks) {
+    if (b.t === 'tool' && !b.done) b.done = true;
+    if (b.t === 'text' || b.t === 'thinking') b.open = false;
+  }
+  return blocks;
+}
+
+export const blocksText = (blocks: Block[] = []) =>
+  blocks.filter((b) => b.t === 'text').map((b) => (b as any).text as string).join('\n\n').trim();

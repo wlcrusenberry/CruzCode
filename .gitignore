@@ -1,0 +1,12 @@
+dist/
+node_modules/
+app/dist/
+.dev-data/
+src-tauri/target/
+src-tauri/gen/
+src-tauri/binaries/
+.cruz/settings.local.json
+.DS_Store
+*.log
+*.tmp
+packaging/.build-number

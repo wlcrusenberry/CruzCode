@@ -1,0 +1,177 @@
+// Bash, BashOutput, KillShell.
+import fs from 'node:fs';
+import { spawn } from 'node:child_process';
+import { obj, ToolError } from './types.ts';
+import type { Tool, BgShell, ToolContext } from './types.ts';
+import { spinner, truncateMiddle } from '../ui.ts';
+import { shellFor, killTree, IS_WIN } from '../platform.ts';
+
+const MARK = '__CRUZ_CWD__';
+const MAX_OUT = 30000;
+
+const env = () => ({
+  ...process.env,
+  PAGER: 'cat',
+  GIT_PAGER: 'cat',
+  GIT_EDITOR: 'true',
+  EDITOR: 'true',
+  GIT_TERMINAL_PROMPT: '0',
+  NO_COLOR: '1',
+  TERM: 'dumb',
+  CRUZ: '1',
+});
+
+export function clip(s: string, max = MAX_OUT): string {
+  if (s.length <= max) return s;
+  const head = Math.floor(max * 0.3);
+  const tail = max - head;
+  return `${s.slice(0, head)}\n\n… [${s.length - max} characters cut from the middle] …\n\n${s.slice(-tail)}`;
+}
+
+export const Bash: Tool = {
+  name: 'Bash',
+  description:
+    'Run a shell command (bash) in the working directory. The directory persists between calls (cd works); environment variables do not. ' +
+    'stdin is closed, so commands cannot prompt; pass flags like -y. Timeout defaults to 120000 ms (max 600000). ' +
+    'Set run_in_background for servers and long jobs, then read them with BashOutput. ' +
+    'Prefer Read/Grep/Glob/LS over cat/grep/find/ls. Quote paths with spaces. Chain dependent commands with &&.',
+  parameters: obj(
+    {
+      command: { type: 'string' },
+      description: { type: 'string', description: 'What the command does, in 5-10 words' },
+      timeout: { type: 'number', description: 'Milliseconds' },
+      run_in_background: { type: 'boolean' },
+    },
+    ['command'],
+  ),
+  readOnly: false,
+  summarize: (i) => truncateMiddle(i.command ?? '', 120),
+  async run(i, ctx) {
+    const command: string = i.command;
+    if (!command?.trim()) throw new ToolError('command is empty.');
+    if (i.run_in_background) return startBackground(command, ctx);
+
+    const timeout = Math.min(Math.max(Number(i.timeout) || 120000, 1000), 600000);
+    const sh = shellFor(command);
+    // bash and sh report the final directory so `cd` carries over; cmd.exe (Windows without Git Bash) can't
+    const script = sh.kind === 'cmd' ? command : `${command}\n__cruz_ec=$?\nprintf '\\n${MARK}%s\\n' "$PWD"\nexit $__cruz_ec`;
+    const run = shellFor(script);
+    if (!ctx.quiet) spinner.start(`Running ${truncateMiddle(i.description || command, 60)}`);
+    return new Promise((resolve) => {
+      let p: ReturnType<typeof spawn>;
+      try {
+        p = spawn(run.file, run.args, { cwd: ctx.cwd, env: env(), stdio: ['ignore', 'pipe', 'pipe'], detached: !IS_WIN, windowsHide: true });
+      } catch (e: any) {
+        return resolve({ text: `Failed to start shell: ${e?.message ?? e}`, isError: true });
+      }
+      let out = '';
+      let timedOut = false;
+      const onData = (d: Buffer) => {
+        out += d.toString();
+        if (out.length > 5_000_000) out = clip(out, 2_000_000);
+      };
+      p.stdout!.on('data', onData);
+      p.stderr!.on('data', onData);
+      const timer = setTimeout(() => {
+        timedOut = true;
+        killTree(p);
+        setTimeout(() => killTree(p, 'SIGKILL'), 2000);
+      }, timeout);
+      const onAbort = () => {
+        killTree(p);
+        setTimeout(() => killTree(p, 'SIGKILL'), 1000);
+      };
+      ctx.signal.addEventListener('abort', onAbort, { once: true });
+      p.on('error', (e) => {
+        clearTimeout(timer);
+        resolve({ text: `Failed to start shell: ${e.message}`, isError: true });
+      });
+      p.on('close', (code, sig) => {
+        clearTimeout(timer);
+        ctx.signal.removeEventListener('abort', onAbort);
+        const m = out.match(new RegExp(`\\n?${MARK}(.*)\\n?$`));
+        if (m) {
+          const dir = m[1].trim();
+          const d = IS_WIN && /^\/[a-z]\//i.test(dir) ? `${dir[1]}:${dir.slice(2)}` : dir; // Git Bash's /c/Users → C:/Users
+          if (d && d !== ctx.cwd && fs.existsSync(d)) ctx.setCwd(d);
+          out = out.slice(0, m.index);
+        }
+        out = clip(out.replace(/\s+$/, ''));
+        let text = out || '(no output)';
+        if (timedOut) text += `\n[Command timed out after ${timeout} ms and was stopped]`;
+        else if (ctx.signal.aborted) text += '\n[Interrupted by the user]';
+        else if (code !== 0) text += `\n[Exit code ${code ?? sig}]`;
+        resolve({ text, isError: timedOut || (code !== 0 && code !== null) || !!sig });
+      });
+    });
+  },
+};
+
+let shellSeq = 0;
+function startBackground(command: string, ctx: ToolContext): string {
+  const id = `bash_${++shellSeq}`;
+  const run = shellFor(command);
+  const p = spawn(run.file, run.args, { cwd: ctx.cwd, env: env(), stdio: ['ignore', 'pipe', 'pipe'], detached: !IS_WIN, windowsHide: true });
+  const sh: BgShell = { id, command, proc: p, output: '', readFrom: 0, exitCode: null, startedAt: Date.now() };
+  const onData = (d: Buffer) => {
+    sh.output += d.toString();
+    if (sh.output.length > 2_000_000) {
+      const cut = sh.output.length - 1_000_000;
+      sh.output = sh.output.slice(cut);
+      sh.readFrom = Math.max(0, sh.readFrom - cut);
+    }
+  };
+  p.stdout!.on('data', onData);
+  p.stderr!.on('data', onData);
+  p.on('close', (code) => (sh.exitCode = code ?? -1));
+  p.on('error', (e) => {
+    sh.output += `\n[failed to start: ${e.message}]`;
+    sh.exitCode = -1;
+  });
+  ctx.state.shells.set(id, sh);
+  return `Started in the background with id ${id}. Read its output with BashOutput (bash_id "${id}"); stop it with KillShell.`;
+}
+
+export const BashOutput: Tool = {
+  name: 'BashOutput',
+  description: 'Read new output from a background shell started with run_in_background, and whether it is still running. Optional filter: a regex that keeps only matching lines.',
+  parameters: obj({ bash_id: { type: 'string' }, filter: { type: 'string' } }, ['bash_id']),
+  readOnly: true,
+  summarize: (i) => i.bash_id,
+  async run(i, ctx) {
+    const sh = ctx.state.shells.get(i.bash_id);
+    if (!sh) throw new ToolError(`No background shell ${i.bash_id}. Running: ${[...ctx.state.shells.keys()].join(', ') || 'none'}`);
+    let chunk = sh.output.slice(sh.readFrom);
+    sh.readFrom = sh.output.length;
+    if (i.filter) {
+      let re: RegExp;
+      try {
+        re = new RegExp(i.filter);
+      } catch (e: any) {
+        throw new ToolError(`filter is not a valid regular expression: ${e.message}`);
+      }
+      chunk = chunk.split('\n').filter((l) => re.test(l)).join('\n');
+    }
+    const status = sh.exitCode === null ? `running (${Math.round((Date.now() - sh.startedAt) / 1000)}s)` : `exited with code ${sh.exitCode}`;
+    return `[${sh.id}: ${status}]\n${clip(chunk.trim()) || '(no new output)'}`;
+  },
+};
+
+export const KillShell: Tool = {
+  name: 'KillShell',
+  description: 'Stop a background shell by id.',
+  parameters: obj({ shell_id: { type: 'string' } }, ['shell_id']),
+  readOnly: false,
+  summarize: (i) => i.shell_id,
+  async run(i, ctx) {
+    const sh = ctx.state.shells.get(i.shell_id);
+    if (!sh) throw new ToolError(`No background shell ${i.shell_id}.`);
+    if (sh.exitCode === null) killTree(sh.proc);
+    ctx.state.shells.delete(i.shell_id);
+    return `Stopped ${i.shell_id}.`;
+  },
+};
+
+export function killAllShells(shells: Map<string, BgShell>) {
+  for (const sh of shells.values()) if (sh.exitCode === null) killTree(sh.proc, 'SIGKILL');
+}

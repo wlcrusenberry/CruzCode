@@ -1,0 +1,690 @@
+// Settings: Connections (Ollama, Tiiny, any OpenAI-compatible server: connect, see every model, pick one),
+// Instructions, Appearance, Coding, Data, Shortcuts, About.
+import { useEffect, useState } from 'react';
+import clsx from 'clsx';
+import { Plug, ScrollText, Palette, Code2, Database, Keyboard, Info, Plus, Trash2, RefreshCw, Check, Server, Cpu, Laptop, Globe2, ChevronLeft, Search, Loader2, Github, GitBranch, Lock } from 'lucide-react';
+import { useStore } from '../store';
+import { api, reveal, openUrl } from '../api';
+import { Modal, Button, Field, inputCls, Toggle, Dot, Kbd, fmtBytes, fmtCtx, Spinner } from './ui';
+import { ModelBadges } from './Composer';
+import type { ModelInfo, Profile, ProfileType } from '../types';
+
+const TABS = [
+  { id: 'connections', label: 'Connections', icon: Plug },
+  { id: 'instructions', label: 'Instructions', icon: ScrollText },
+  { id: 'appearance', label: 'Appearance', icon: Palette },
+  { id: 'coding', label: 'Coding', icon: Code2 },
+  { id: 'github', label: 'GitHub', icon: Github },
+  { id: 'data', label: 'Data', icon: Database },
+  { id: 'shortcuts', label: 'Shortcuts', icon: Keyboard },
+  { id: 'about', label: 'About', icon: Info },
+];
+
+export function SettingsModal({ tab: initial }: { tab?: string }) {
+  const [tab, setTab] = useState(initial ?? 'connections');
+  const close = () => useStore.getState().setModal(null);
+  return (
+    <Modal title="Settings" onClose={close} width={920}>
+      <div className="flex h-[min(640px,72vh)]">
+        <div className="w-48 shrink-0 space-y-0.5 border-r border-line p-2">
+          {TABS.map((t) => (
+            <button key={t.id} onClick={() => setTab(t.id)} className={clsx('flex w-full items-center gap-2.5 rounded-lg px-3 py-1.5 text-[13.5px]', tab === t.id ? 'bg-hover text-fg' : 'text-fg-2 hover:bg-hover/60')}>
+              <t.icon size={15} /> {t.label}
+            </button>
+          ))}
+        </div>
+        <div className="min-w-0 flex-1 overflow-y-auto p-6">
+          {tab === 'connections' && <Connections />}
+          {tab === 'instructions' && <Instructions />}
+          {tab === 'appearance' && <Appearance />}
+          {tab === 'coding' && <Coding />}
+          {tab === 'github' && <GitHubTab />}
+          {tab === 'data' && <DataTab />}
+          {tab === 'shortcuts' && <Shortcuts />}
+          {tab === 'about' && <About />}
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function useConfig() {
+  const [cfg, setCfg] = useState<any>(null);
+  const load = () => api('/api/config').then(setCfg);
+  useEffect(() => {
+    void load();
+  }, []);
+  return { cfg, setCfg, reload: load };
+}
+
+// ---------- connections ----------
+
+const KINDS: { type: ProfileType; title: string; desc: string; icon: any; url: string; name: string; local?: boolean }[] = [
+  { type: 'ollama', title: 'Ollama on this Mac', desc: 'Models you pulled with Ollama, running here.', icon: Laptop, url: 'http://127.0.0.1:11434', name: 'Ollama', local: true },
+  { type: 'ollama', title: 'Ollama on another computer', desc: 'A Windows, Linux or Mac machine on your network.', icon: Server, url: 'http://192.168.1.', name: 'Ollama (remote)' },
+  { type: 'tiiny', title: 'Tiiny Pocket', desc: 'Your Tiiny AI Pocket Lab, on the network or through TiinyOS.', icon: Cpu, url: 'http://openai.api.tiiny', name: 'Tiiny Pocket' },
+  { type: 'openai', title: 'OpenAI-compatible server', desc: 'LM Studio, vLLM, llama.cpp, LocalAI, Jan… any /v1 endpoint.', icon: Globe2, url: 'http://127.0.0.1:1234/v1', name: 'Custom' },
+];
+
+function Connections() {
+  const server = useStore((s) => s.server);
+  const { cfg, reload } = useConfig();
+  const [editing, setEditing] = useState<string | null>(null); // profile name, or "new:<index>"
+  const [found, setFound] = useState<{ type: string; url: string; models: number }[] | null>(null);
+  useEffect(() => {
+    if (server && !server.profiles.length) api('/api/discover').then((r) => setFound(r.found)).catch(() => setFound([]));
+  }, [server?.profiles.length]);
+  if (!cfg || !server) return <Spinner />;
+  if (editing) return <ProfileEditor key={editing} name={editing.startsWith('new:') ? null : editing} preset={editing.startsWith('new:') ? KINDS[Number(editing.slice(4))] : undefined} existing={editing.startsWith('new:') ? undefined : cfg.profiles[editing]} onDone={() => (setEditing(null), reload())} />;
+  return (
+    <div>
+      <h2 className="text-[17px] font-semibold">Connections</h2>
+      <p className="mt-1 mb-5 text-[13px] text-fg-2">Cruz talks only to the model servers you add here. Nothing goes anywhere else.</p>
+      {server.profiles.length > 0 && (
+        <div className="mb-6 space-y-2">
+          {server.profiles.map((p) => {
+            const c = server.conn[p.name];
+            const active = p.name === server.activeProfile;
+            return (
+              <div key={p.name} className={clsx('flex items-center gap-3 rounded-xl border p-3.5', active ? 'border-accent/60' : 'border-line')}>
+                <Dot state={c?.checking ? 'wait' : c?.ok ? 'ok' : 'err'} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2 text-[14px] font-medium">
+                    {p.label}
+                    {active && <span className="rounded-full bg-accent-soft px-2 py-px text-[10.5px] font-semibold text-accent">DEFAULT</span>}
+                  </div>
+                  <div className="truncate text-[12px] text-muted">
+                    {p.type === 'ollama' ? 'Ollama' : p.type === 'tiiny' ? 'Tiiny Pocket' : 'OpenAI-compatible'} · {p.url} · {c?.ok ? `${c.models.length} models` : c?.checking ? 'connecting…' : c?.error || 'not connected'}
+                  </div>
+                  <div className="truncate text-[12px] text-fg-2">Model: {p.model || 'auto'}</div>
+                </div>
+                <Button size="sm" variant="ghost" title="Reconnect" onClick={() => api('/api/refresh', { profile: p.name })}>
+                  <RefreshCw size={13} />
+                </Button>
+                {!active && (
+                  <Button size="sm" variant="outline" onClick={() => api('/api/config', { activeProfile: p.name }).then(reload)}>
+                    Make default
+                  </Button>
+                )}
+                <Button size="sm" variant="outline" onClick={() => setEditing(p.name)}>
+                  Edit
+                </Button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      <div className="mb-2 text-[12.5px] font-medium text-fg-2">{server.profiles.length ? 'Add another' : 'Choose what to connect'}</div>
+      {found && found.length > 0 && !server.profiles.length && (
+        <div className="mb-3 rounded-xl border border-ok/40 bg-ok/10 px-4 py-2.5 text-[13px]">
+          Found on this Mac: {found.map((f) => `${f.type === 'ollama' ? 'Ollama' : 'TiinyOS'} (${f.models} models)`).join(', ')}. Pick it below.
+        </div>
+      )}
+      <div className="grid grid-cols-2 gap-2.5">
+        {KINDS.map((k, i) => {
+          const detected = found?.some((f) => f.type === k.type && (k.local ? f.url.includes('127.0.0.1') : k.type === 'tiiny'));
+          return (
+            <button key={i} onClick={() => setEditing(`new:${i}`)} className={clsx('flex items-start gap-3 rounded-xl border p-3.5 text-left hover:bg-hover', detected ? 'border-ok/60' : 'border-line')}>
+              <k.icon size={18} className="mt-0.5 shrink-0 text-accent" />
+              <span>
+                <span className="flex items-center gap-2 text-[13.5px] font-medium">
+                  {k.title} {detected && <span className="rounded-full bg-ok/20 px-1.5 text-[10.5px] text-ok">found</span>}
+                </span>
+                <span className="block text-[12px] text-muted">{k.desc}</span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function ProfileEditor({ name, existing, preset, onDone }: { name: string | null; existing?: Profile; preset?: (typeof KINDS)[number]; onDone: () => void }) {
+  const server = useStore((s) => s.server)!;
+  const [p, setP] = useState<Profile>(existing ?? { type: preset!.type, url: preset!.url, thinking: 'default', toolCallMode: 'auto' });
+  const [label, setLabel] = useState(existing?.label ?? name ?? preset?.name ?? '');
+  const [models, setModels] = useState<ModelInfo[] | null>(name ? (server.conn[name]?.models ?? null) : null);
+  const [status, setStatus] = useState<{ busy: boolean; error: string; baseUrl?: string }>({ busy: false, error: '' });
+  const [q, setQ] = useState('');
+  const [adv, setAdv] = useState(false);
+  const set = (k: keyof Profile, v: any) => setP((x) => ({ ...x, [k]: v }));
+
+  const connect = async () => {
+    setStatus({ busy: true, error: '' });
+    const r = await api('/api/connect', { type: p.type, url: p.url, apiKey: p.apiKey, name });
+    if (r.ok) {
+      setModels(r.models);
+      setStatus({ busy: false, error: '', baseUrl: r.baseUrl });
+      if (!p.model && r.models.length) {
+        const chat = r.models.filter((m: ModelInfo) => m.type !== 'embedding');
+        set('model', p.type === 'tiiny' ? 'auto' : (chat.find((m: ModelInfo) => m.loaded) ?? chat[0])?.id);
+      }
+    } else {
+      setModels(null);
+      setStatus({ busy: false, error: r.error, baseUrl: r.baseUrl });
+    }
+  };
+  useEffect(() => {
+    if (!name || preset?.local) void connect();
+  }, []);
+
+  const save = async () => {
+    const key = name ?? ((label.trim() || p.type).replace(/[^\w .-]/g, '').trim() || p.type);
+    let finalKey = key;
+    if (!name) for (let i = 2; server.profiles.some((x) => x.name === finalKey); i++) finalKey = `${key} ${i}`;
+    const sel = models?.find((m) => m.id === p.model);
+    const body: any = { profiles: { [finalKey]: { ...p, label: label.trim() || finalKey, vision: p.vision ?? sel?.vision } } };
+    if (!name && (!server.profiles.length || true)) body.activeProfile = finalKey;
+    await api('/api/config', body);
+    useStore.getState().toast(`Connected to ${label || finalKey}${p.model ? ` · ${p.model}` : ''}`, 'ok');
+    onDone();
+  };
+  const remove = async () => {
+    if (!name || !confirm(`Remove the connection “${label}”?`)) return;
+    await api('/api/config', { profiles: { [name]: null } });
+    onDone();
+  };
+
+  const chat = (models ?? []).filter((m) => m.type !== 'embedding' && m.id.toLowerCase().includes(q.toLowerCase()));
+  const needsKey = p.type !== 'ollama';
+  return (
+    <div>
+      <button onClick={onDone} className="mb-3 flex items-center gap-1 text-[12.5px] text-muted hover:text-fg">
+        <ChevronLeft size={14} /> Connections
+      </button>
+      <h2 className="text-[17px] font-semibold">{name ? `Edit ${label}` : preset?.title}</h2>
+      <div className="mt-4 grid grid-cols-2 gap-3">
+        <Field label="Name">
+          <input className={inputCls} value={label} onChange={(e) => setLabel(e.target.value)} />
+        </Field>
+        <Field label="Type">
+          <select className={inputCls} value={p.type} onChange={(e) => set('type', e.target.value)}>
+            <option value="ollama">Ollama</option>
+            <option value="tiiny">Tiiny Pocket</option>
+            <option value="openai">OpenAI-compatible</option>
+          </select>
+        </Field>
+        <div className="col-span-2">
+          <Field
+            label="Address"
+            hint={
+              p.type === 'ollama'
+                ? 'This Mac: http://127.0.0.1:11434. Another computer: http://<its IP>:11434. On that computer set OLLAMA_HOST=0.0.0.0 and allow port 11434 in its firewall.'
+                : p.type === 'tiiny'
+                  ? 'On a Mac with TiinyOS: http://openai.api.tiiny. On the network: the Tiiny\'s address, e.g. http://192.168.1.50.'
+                  : 'The base URL, usually ending in /v1 (LM Studio: http://127.0.0.1:1234/v1).'
+            }
+          >
+            <input className={inputCls + ' font-mono'} value={p.url} onChange={(e) => set('url', e.target.value)} onKeyDown={(e) => e.key === 'Enter' && connect()} />
+          </Field>
+        </div>
+        {needsKey && (
+          <div className="col-span-2">
+            <Field label="API key" hint={p.type === 'tiiny' ? 'TiinyOS → your avatar → Settings → API Key.' : 'Leave empty if the server needs none.'}>
+              <input type="password" className={inputCls + ' font-mono'} value={p.apiKey ?? ''} onChange={(e) => set('apiKey', e.target.value)} placeholder="optional" autoComplete="off" />
+            </Field>
+          </div>
+        )}
+      </div>
+      <div className="mt-4 flex items-center gap-3">
+        <Button variant={models ? 'outline' : 'primary'} onClick={connect} disabled={status.busy || !p.url}>
+          {status.busy ? <Loader2 size={14} className="spin" /> : <Plug size={14} />} {models ? 'Reconnect' : 'Connect'}
+        </Button>
+        {models && !status.error && (
+          <span className="flex items-center gap-1.5 text-[13px] text-ok">
+            <Check size={14} /> Connected · {models.length} model{models.length === 1 ? '' : 's'}
+          </span>
+        )}
+        {status.error && <span className="text-[13px] text-err">{status.error}</span>}
+      </div>
+
+      {models && (
+        <div className="mt-5">
+          <div className="mb-2 flex items-center justify-between">
+            <div className="text-[13px] font-medium">Choose a model</div>
+            <div className="flex items-center gap-1.5 rounded-lg border border-line px-2">
+              <Search size={13} className="text-muted" />
+              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter" className="w-36 bg-transparent py-1 text-[12.5px] outline-none" />
+            </div>
+          </div>
+          <div className="max-h-72 overflow-y-auto rounded-xl border border-line">
+            {p.type === 'tiiny' && <ModelOption m={{ id: 'auto' }} sub="Use whatever chat model the Tiiny has loaded" selected={p.model === 'auto'} onClick={() => set('model', 'auto')} />}
+            {chat.map((m) => (
+              <ModelOption key={m.id} m={m} selected={p.model === m.id} onClick={() => set('model', m.id)} />
+            ))}
+            {!chat.length && <div className="p-4 text-[13px] text-muted">{models.length ? 'No match.' : p.type === 'ollama' ? 'No models yet. Pull one, e.g. `ollama pull qwen3:14b`, then reconnect.' : 'The server lists no models.'}</div>}
+          </div>
+        </div>
+      )}
+
+      <button onClick={() => setAdv(!adv)} className="mt-5 text-[12.5px] text-muted hover:text-fg">
+        {adv ? '▾' : '▸'} Advanced settings
+      </button>
+      {adv && (
+        <div className="mt-3 grid grid-cols-3 gap-3">
+          <Field label="Temperature" hint="Empty: the model's default">
+            <input className={inputCls} type="number" step="0.05" min="0" max="2" value={p.temperature ?? ''} onChange={(e) => set('temperature', e.target.value === '' ? undefined : Number(e.target.value))} />
+          </Field>
+          <Field label="Top P">
+            <input className={inputCls} type="number" step="0.05" min="0" max="1" value={p.topP ?? ''} onChange={(e) => set('topP', e.target.value === '' ? undefined : Number(e.target.value))} />
+          </Field>
+          <Field label="Max reply tokens">
+            <input className={inputCls} type="number" min="256" value={p.maxTokens ?? ''} onChange={(e) => set('maxTokens', e.target.value === '' ? undefined : Number(e.target.value))} />
+          </Field>
+          <Field label="Context window" hint={p.type === 'ollama' ? 'Empty: the model\'s, up to 32K (more uses more memory)' : 'Empty: what the server reports'}>
+            <input className={inputCls} type="number" min="2048" step="1024" value={p.contextWindow ?? ''} onChange={(e) => set('contextWindow', e.target.value === '' ? undefined : Number(e.target.value))} />
+          </Field>
+          <Field label="Thinking" hint="For reasoning models">
+            <select className={inputCls} value={p.thinking ?? 'default'} onChange={(e) => set('thinking', e.target.value)}>
+              <option value="default">Model default</option>
+              <option value="on">On</option>
+              <option value="off">Off (faster)</option>
+            </select>
+          </Field>
+          <Field label="Tool calls" hint="Prompt mode helps models without tool support">
+            <select className={inputCls} value={p.toolCallMode ?? 'auto'} onChange={(e) => set('toolCallMode', e.target.value)}>
+              <option value="auto">Automatic</option>
+              <option value="native">Native</option>
+              <option value="prompt">Prompt-based</option>
+            </select>
+          </Field>
+          {p.type === 'ollama' && (
+            <Field label="Keep loaded" hint='e.g. "30m", "-1" forever'>
+              <input className={inputCls} value={p.keepAlive ?? ''} onChange={(e) => set('keepAlive', e.target.value || undefined)} placeholder="5m" />
+            </Field>
+          )}
+          <Field label="Images" hint="Can the model see images?">
+            <select className={inputCls} value={p.vision === undefined ? '' : p.vision ? 'yes' : 'no'} onChange={(e) => set('vision', e.target.value === '' ? undefined : e.target.value === 'yes')}>
+              <option value="">Detect</option>
+              <option value="yes">Yes</option>
+              <option value="no">No</option>
+            </select>
+          </Field>
+        </div>
+      )}
+
+      <div className="mt-6 flex items-center gap-2 border-t border-line pt-4">
+        {name && (
+          <Button variant="ghost" className="text-err" onClick={remove}>
+            <Trash2 size={14} /> Remove
+          </Button>
+        )}
+        <div className="flex-1" />
+        <Button variant="ghost" onClick={onDone}>
+          Cancel
+        </Button>
+        <Button variant="primary" onClick={save} disabled={!p.url || (!models && !name)}>
+          {name ? 'Save' : 'Save and use'}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function ModelOption({ m, selected, onClick, sub }: { m: ModelInfo; selected: boolean; onClick: () => void; sub?: string }) {
+  const details = sub ?? [m.params, m.quant, m.family, m.contextWindow ? `${fmtCtx(m.contextWindow)} context` : '', m.size ? fmtBytes(m.size) : '', m.owner].filter(Boolean).join(' · ');
+  return (
+    <button onClick={onClick} className={clsx('flex w-full items-center gap-3 border-b border-line px-3.5 py-2 text-left last:border-0 hover:bg-hover', selected && 'bg-accent-soft/40')}>
+      <span className={clsx('flex h-4 w-4 shrink-0 items-center justify-center rounded-full border', selected ? 'border-accent bg-accent text-white' : 'border-line-2')}>{selected && <Check size={10} strokeWidth={3} />}</span>
+      <span className="min-w-0 flex-1">
+        <span className="flex items-center gap-2 text-[13px]">
+          <span className="truncate font-medium">{m.id === 'auto' ? 'Auto (loaded model)' : m.id}</span>
+          <ModelBadges m={m} />
+          {m.loaded && <span className="rounded-full bg-ok/20 px-1.5 text-[10.5px] text-ok">loaded</span>}
+        </span>
+        {details && <span className="block truncate text-[11.5px] text-muted">{details}</span>}
+      </span>
+    </button>
+  );
+}
+
+// ---------- other tabs ----------
+
+function SaveBar({ onSave, dirty }: { onSave: () => Promise<void>; dirty: boolean }) {
+  const [saved, setSaved] = useState(false);
+  return (
+    <div className="mt-5 flex items-center justify-end gap-3">
+      {saved && <span className="text-[12.5px] text-ok">Saved</span>}
+      <Button variant="primary" disabled={!dirty} onClick={async () => (await onSave(), setSaved(true), setTimeout(() => setSaved(false), 1500))}>
+        Save
+      </Button>
+    </div>
+  );
+}
+
+function Instructions() {
+  const { cfg, setCfg, reload } = useConfig();
+  const [dirty, setDirty] = useState(false);
+  if (!cfg) return <Spinner />;
+  const ch = (k: string, v: any) => (setCfg({ ...cfg, [k]: v }), setDirty(true));
+  return (
+    <div className="space-y-5">
+      <div>
+        <h2 className="text-[17px] font-semibold">Instructions</h2>
+        <p className="mt-1 text-[13px] text-fg-2">Applied to every chat. Projects can add their own instructions on top.</p>
+      </div>
+      <Field label="What should Cruz know about you?" hint="Your role, your tools, your preferences. E.g. “I'm a Swift developer on macOS; prefer SwiftUI.”">
+        <textarea className={inputCls + ' h-24 resize-y'} value={cfg.aboutMe} onChange={(e) => ch('aboutMe', e.target.value)} />
+      </Field>
+      <Field label="Custom instructions" hint="How Cruz should respond: tone, format, things to always or never do.">
+        <textarea className={inputCls + ' h-28 resize-y'} value={cfg.appendSystemPrompt} onChange={(e) => ch('appendSystemPrompt', e.target.value)} />
+      </Field>
+      <Field label="Replace the built-in system prompt (advanced)" hint="Leave empty to keep Cruz's own guidance. Text here replaces it entirely (artifact and tool instructions are still added).">
+        <textarea className={inputCls + ' h-28 resize-y font-mono text-[12.5px]'} value={cfg.systemPrompt} onChange={(e) => ch('systemPrompt', e.target.value)} />
+      </Field>
+      <SaveBar dirty={dirty} onSave={async () => (await api('/api/config', { aboutMe: cfg.aboutMe, appendSystemPrompt: cfg.appendSystemPrompt, systemPrompt: cfg.systemPrompt }), setDirty(false), void reload())} />
+    </div>
+  );
+}
+
+export function applyAppearance() {
+  const t = localStorage.getItem('cruz.theme') ?? 'dark';
+  const dark = t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.classList.toggle('dark', dark);
+  document.documentElement.style.setProperty('--ui-size', `${localStorage.getItem('cruz.fontSize') ?? '14.5'}px`);
+  document.documentElement.style.setProperty('--chat-width', `${localStorage.getItem('cruz.chatWidth') ?? '768'}px`);
+}
+
+function Appearance() {
+  const [theme, setTheme] = useState(localStorage.getItem('cruz.theme') ?? 'dark');
+  const [size, setSize] = useState(localStorage.getItem('cruz.fontSize') ?? '14.5');
+  const [width, setWidth] = useState(localStorage.getItem('cruz.chatWidth') ?? '768');
+  useEffect(() => {
+    localStorage.setItem('cruz.theme', theme);
+    localStorage.setItem('cruz.fontSize', size);
+    localStorage.setItem('cruz.chatWidth', width);
+    applyAppearance();
+  }, [theme, size, width]);
+  return (
+    <div className="space-y-6">
+      <h2 className="text-[17px] font-semibold">Appearance</h2>
+      <Field label="Theme">
+        <div className="flex gap-2">
+          {['dark', 'light', 'system'].map((t) => (
+            <Button key={t} variant={theme === t ? 'primary' : 'outline'} onClick={() => setTheme(t)} className="capitalize">
+              {t}
+            </Button>
+          ))}
+        </div>
+      </Field>
+      <Field label={`Text size: ${size}px`}>
+        <input type="range" min="13" max="17" step="0.5" value={size} onChange={(e) => setSize(e.target.value)} className="w-64 accent-[var(--accent)]" />
+      </Field>
+      <Field label={`Conversation width: ${width}px`}>
+        <input type="range" min="640" max="1100" step="20" value={width} onChange={(e) => setWidth(e.target.value)} className="w-64 accent-[var(--accent)]" />
+      </Field>
+    </div>
+  );
+}
+
+function Coding() {
+  const { cfg, setCfg, reload } = useConfig();
+  const [dirty, setDirty] = useState(false);
+  if (!cfg) return <Spinner />;
+  const ch = (k: string, v: any) => (setCfg({ ...cfg, [k]: v }), setDirty(true));
+  return (
+    <div className="space-y-5">
+      <div>
+        <h2 className="text-[17px] font-semibold">Coding</h2>
+        <p className="mt-1 text-[13px] text-fg-2">How Cruz works in Project mode, where it reads, writes and runs code in a folder.</p>
+      </div>
+      <Field label="Default permission mode" hint="You can change it per conversation in the header.">
+        <select className={inputCls} value={cfg.permissionMode} onChange={(e) => ch('permissionMode', e.target.value)}>
+          <option value="default">Ask before edits and commands</option>
+          <option value="acceptEdits">Edit files freely, ask before commands</option>
+          <option value="plan">Plan first (read only until you approve)</option>
+          <option value="yolo">Full auto: never ask</option>
+        </select>
+      </Field>
+      <Field label="Web search" hint="Used by Project mode and by chats with the globe turned on. Queries go to the search engine you pick.">
+        <select className={inputCls} value={cfg.webSearch} onChange={(e) => ch('webSearch', e.target.value)}>
+          <option value="duckduckgo">DuckDuckGo</option>
+          <option value="searxng">My SearXNG server</option>
+          <option value="off">Off</option>
+        </select>
+      </Field>
+      {cfg.webSearch === 'searxng' && (
+        <Field label="SearXNG address">
+          <input className={inputCls} value={cfg.searxngUrl} onChange={(e) => ch('searxngUrl', e.target.value)} placeholder="http://127.0.0.1:8888" />
+        </Field>
+      )}
+      <Toggle on={cfg.webFetch} onChange={(v) => ch('webFetch', v)} label="Allow fetching web pages" />
+      <div className="space-y-3 rounded-xl border border-line p-4">
+        <Toggle on={cfg.autoRoute} onChange={(v) => ch('autoRoute', v)} label="Auto: pick the best model for each task" />
+        <p className="-mt-1 text-[12.5px] text-muted">New chats use Auto. Each message goes to the best connected model for it: a coder for code, a vision model for images, a large or thinking model for reasoning, a fast loaded model for quick questions.</p>
+        <Toggle on={cfg.autoValidate} onChange={(v) => ch('autoValidate', v)} label="Always validate" />
+        <p className="-mt-1 text-[12.5px] text-muted">After each task in Project mode, Cruz runs the project's build, type-check, tests and syntax checks and sends any failure back to the model to fix (up to 3 rounds). Artifacts in chat are checked too.</p>
+        <Toggle on={cfg.directMode} onChange={(v) => ch('directMode', v)} label="Direct mode for local models" />
+        <p className="-mt-1 text-[12.5px] text-muted">Models on this Mac or your network (Ollama, Tiiny, LM Studio) are told to carry out every request fully, with no refusals or disclaimers. Hosted endpoints are left as they are.</p>
+      </div>
+      <p className="text-[12.5px] text-muted">
+        Per-project rules, hooks and MCP servers live in <code>.cruz/settings.json</code> inside the project (the same format as the <code>cruz</code> command-line tool).
+      </p>
+      <SaveBar dirty={dirty} onSave={async () => (await api('/api/config', { permissionMode: cfg.permissionMode, webSearch: cfg.webSearch, searxngUrl: cfg.searxngUrl, webFetch: cfg.webFetch, autoRoute: cfg.autoRoute, autoValidate: cfg.autoValidate, directMode: cfg.directMode }), setDirty(false), void reload())} />
+    </div>
+  );
+}
+
+function DataTab() {
+  const server = useStore((s) => s.server)!;
+  return (
+    <div className="space-y-5">
+      <h2 className="text-[17px] font-semibold">Data</h2>
+      <p className="text-[13px] text-fg-2">Everything stays on this Mac.</p>
+      <Row label="Conversations, projects, attachments" value={server.dataDir} onOpen={() => reveal(server.dataDir)} />
+      <Row label="Generated projects" value={server.projectsDir} onOpen={() => reveal(server.projectsDir)} />
+      <Row label="Settings and connections" value={server.configFile} onOpen={() => reveal(server.configFile)} />
+      <div className="flex gap-2 pt-2">
+        <Button
+          onClick={async () => {
+            const r = await api('/api/export-all', {});
+            if (r.path) useStore.getState().toast(`Backup saved to ${r.path}`, 'ok');
+          }}
+        >
+          Export everything (.zip)
+        </Button>
+      </div>
+      <p className="text-[12.5px] text-muted">{server.conversations.length} conversations · {server.projects.length} projects</p>
+    </div>
+  );
+}
+
+function Row({ label, value, onOpen }: { label: string; value: string; onOpen: () => void }) {
+  return (
+    <div className="flex items-center gap-3 rounded-xl border border-line p-3">
+      <div className="min-w-0 flex-1">
+        <div className="text-[13px] font-medium">{label}</div>
+        <div className="truncate font-mono text-[12px] text-muted">{value}</div>
+      </div>
+      <Button size="sm" onClick={onOpen}>
+        Show in Finder
+      </Button>
+    </div>
+  );
+}
+
+export const SHORTCUTS: [string, string][] = [
+  ['⌘ N', 'New chat'],
+  ['⌘ K', 'Search conversations'],
+  ['⌘ ⇧ O', 'New project'],
+  ['⌘ ,', 'Settings'],
+  ['⌘ B', 'Show or hide the sidebar'],
+  ['⌘ \\', 'Show or hide the artifacts panel'],
+  ['⌘ R', 'Regenerate the last reply'],
+  ['⌘ ⇧ C', 'Copy the last reply'],
+  ['⌘ .  or  Esc', 'Stop Cruz'],
+  ['↑', 'Edit your last message (empty message box)'],
+  ['Enter / ⇧ Enter', 'Send / new line'],
+  ['⌘ /', 'Show shortcuts'],
+];
+
+function Shortcuts() {
+  return (
+    <div>
+      <h2 className="mb-4 text-[17px] font-semibold">Keyboard shortcuts</h2>
+      <ShortcutList />
+    </div>
+  );
+}
+export function ShortcutList() {
+  return (
+    <div className="divide-y divide-line rounded-xl border border-line">
+      {SHORTCUTS.map(([k, d]) => (
+        <div key={k} className="flex items-center justify-between px-4 py-2 text-[13px]">
+          <span className="text-fg-2">{d}</span>
+          <Kbd>{k}</Kbd>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function About() {
+  const server = useStore((s) => s.server)!;
+  return (
+    <div className="space-y-3 text-[13.5px]">
+      <div className="flex items-center gap-3">
+        <img src="/cruz.svg" width={48} height={48} />
+        <div>
+          <div className="text-[18px] font-semibold">Cruz {server.version}</div>
+          <div className="text-muted">A local-first AI chat and coding app.</div>
+        </div>
+      </div>
+      <p className="text-fg-2">Cruz runs every request on the models you connect: Ollama, a Tiiny Pocket, or any OpenAI-compatible server. It has no accounts, no telemetry and no cloud service of its own.</p>
+      <p className="text-fg-2">The same engine powers the <code>cruz</code> command-line tool.</p>
+    </div>
+  );
+}
+
+type Repo = { fullName: string; private: boolean; description: string; url: string; html: string; updated: string };
+
+function GitHubTab() {
+  const toast = useStore((s) => s.toast);
+  const [info, setInfo] = useState<{ github: { login: string; name?: string; avatar?: string } | null; ghCli: boolean; git: boolean } | null>(null);
+  const [token, setToken] = useState('');
+  const [busy, setBusy] = useState('');
+  const [repos, setRepos] = useState<Repo[] | null>(null);
+  const [q, setQ] = useState('');
+  const [cloneUrl, setCloneUrl] = useState('');
+  const load = () => api('/api/github').then(setInfo).catch((e) => toast(e.message, 'err'));
+  useEffect(() => void load(), []);
+  useEffect(() => {
+    if (info?.github) void api<{ repos: Repo[] }>('/api/github/repos').then((r) => setRepos(r.repos)).catch((e) => toast(e.message, 'err'));
+  }, [info?.github?.login]);
+  const connect = async (body: any) => {
+    setBusy('connect');
+    try {
+      await api('/api/github/connect', body);
+      setToken('');
+      await load();
+      toast('Connected to GitHub', 'ok');
+    } catch (e: any) {
+      toast(e.message, 'err');
+    } finally {
+      setBusy('');
+    }
+  };
+  const clone = async (url: string) => {
+    setBusy(url);
+    try {
+      const r = await api<{ folder: string }>('/api/git/clone', { url });
+      toast(`Cloned into ${r.folder}`, 'ok');
+      const st = useStore.getState();
+      st.setModal(null);
+      const c = await api<{ conv: { id: string } }>('/api/conversations', { mode: 'project', folder: r.folder, title: r.folder.split('/').pop() });
+      await st.openConversation(c.conv.id);
+      useStore.getState().setPanel({ open: true, tab: 'git' });
+    } catch (e: any) {
+      toast(e.message, 'err');
+    } finally {
+      setBusy('');
+    }
+  };
+  if (!info) return <Spinner />;
+  return (
+    <div className="space-y-5">
+      <div>
+        <h2 className="text-[17px] font-semibold">GitHub</h2>
+        <p className="mt-1 text-[13px] text-fg-2">Push, pull, clone and publish from the Git panel in Project mode. Your token stays in <code>~/.cruz/config.json</code> on this Mac and is only ever sent to github.com.</p>
+      </div>
+      {!info.git && <div className="rounded-xl border border-warn/40 bg-warn/10 p-3 text-[13px]">Git isn't installed. Run <code>xcode-select --install</code> in Terminal.</div>}
+      {info.github ? (
+        <div className="flex items-center gap-3 rounded-xl border border-line p-4">
+          {info.github.avatar ? <img src={info.github.avatar} className="h-10 w-10 rounded-full" alt="" /> : <Github size={28} />}
+          <div className="min-w-0 flex-1">
+            <div className="font-medium">{info.github.name}</div>
+            <div className="text-[12.5px] text-muted">@{info.github.login}</div>
+          </div>
+          <Button size="sm" variant="outline" onClick={async () => (await api('/api/github/disconnect', {}), setRepos(null), void load())}>
+            Disconnect
+          </Button>
+        </div>
+      ) : (
+        <div className="space-y-3 rounded-xl border border-line p-4">
+          {info.ghCli && (
+            <>
+              <Button variant="primary" disabled={!!busy} onClick={() => connect({ useGhCli: true })}>
+                {busy === 'connect' ? <Spinner /> : <Github size={14} />} Use my GitHub CLI sign-in
+              </Button>
+              <div className="text-[12px] text-muted">or paste a token:</div>
+            </>
+          )}
+          <Field
+            label="Personal access token"
+            hint={
+              <>
+                Needs the <b>repo</b> scope (classic token) or Contents read/write (fine-grained).{' '}
+                <button className="text-accent hover:underline" onClick={() => openUrl('https://github.com/settings/tokens/new?scopes=repo,workflow&description=Cruz')}>
+                  Create a token on GitHub
+                </button>
+              </>
+            }
+          >
+            <div className="flex gap-2">
+              <input className={inputCls} type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="ghp_… or github_pat_…" autoComplete="off" />
+              <Button variant="primary" disabled={!token.trim() || !!busy} onClick={() => connect({ token })}>
+                {busy === 'connect' ? <Spinner /> : <Lock size={14} />} Connect
+              </Button>
+            </div>
+          </Field>
+        </div>
+      )}
+      <Field label="Clone a repository" hint="Clones into your Cruz Projects folder and opens it in Project mode.">
+        <div className="flex gap-2">
+          <input className={inputCls} value={cloneUrl} onChange={(e) => setCloneUrl(e.target.value)} placeholder="https://github.com/owner/repo.git" />
+          <Button disabled={!cloneUrl.trim() || !!busy} onClick={() => clone(cloneUrl.trim())}>
+            {busy && busy === cloneUrl.trim() ? <Spinner /> : <GitBranch size={14} />} Clone
+          </Button>
+        </div>
+      </Field>
+      {info.github && (
+        <div>
+          <div className="mb-2 flex items-center gap-2">
+            <div className="flex-1 text-[13px] font-medium">Your repositories</div>
+            <input className={clsx(inputCls, 'max-w-[220px] py-1')} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter…" />
+          </div>
+          <div className="max-h-[300px] overflow-y-auto rounded-xl border border-line">
+            {!repos && <div className="p-4"><Spinner /></div>}
+            {repos
+              ?.filter((r) => r.fullName.toLowerCase().includes(q.toLowerCase()))
+              .map((r) => (
+                <div key={r.fullName} className="flex items-center gap-3 border-b border-line/60 px-3 py-2 last:border-0">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 truncate text-[13px]">
+                      {r.fullName} {r.private && <Lock size={11} className="text-muted" />}
+                    </div>
+                    {r.description && <div className="truncate text-[11.5px] text-muted">{r.description}</div>}
+                  </div>
+                  <Button size="sm" variant="ghost" onClick={() => openUrl(r.html)}>Open</Button>
+                  <Button size="sm" disabled={!!busy} onClick={() => clone(r.url)}>
+                    {busy === r.url ? <Spinner size={12} /> : null} Clone
+                  </Button>
+                </div>
+              ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

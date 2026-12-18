@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "cruz-gui-dev", "runtimeExecutable": "node", "runtimeArgs": ["test/gui-dev.ts"], "port": 47321, "url": "http://127.0.0.1:47321" }
+  ]
+}

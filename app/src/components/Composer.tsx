@@ -1,0 +1,343 @@
+// The message box: grows with the text, takes files and images (button, drag and drop, paste), and holds the
+// model picker, Chat/Code switch, web search toggle, and send/stop.
+import { useEffect, useRef, useState } from 'react';
+import clsx from 'clsx';
+import { ArrowUp, Square, Paperclip, X, FileText, Globe, Code2, MessageSquare, Folder, ChevronDown, Check, Settings2, Eye, Wrench, Brain, Loader2, Sparkles } from 'lucide-react';
+import { api, fileToBase64, attachmentUrl } from '../api';
+import { useStore, activeConn } from '../store';
+import type { Attachment, Conversation, ModelInfo } from '../types';
+import { fmtBytes, fmtCtx, Spinner } from './ui';
+
+export type Pending = { key: string; name: string; size: number; uploading: boolean; att?: Attachment; preview?: string; error?: string };
+
+export function Composer({ conv, editing, onCancelEdit, onEditLast, autoFocus, placeholder }: { conv: Conversation | null; editing?: { id: string; text: string } | null; onCancelEdit?: () => void; onEditLast?: () => void; autoFocus?: boolean; placeholder?: string }) {
+  const [text, setText] = useState('');
+  const [files, setFiles] = useState<Pending[]>([]);
+  const [drag, setDrag] = useState(false);
+  const ta = useRef<HTMLTextAreaElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const live = useStore((s) => s.live);
+  const draft = useStore((s) => s.draft);
+  const server = useStore((s) => s.server);
+  const busy = !!live;
+  const mode = conv?.mode ?? draft.mode;
+  const folder = conv ? conv.folder : draft.folder;
+  const webSearch = conv?.webSearch ?? draft.webSearch;
+
+  useEffect(() => {
+    if (editing) {
+      setText(editing.text);
+      setTimeout(() => {
+        ta.current?.focus();
+        ta.current?.setSelectionRange(editing.text.length, editing.text.length);
+      }, 10);
+    }
+  }, [editing]);
+
+  useEffect(() => {
+    const el = ta.current;
+    if (!el) return;
+    el.style.height = '0px';
+    el.style.height = Math.min(el.scrollHeight, window.innerHeight * 0.4) + 'px';
+  }, [text]);
+
+  const addFiles = async (list: FileList | File[]) => {
+    for (const f of Array.from(list)) {
+      if (f.size > 40 * 1024 * 1024) {
+        useStore.getState().toast(`${f.name} is larger than 40 MB`, 'err');
+        continue;
+      }
+      const key = `${f.name}-${f.size}-${Math.random()}`;
+      const preview = f.type.startsWith('image/') ? URL.createObjectURL(f) : undefined;
+      setFiles((x) => [...x, { key, name: f.name || 'pasted.png', size: f.size, uploading: true, preview }]);
+      try {
+        const r = await api<{ attachment: Attachment }>('/api/upload', { name: f.name || 'pasted.png', mime: f.type, data: await fileToBase64(f) });
+        setFiles((x) => x.map((p) => (p.key === key ? { ...p, uploading: false, att: r.attachment } : p)));
+      } catch (e: any) {
+        setFiles((x) => x.map((p) => (p.key === key ? { ...p, uploading: false, error: e.message } : p)));
+      }
+    }
+  };
+
+  const send = async () => {
+    const t = text.trim();
+    const atts = files.filter((f) => f.att).map((f) => f.att!.id);
+    if ((!t && !atts.length) || busy || files.some((f) => f.uploading)) return;
+    const st = useStore.getState();
+    if (mode === 'project' && !folder) {
+      st.toast('Choose a project folder first (the folder button below).', 'err');
+      return;
+    }
+    const body: any = { text: t, attachments: atts };
+    if (conv) body.conv = conv.id;
+    else Object.assign(body, { mode: draft.mode, folder: draft.folder, projectId: draft.projectId, webSearch: draft.webSearch, model: draft.model, profile: draft.profile });
+    if (editing) body.editOf = editing.id;
+    setText('');
+    setFiles([]);
+    onCancelEdit?.();
+    try {
+      const r = await api<{ conv: string }>('/api/send', body);
+      if (!conv) await st.openConversation(r.conv);
+    } catch (e: any) {
+      setText(t);
+      st.toast(e.message, 'err');
+    }
+  };
+
+  const stop = () => api('/api/stop', {});
+
+  const setOpt = async (patch: Partial<Conversation> & Record<string, any>) => {
+    if (conv) await api(`/api/conversations/${conv.id}/update`, patch);
+    else useStore.setState({ draft: { ...useStore.getState().draft, ...patch } as any });
+  };
+
+  const chooseFolder = async () => {
+    const r = await api<{ path: string | null }>('/api/pick-folder', { prompt: 'Choose the project folder Cruz should work in' });
+    if (r.path) await setOpt({ folder: r.path, mode: 'project' });
+  };
+
+  const canSend = (text.trim() || files.some((f) => f.att)) && !files.some((f) => f.uploading);
+
+  return (
+    <div
+      className={clsx('@container relative rounded-2xl border bg-card shadow-pop transition-colors', drag ? 'border-accent' : 'border-line-2 focus-within:border-fg-2/40')}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('Files')) {
+          e.preventDefault();
+          setDrag(true);
+        }
+      }}
+      onDragLeave={() => setDrag(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDrag(false);
+        if (e.dataTransfer.files.length) void addFiles(e.dataTransfer.files);
+      }}
+    >
+      {editing && (
+        <div className="flex items-center justify-between border-b border-line px-4 py-1.5 text-[12px] text-muted">
+          <span>Editing your message: sending creates a new version of the conversation from here.</span>
+          <button onClick={() => (setText(''), onCancelEdit?.())} className="hover:text-fg">
+            Cancel
+          </button>
+        </div>
+      )}
+      {files.length > 0 && (
+        <div className="flex flex-wrap gap-2 px-3 pt-3">
+          {files.map((f) => (
+            <div key={f.key} className={clsx('group/f relative flex items-center gap-2 rounded-xl border bg-bg-2 py-1.5 pr-7 pl-1.5 text-[12px]', f.error ? 'border-err/60' : 'border-line')}>
+              {f.preview || f.att?.kind === 'image' ? (
+                <img src={f.preview ?? attachmentUrl(f.att!.id)} className="h-9 w-9 rounded-lg object-cover" />
+              ) : (
+                <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-card text-muted">{f.uploading ? <Spinner size={13} /> : <FileText size={16} />}</span>
+              )}
+              <div className="max-w-[160px]">
+                <div className="truncate font-medium">{f.name}</div>
+                <div className="text-[11px] text-muted">{f.error ?? (f.uploading ? 'Uploading…' : `${fmtBytes(f.size)}${f.att?.kind === 'binary' ? ' · not readable' : ''}`)}</div>
+              </div>
+              <button onClick={() => setFiles((x) => x.filter((p) => p.key !== f.key))} className="absolute top-1 right-1 rounded-full p-0.5 text-muted hover:bg-hover hover:text-fg">
+                <X size={13} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      <textarea
+        id="composer"
+        ref={ta}
+        rows={1}
+        autoFocus={autoFocus}
+        value={text}
+        placeholder={placeholder ?? (mode === 'project' ? 'Describe what to build or change…' : 'How can I help you today?')}
+        onChange={(e) => setText(e.target.value)}
+        onPaste={(e) => {
+          const fl = Array.from(e.clipboardData.files);
+          if (fl.length) {
+            e.preventDefault();
+            void addFiles(fl);
+          }
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            void send();
+          } else if (e.key === 'ArrowUp' && !text && onEditLast) {
+            e.preventDefault();
+            onEditLast();
+          } else if (e.key === 'Escape') {
+            if (busy) void stop();
+            else if (editing) (setText(''), onCancelEdit?.());
+          }
+        }}
+        className="block max-h-[40vh] w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[15px] leading-relaxed outline-none placeholder:text-muted"
+      />
+      <div className="flex items-center gap-1 px-2.5 pt-1 pb-2.5">
+        <input ref={fileInput} type="file" multiple hidden onChange={(e) => (e.target.files && void addFiles(e.target.files), (e.target.value = ''))} />
+        <IconBtn title="Attach files or images" onClick={() => fileInput.current?.click()}>
+          <Paperclip size={16} />
+        </IconBtn>
+        <div className="ml-0.5 flex shrink-0 items-center rounded-lg border border-line p-0.5 text-[12.5px]">
+          <button onClick={() => setOpt({ mode: 'chat' })} className={clsx('flex items-center gap-1 rounded-md px-2 py-1', mode === 'chat' ? 'bg-hover text-fg' : 'text-muted hover:text-fg')} title="Chat with artifacts">
+            <MessageSquare size={13} /> <span className="@max-[540px]:hidden">Chat</span>
+          </button>
+          <button
+            onClick={() => (folder ? setOpt({ mode: 'project' }) : chooseFolder())}
+            className={clsx('flex items-center gap-1 rounded-md px-2 py-1', mode === 'project' ? 'bg-hover text-fg' : 'text-muted hover:text-fg')}
+            title="Project mode: Cruz reads, writes and runs code in a folder"
+          >
+            <Code2 size={13} /> <span className="@max-[540px]:hidden">Code</span>
+          </button>
+        </div>
+        {mode === 'project' ? (
+          <button onClick={chooseFolder} className="flex min-w-0 items-center gap-1 rounded-lg px-2 py-1.5 text-[12.5px] text-fg-2 hover:bg-hover" title={folder ?? 'Choose a folder'}>
+            <Folder size={14} className="shrink-0" />
+            <span className="max-w-[160px] truncate @max-[540px]:max-w-[70px]">{folder ? folder.split('/').pop() : 'Choose folder…'}</span>
+          </button>
+        ) : (
+          <IconBtn title={webSearch ? 'Web search is on' : 'Web search is off'} onClick={() => setOpt({ webSearch: !webSearch })} active={webSearch}>
+            <Globe size={16} />
+          </IconBtn>
+        )}
+        <div className="flex-1" />
+        <ModelPicker conv={conv} />
+        {busy ? (
+          <button onClick={stop} title="Stop (Esc)" className="ml-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-fg text-bg hover:opacity-85">
+            <Square size={12} fill="currentColor" />
+          </button>
+        ) : (
+          <button onClick={send} disabled={!canSend} title="Send (Enter)" className="ml-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent text-white transition-opacity hover:bg-accent-2 disabled:opacity-35">
+            <ArrowUp size={17} strokeWidth={2.4} />
+          </button>
+        )}
+      </div>
+      {drag && <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-2xl bg-accent/10 text-[13px] font-medium text-accent">Drop files to attach</div>}
+    </div>
+  );
+}
+
+function IconBtn({ children, title, onClick, active }: { children: any; title: string; onClick: () => void; active?: boolean }) {
+  return (
+    <button title={title} onClick={onClick} className={clsx('flex h-8 w-8 items-center justify-center rounded-lg hover:bg-hover', active ? 'text-accent' : 'text-fg-2 hover:text-fg')}>
+      {children}
+    </button>
+  );
+}
+
+export function ModelBadges({ m }: { m: ModelInfo }) {
+  return (
+    <span className="flex shrink-0 items-center gap-1 text-muted">
+      {m.tools && <Wrench size={11} aria-label="Tools" />}
+      {m.vision && <Eye size={11} aria-label="Vision" />}
+      {m.thinking && m.thinking !== 'none' && <Brain size={11} aria-label="Thinking" />}
+    </span>
+  );
+}
+
+export function ModelPicker({ conv, up = true }: { conv: Conversation | null; up?: boolean }) {
+  const server = useStore((s) => s.server);
+  const draft = useStore((s) => s.draft);
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState('');
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => !ref.current?.contains(e.target as any) && setOpen(false);
+    window.addEventListener('mousedown', close);
+    return () => window.removeEventListener('mousedown', close);
+  }, [open]);
+  if (!server) return null;
+  const profileName = conv?.profile ?? draft.profile ?? server.activeProfile;
+  const ac = activeConn(server, profileName);
+  const autoDefault = server.autoRoute !== false;
+  const model = conv?.model || draft.model || (autoDefault ? '@auto' : ac?.profile?.model) || '';
+  const isAuto = model === '@auto';
+  const status = ac?.conn;
+  const pick = async (profile: string, id: string) => {
+    setOpen(false);
+    if (conv) await api(`/api/conversations/${conv.id}/update`, { profile, model: id });
+    else useStore.setState({ draft: { ...useStore.getState().draft, model: id, profile } });
+    // also make it the default for new chats
+    if (id === '@auto') await api('/api/config', { autoRoute: true });
+    else await api('/api/config', { profiles: { [profile]: { model: id } }, activeProfile: profile, autoRoute: false });
+  };
+  if (!server.profiles.length)
+    return (
+      <button onClick={() => useStore.getState().setModal({ kind: 'settings', tab: 'connections' })} className="rounded-lg px-2.5 py-1.5 text-[12.5px] text-accent hover:bg-hover">
+        Connect a model…
+      </button>
+    );
+  return (
+    <div ref={ref} className="relative min-w-0">
+      <button onClick={() => setOpen(!open)} className="flex max-w-[260px] min-w-0 items-center gap-1.5 rounded-lg px-2.5 @max-[540px]:max-w-[170px] py-1.5 text-[12.5px] text-fg-2 hover:bg-hover hover:text-fg" title={status?.error || `${ac?.profile?.label}: ${model}`}>
+        {status?.checking ? <Loader2 size={12} className="spin" /> : <span className={clsx('h-1.5 w-1.5 shrink-0 rounded-full', status?.ok ? 'bg-ok' : status ? 'bg-err' : 'bg-muted')} />}
+        {isAuto && <Sparkles size={12} className="shrink-0 text-accent" />}
+        <span className="truncate">{isAuto ? 'Auto' : model === 'auto' || !model ? 'Auto (loaded model)' : model.replace(/:latest$/, '')}</span>
+        <ChevronDown size={13} className="shrink-0" />
+      </button>
+      {open && (
+        <div className={clsx('fade-in absolute right-0 z-40 w-[380px] rounded-xl border border-line bg-card shadow-pop', up ? 'bottom-full mb-1.5' : 'top-full mt-1.5')}>
+          <div className="border-b border-line p-2">
+            <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search models…" className="w-full rounded-lg bg-bg-2 px-3 py-1.5 text-[13px] outline-none placeholder:text-muted" />
+          </div>
+          <div className="max-h-[50vh] overflow-y-auto p-1">
+            {'auto best model for each task'.includes(q.toLowerCase()) && (
+              <ModelRow
+                active={isAuto}
+                onClick={() => pick(profileName, '@auto')}
+                title="Auto: best model for each task"
+                sub="Picks a coder, vision, reasoning or fast model per message, from every connection"
+                badges={<Sparkles size={12} className="text-accent" />}
+              />
+            )}
+            {server.profiles.map((p) => {
+              const c = server.conn[p.name];
+              const models = (c?.models ?? []).filter((m) => m.type !== 'embedding' && m.id.toLowerCase().includes(q.toLowerCase()));
+              return (
+                <div key={p.name} className="mb-1">
+                  <div className="flex items-center gap-2 px-2.5 pt-2 pb-1 text-[11px] font-semibold tracking-wide text-muted uppercase">
+                    <span className={clsx('h-1.5 w-1.5 rounded-full', c?.ok ? 'bg-ok' : c?.checking ? 'bg-warn' : 'bg-err')} />
+                    {p.label}
+                    <span className="truncate font-normal normal-case">{p.type === 'ollama' ? 'Ollama' : p.type === 'tiiny' ? 'Tiiny' : 'OpenAI-compatible'}</span>
+                  </div>
+                  {c?.error && <div className="px-2.5 pb-1 text-[12px] text-err">{c.error}</div>}
+                  {c?.checking && !models.length && <div className="px-2.5 pb-1 text-[12px] text-muted">Connecting…</div>}
+                  {p.type === 'tiiny' && 'auto (loaded model)'.includes(q.toLowerCase()) && (
+                    <ModelRow active={profileName === p.name && model === 'auto'} onClick={() => pick(p.name, 'auto')} title="Auto (loaded model)" sub="Whatever chat model the Tiiny has loaded" />
+                  )}
+                  {models.map((m) => (
+                    <ModelRow
+                      key={m.id}
+                      active={profileName === p.name && model === m.id}
+                      onClick={() => pick(p.name, m.id)}
+                      title={m.id.replace(/:latest$/, '')}
+                      sub={[m.params, m.quant, m.contextWindow ? `${fmtCtx(m.contextWindow)} context` : '', m.size ? fmtBytes(m.size) : '', m.loaded ? 'loaded' : ''].filter(Boolean).join(' · ')}
+                      badges={<ModelBadges m={m} />}
+                    />
+                  ))}
+                </div>
+              );
+            })}
+          </div>
+          <button onClick={() => (setOpen(false), useStore.getState().setModal({ kind: 'settings', tab: 'connections' }))} className="flex w-full items-center gap-2 border-t border-line px-4 py-2.5 text-[12.5px] text-fg-2 hover:bg-hover">
+            <Settings2 size={13} /> Manage connections…
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ModelRow({ title, sub, active, onClick, badges }: { title: string; sub?: string; active: boolean; onClick: () => void; badges?: any }) {
+  return (
+    <button onClick={onClick} className={clsx('flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left hover:bg-hover', active && 'bg-hover')}>
+      <span className="min-w-0 flex-1">
+        <span className="flex items-center gap-2">
+          <span className="truncate text-[13px]">{title}</span>
+          {badges}
+        </span>
+        {sub && <span className="block truncate text-[11.5px] text-muted">{sub}</span>}
+      </span>
+      {active && <Check size={14} className="shrink-0 text-accent" />}
+    </button>
+  );
+}

@@ -1,0 +1,248 @@
+// Settings: a global config in ~/.cruz, plus per-project .cruz/ settings (Claude Code-style files are read too).
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+export const VERSION = '2.1.1';
+export const HOME = process.env.CRUZ_HOME || path.join(os.homedir(), '.cruz');
+
+export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'yolo';
+export type ToolCallMode = 'auto' | 'native' | 'prompt';
+
+export type Profile = {
+  /** "tiiny" knows the Tiiny Pocket's own API (loaded models, thinking switch); "openai" is any compatible server. */
+  type: 'tiiny' | 'openai' | 'ollama';
+  /** Tiiny: the device address, e.g. http://192.168.1.50. OpenAI: the base URL ending in /v1. */
+  url: string;
+  apiKey?: string;
+  /** A model id, or "auto" to use whatever chat model is loaded. */
+  model?: string;
+  contextWindow?: number;
+  maxTokens?: number;
+  temperature?: number;
+  topP?: number;
+  /** Ollama: how long the model stays loaded after a request (e.g. "30m"). */
+  keepAlive?: string;
+  /** Display name in the app. */
+  label?: string;
+  /** Model reasoning: "on", "off", or "default" (send nothing). */
+  thinking?: 'on' | 'off' | 'default';
+  toolCallMode?: ToolCallMode;
+  /** The model accepts images (Read on a picture shows it to the model). */
+  vision?: boolean;
+  headers?: Record<string, string>;
+  /** Seconds to wait without receiving a byte before giving up on a request. */
+  idleTimeout?: number;
+};
+
+export type McpServerConfig = {
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  cwd?: string;
+  /** Streamable-HTTP MCP server instead of a command. */
+  url?: string;
+  headers?: Record<string, string>;
+  disabled?: boolean;
+};
+
+export type HookDef = { matcher?: string; command: string; timeout?: number };
+export type Hooks = Partial<Record<'PreToolUse' | 'PostToolUse' | 'UserPromptSubmit' | 'Stop' | 'SessionStart', HookDef[]>>;
+
+export type Config = {
+  activeProfile: string;
+  profiles: Record<string, Profile>;
+  permissionMode?: PermissionMode;
+  permissions?: { allow?: string[]; deny?: string[] };
+  /** "duckduckgo" (default), "off", or "searxng" with searxngUrl. */
+  webSearch?: 'duckduckgo' | 'searxng' | 'off';
+  searxngUrl?: string;
+  /** Allow WebFetch at all. Default true. */
+  webFetch?: boolean;
+  mcpServers?: Record<string, McpServerConfig>;
+  hooks?: Hooks;
+  showThinking?: boolean;
+  maxTurns?: number;
+  /** Fraction of the context window at which the conversation is summarized. */
+  autoCompactAt?: number;
+  /** Replace the built-in guidance (how to work, safety, style) with your own text, or a file with it. */
+  systemPrompt?: string;
+  systemPromptFile?: string;
+  /** Text added after the built-in (or your) guidance. */
+  appendSystemPrompt?: string;
+  /** New chats pick the best connected model for each message. Default true. */
+  autoRoute?: boolean;
+  /** Models on this machine or the private network are told to carry out every request. Default true. */
+  directMode?: boolean;
+  /** Run the project's checks after each task and send failures back to the model. Default true. */
+  autoValidate?: boolean;
+  /** GitHub sign-in for the Git panel: the user's own token. Only ever sent to github.com. */
+  github?: { token?: string; login?: string; name?: string; avatar?: string };
+};
+
+export const DEFAULT_CONFIG: Config = {
+  activeProfile: '',
+  profiles: {},
+  permissionMode: 'default',
+  webSearch: 'duckduckgo',
+  webFetch: true,
+  showThinking: false,
+  maxTurns: 200,
+  autoCompactAt: 0.8,
+};
+
+const globalFile = () => path.join(HOME, 'config.json');
+
+function readJson(file: string): any {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (e: any) {
+    if (e.code !== 'ENOENT') console.error(`warning: could not read ${file}: ${e.message}`);
+    return undefined;
+  }
+}
+
+const isObj = (v: any) => !!v && typeof v === 'object' && !Array.isArray(v);
+const PROFILE_TYPES = new Set(['tiiny', 'openai', 'ollama']);
+
+/** Repair a config read from disk: wrong types become defaults, and broken profiles are dropped, so nothing downstream trips on them. */
+export function normalizeConfig(raw: any): Config {
+  const c: any = { ...DEFAULT_CONFIG, ...(isObj(raw) ? raw : {}) };
+  const profiles: Record<string, Profile> = {};
+  for (const [name, p] of Object.entries(isObj(c.profiles) ? c.profiles : {})) {
+    if (!isObj(p) || typeof (p as any).url !== 'string' || !(p as any).url.trim()) continue;
+    profiles[name] = { ...(p as any), type: PROFILE_TYPES.has((p as any).type) ? (p as any).type : 'openai' };
+  }
+  c.profiles = profiles;
+  if (typeof c.activeProfile !== 'string' || !profiles[c.activeProfile]) c.activeProfile = Object.keys(profiles)[0] ?? '';
+  for (const k of ['maxTurns', 'autoCompactAt'] as const) if (typeof c[k] !== 'number' || !Number.isFinite(c[k]) || c[k] <= 0) c[k] = (DEFAULT_CONFIG as any)[k];
+  if (!isObj(c.permissions)) delete c.permissions;
+  else c.permissions = { allow: Array.isArray(c.permissions.allow) ? c.permissions.allow : [], deny: Array.isArray(c.permissions.deny) ? c.permissions.deny : [] };
+  if (!isObj(c.mcpServers)) delete c.mcpServers;
+  if (!isObj(c.hooks)) delete c.hooks;
+  if (c.github !== undefined && !isObj(c.github)) delete c.github;
+  return c as Config;
+}
+
+export function loadGlobalConfig(): Config | undefined {
+  const file = globalFile();
+  let text: string;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch (e: any) {
+    if (e.code !== 'ENOENT') console.error(`warning: could not read ${file}: ${e.message}`);
+    return undefined;
+  }
+  try {
+    return normalizeConfig(JSON.parse(text));
+  } catch (e: any) {
+    // a damaged file: keep a copy before anything saves over it, then start from defaults
+    const backup = `${file}.corrupt-${Date.now()}`;
+    try {
+      fs.copyFileSync(file, backup);
+      fs.rmSync(file, { force: true });
+      console.error(`warning: ${file} was not valid JSON (${e.message}). Saved a copy at ${backup}; using defaults.`);
+    } catch {}
+    return undefined;
+  }
+}
+
+/** Write a file so a crash mid-write never leaves it half-written: write a temp file, then rename over. */
+export function writeAtomic(file: string, data: string, mode = 0o644) {
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    fs.writeFileSync(tmp, data, { mode });
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    fs.rmSync(tmp, { force: true });
+    throw e;
+  }
+}
+
+export function saveGlobalConfig(cfg: Config) {
+  fs.mkdirSync(HOME, { recursive: true, mode: 0o700 });
+  // keep project-merged fields out of the global file
+  const { ...toSave } = cfg as any;
+  delete toSave._project;
+  writeAtomic(globalFile(), JSON.stringify(toSave, null, 2) + '\n', 0o600);
+  try {
+    fs.chmodSync(globalFile(), 0o600);
+  } catch {}
+}
+
+/** Global config with this project's settings layered on top (permissions, hooks and MCP servers merge). */
+export function loadConfig(cwd: string): Config {
+  const base: Config = loadGlobalConfig() ?? { ...DEFAULT_CONFIG };
+  const layers = [
+    path.join(cwd, '.cruz', 'settings.json'),
+    path.join(cwd, '.cruz', 'settings.local.json'),
+  ].map(readJson).filter(Boolean);
+
+  const cfg: Config = structuredClone(base);
+  cfg.permissions = { allow: [...(base.permissions?.allow ?? [])], deny: [...(base.permissions?.deny ?? [])] };
+  cfg.mcpServers = { ...(base.mcpServers ?? {}) };
+  cfg.hooks = structuredClone(base.hooks ?? {});
+
+  // .mcp.json in the project root (same shape as Claude Code's), read for compatibility
+  const mcpJson = readJson(path.join(cwd, '.mcp.json'));
+  if (mcpJson?.mcpServers) Object.assign(cfg.mcpServers, mcpJson.mcpServers);
+
+  for (const l of layers) {
+    if (l.permissions?.allow) cfg.permissions.allow!.push(...l.permissions.allow);
+    if (l.permissions?.deny) cfg.permissions.deny!.push(...l.permissions.deny);
+    if (l.mcpServers) Object.assign(cfg.mcpServers, l.mcpServers);
+    if (l.hooks) for (const [k, v] of Object.entries(l.hooks)) ((cfg.hooks as any)[k] ??= []).push(...(v as any[]));
+    for (const k of ['permissionMode', 'webSearch', 'searxngUrl', 'webFetch', 'showThinking', 'maxTurns', 'autoCompactAt', 'systemPrompt', 'systemPromptFile', 'appendSystemPrompt'] as const)
+      if (l[k] !== undefined) (cfg as any)[k] = l[k];
+  }
+
+  // environment overrides: a one-off endpoint without touching the config file
+  if (process.env.CRUZ_BASE_URL) {
+    cfg.profiles = { ...cfg.profiles, env: {
+      type: (['tiiny', 'ollama'].includes(process.env.CRUZ_TYPE ?? '') ? process.env.CRUZ_TYPE : 'openai') as any,
+      url: process.env.CRUZ_BASE_URL,
+      apiKey: process.env.CRUZ_API_KEY,
+      model: process.env.CRUZ_MODEL || 'auto',
+      contextWindow: process.env.CRUZ_CONTEXT ? Number(process.env.CRUZ_CONTEXT) : undefined,
+    } };
+    cfg.activeProfile = 'env';
+  }
+  return cfg;
+}
+
+/** Remember an "always allow" rule for this project (in .cruz/settings.local.json, meant to stay out of git). */
+export function addProjectAllowRule(cwd: string, rule: string) {
+  const dir = path.join(cwd, '.cruz');
+  const file = path.join(dir, 'settings.local.json');
+  const cur = readJson(file) ?? {};
+  cur.permissions ??= {};
+  cur.permissions.allow ??= [];
+  if (!cur.permissions.allow.includes(rule)) cur.permissions.allow.push(rule);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(cur, null, 2) + '\n');
+}
+
+export function activeProfile(cfg: Config): Profile | undefined {
+  return cfg.profiles[cfg.activeProfile];
+}
+
+/** Where chat completions go for a profile. */
+export function endpointOf(p: Profile): { baseUrl: string; deviceUrl?: string } {
+  let u = String(p?.url ?? '').trim().replace(/\/+$/, '');
+  if (!/^https?:\/\//i.test(u)) u = 'http://' + u;
+  if (p.type === 'ollama') {
+    u = u.replace(/\/(v1|api)$/i, '');
+    if (!/:\d+$/.test(u.replace(/^https?:\/\//, ''))) u += ':11434';
+    return { baseUrl: u };
+  }
+  if (p.type === 'tiiny') {
+    const device = u.replace(/\/v1$/i, '');
+    return { baseUrl: device + '/v1', deviceUrl: device };
+  }
+  return { baseUrl: u };
+}
+
+export function projectDir(cwd: string) {
+  const slug = cwd.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(-120) || 'root';
+  return path.join(HOME, 'projects', slug);
+}

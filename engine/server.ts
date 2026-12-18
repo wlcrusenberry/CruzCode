@@ -1,0 +1,1155 @@
+// The app's backend: a private HTTP server on 127.0.0.1 that runs chats and the coding agent and streams their
+// events to the window. Cruz.app starts it (`cruz-engine --gui-server`); `cruz --gui` opens it in a browser.
+//
+// Security: the API needs the random token printed at startup, only the 127.0.0.1 host name is accepted (no DNS
+// rebinding), and project previews are served under a second random token from sandboxed frames.
+import http from 'node:http';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import readline from 'node:readline';
+import { spawnSync } from 'node:child_process';
+import { HOME, VERSION, loadConfig, loadGlobalConfig, saveGlobalConfig, DEFAULT_CONFIG } from './config.ts';
+import type { Config, Profile } from './config.ts';
+import { Provider, friendly } from './provider.ts';
+import type { ContentPart, ModelInfo } from './provider.ts';
+import { Agent } from './agent.ts';
+import { Permissions } from './permissions.ts';
+import { builtinTools } from './tools/index.ts';
+import { WebFetch, WebSearch } from './tools/web.ts';
+import { discoverSkills } from './tools/misc.ts';
+import { killAllShells } from './tools/shell.ts';
+import { startMcpServers } from './mcp.ts';
+import type { McpClient } from './mcp.ts';
+import { expandMentions } from './context.ts';
+import { setSink, setAsker, emit, spinner } from './ui.ts';
+import type { AskRequest } from './ui.ts';
+import { applyEvent, finishBlocks, blocksText } from './blocks.ts';
+import type { Block } from './blocks.ts';
+import * as store from './store.ts';
+import type { Conversation, Node, Attachment } from './store.ts';
+import { systemPromptFor } from './chat.ts';
+import { classify as classifyTask, route as routeTask, isLocalUrl } from './router.ts';
+import type { Candidate } from './router.ts';
+import { detectChecks, staticChecks, runCheck, failureReport, artifactProblems } from './validate.ts';
+import type { CheckResult } from './validate.ts';
+import * as G from './git.ts';
+import { classify, extractText } from './extract.ts';
+import { detect, scaffold } from './packaging.ts';
+import { uiDir } from './paths.ts';
+import { adoptLoginPath, openWith, zipFolder, IS_MAC } from './platform.ts';
+
+const MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.otf': 'font/otf',
+  '.wasm': 'application/wasm', '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8', '.map': 'application/json', '.mp3': 'audio/mpeg',
+  '.mp4': 'video/mp4', '.webm': 'video/webm', '.wav': 'audio/wav', '.pdf': 'application/pdf', '.xml': 'application/xml', '.csv': 'text/csv; charset=utf-8',
+};
+const mimeOf = (f: string) => MIME[path.extname(f).toLowerCase()] ?? 'application/octet-stream';
+
+const mask = (k?: string) => (k ? `••••${k.slice(-4)}` : '');
+const expandHome = (p: string) => p.replace(/^~(?=$|\/)/, os.homedir());
+
+type ConnStatus = { ok: boolean; error: string; checking: boolean; models: ModelInfo[]; baseUrl: string; checkedAt: number };
+type Run = { convId: string; nodeId: string; agent: Agent; blocks: Block[]; startedAt: number; status: string | null; stopped: boolean; changed: Set<string>; worked: boolean; abort: AbortController };
+
+// ---------- native dialogs: through the app (Tauri) when there is one, else AppleScript ----------
+
+/** The model value that means: pick the best model for each message. */
+const AUTO = '@auto';
+
+let hostSeq = 0;
+const hostWaiters = new Map<number, (v: any) => void>();
+const viaHost = () => process.env.CRUZ_HOST === 'tauri';
+
+function hostRequest(req: any): Promise<any> {
+  const id = ++hostSeq;
+  return new Promise((resolve) => {
+    hostWaiters.set(id, resolve);
+    process.stdout.write(`@@${JSON.stringify({ id, ...req })}\n`);
+  });
+}
+
+async function pickFolder(prompt: string): Promise<string | null> {
+  if (viaHost()) return (await hostRequest({ kind: 'pickFolder', title: prompt }))?.path ?? null;
+  if (!IS_MAC) return null;
+  const r = spawnSync('/usr/bin/osascript', ['-e', `POSIX path of (choose folder with prompt ${JSON.stringify(prompt)})`], { encoding: 'utf8' });
+  return r.status === 0 ? r.stdout.trim().replace(/\/$/, '') : null;
+}
+async function pickSavePath(defaultName: string): Promise<string | null> {
+  if (viaHost()) return (await hostRequest({ kind: 'saveFile', name: defaultName }))?.path ?? null;
+  if (!IS_MAC) return null;
+  const r = spawnSync('/usr/bin/osascript', ['-e', `POSIX path of (choose file name with prompt "Save as" default name ${JSON.stringify(defaultName)} default location (path to downloads folder))`], { encoding: 'utf8' });
+  return r.status === 0 ? r.stdout.trim() : null;
+}
+
+// ---------- the server ----------
+
+export async function startGuiServer(opts: { port?: number; openBrowser?: boolean; project?: string; app?: boolean }) {
+  if (opts.app) adoptLoginPath();
+  const token = process.env.CRUZ_GUI_TOKEN || crypto.randomBytes(24).toString('hex');
+  const previewToken = process.env.CRUZ_PREVIEW_TOKEN || crypto.randomBytes(16).toString('hex');
+  const clients = new Set<http.ServerResponse>();
+  const pending = new Map<string, { resolve: (v: string | number) => void; req: AskRequest }>();
+  const conn = new Map<string, ConnStatus>();
+  const providers = new Map<string, Provider>();
+  const agents = new Map<string, { key: string; agent: Agent; mcp: McpClient[]; setUserText: (t: string) => void }>();
+  let active: Run | null = null;
+
+  const broadcast = (e: any) => {
+    let data: string;
+    try {
+      data = `data: ${JSON.stringify(e)}\n\n`;
+    } catch (err: any) {
+      return console.error(`[cruz] event not sent: ${err?.message ?? err}`);
+    }
+    for (const c of clients) {
+      if (c.destroyed || c.writableEnded) {
+        clients.delete(c);
+        continue;
+      }
+      try {
+        c.write(data);
+      } catch {
+        clients.delete(c);
+      }
+    }
+  };
+
+  // engine UI events → blocks of the running turn
+  setSink((e) => {
+    if (!active) return;
+    if (e.type === 'status') {
+      active.status = e.text;
+      return broadcast({ type: 'status', conv: active.convId, node: active.nodeId, text: e.text });
+    }
+    if (e.type === 'user' || e.type === 'state' || e.type === 'turn_end' || e.type === 'reset') return;
+    if (e.type === 'tool' && !e.sub) {
+      if (/^(Write|Edit|MultiEdit|NotebookEdit)$/.test(e.name)) {
+        active.worked = true;
+        const f = String(e.summary ?? '').split(/\s+[(·—-]\s*|\s{2,}/)[0].trim();
+        if (f) active.changed.add(f);
+      } else if (e.name === 'Bash') active.worked = true;
+    }
+    if (e.type === 'diff' && e.file) active.changed.add(e.file);
+    applyEvent(active.blocks, e);
+    broadcast({ type: 'ev', conv: active.convId, node: active.nodeId, e });
+  });
+  let askSeq = 0;
+  setAsker(
+    (req) =>
+      new Promise((resolve) => {
+        const id = `ask${++askSeq}`;
+        pending.set(id, { resolve, req });
+        emit({ type: 'ask', id, req });
+      }),
+  );
+  const answer = (id: string, value: string | number) => {
+    const p = pending.get(id);
+    if (!p) return false;
+    pending.delete(id);
+    const label = p.req.kind === 'text' ? String(value) : Number(value) < 0 ? 'Stopped' : (p.req.options?.[Number(value)] ?? String(value));
+    emit({ type: 'ask_done', id, answer: label });
+    p.resolve(value);
+    return true;
+  };
+  const cancelAsks = () => {
+    for (const [id, p] of pending) answer(id, p.req.kind === 'text' ? '' : -1);
+  };
+
+  // ---------- config and connections ----------
+  const globalCfg = (): Config => loadGlobalConfig() ?? { ...DEFAULT_CONFIG, profiles: {} };
+
+  const providerFor = (profileName: string, model?: string): Provider => {
+    const prof = globalCfg().profiles[profileName];
+    if (!prof) throw new Error('Connect a model first: Settings → Connections.');
+    const m = (model === AUTO ? '' : model) || prof.model || 'auto';
+    const key = `${profileName}|${m}|${JSON.stringify(prof)}`;
+    let p = providers.get(key);
+    if (!p) {
+      p = new Provider({ ...prof, model: m });
+      p.onNotice = (msg) => emit({ type: 'log', text: msg });
+      const cached = conn.get(profileName)?.models.find((x) => x.id === m);
+      if (cached) p.info = cached;
+      providers.set(key, p);
+    }
+    return p;
+  };
+
+  const checkConnection = async (name: string) => {
+    const prof = globalCfg().profiles[name];
+    if (!prof) return;
+    const prev = conn.get(name);
+    conn.set(name, { ok: prev?.ok ?? false, error: '', checking: true, models: prev?.models ?? [], baseUrl: prev?.baseUrl ?? '', checkedAt: Date.now() });
+    pushState();
+    let baseUrl = '';
+    try {
+      const p = new Provider({ ...prof });
+      baseUrl = p.baseUrl;
+      const models = await p.listModels();
+      conn.set(name, { ok: true, error: '', checking: false, models, baseUrl, checkedAt: Date.now() });
+    } catch (e: any) {
+      let error: string;
+      try {
+        error = friendlyConn(e, prof);
+      } catch {
+        error = String(e?.message ?? e);
+      }
+      conn.set(name, { ok: false, error, checking: false, models: [], baseUrl, checkedAt: Date.now() });
+    }
+    pushState();
+  };
+
+  /** Check a connection in the background; a failure there is shown in its status, never thrown. */
+  const checkSoon = (name: string) => {
+    checkConnection(name).catch((e) => console.error(`[cruz] connection check failed: ${e?.message ?? e}`));
+  };
+
+  const state = () => {
+    const g = globalCfg();
+    return {
+      type: 'state',
+      version: VERSION,
+      dataDir: store.DATA_DIR,
+      projectsDir: store.PROJECTS_DIR,
+      configFile: path.join(HOME, 'config.json'),
+      home: os.homedir(),
+      activeProfile: g.activeProfile,
+      github: githubPublic(),
+      autoRoute: g.autoRoute !== false,
+      autoValidate: g.autoValidate !== false,
+      profiles: Object.entries(g.profiles).map(([name, p]) => ({ name, type: p.type, url: p.url, label: p.label ?? name, model: p.model ?? '', hasKey: !!p.apiKey })),
+      conn: Object.fromEntries(conn),
+      conversations: store.listConversations(),
+      projects: store.listProjects(),
+      active: active ? { conv: active.convId, node: active.nodeId, status: active.status } : null,
+      defaults: { permissionMode: g.permissionMode ?? 'default', webSearch: g.webSearch ?? 'duckduckgo' },
+    };
+  };
+  const pushState = () => broadcast(state());
+
+  // ---------- agents: one per conversation, rebuilt when its mode, folder or model changes ----------
+  const agentFor = async (c: Conversation): Promise<Agent> => {
+    const g = globalCfg();
+    const profileName = c.profile && g.profiles[c.profile] ? c.profile : g.activeProfile;
+    if (!g.profiles[profileName]) throw new Error('Connect a model first: Settings → Connections.');
+    const provider = providerFor(profileName, c.model);
+    const folder = c.mode === 'project' ? c.folder : null;
+    if (c.mode === 'project' && (!folder || !fs.existsSync(folder))) throw new Error('Choose a folder for this project first: Project mode works in a folder on disk.');
+    const key = `${c.mode}|${folder}|${profileName}|${provider.model}|${c.webSearch ? 1 : 0}|${JSON.stringify(g.profiles[profileName])}`;
+    const cached = agents.get(c.id);
+    if (cached?.key === key) return cached.agent;
+
+    const root = folder ?? os.homedir();
+    const cfg = loadConfig(root);
+    const skills = c.mode === 'project' ? discoverSkills(root) : [];
+    let mcp: McpClient[] = cached?.mcp ?? [];
+    if (c.mode === 'project' && !cached && Object.keys(cfg.mcpServers ?? {}).length) mcp = await startMcpServers(cfg.mcpServers, root);
+    const tools = c.mode === 'project' ? [...builtinTools(cfg, skills), ...mcp.flatMap((m) => m.tools)] : c.webSearch ? [WebSearch, WebFetch] : [];
+    let agent!: Agent;
+    const permissions = new Permissions(cfg, root, () => agent?.cwd ?? root);
+    let userText = '';
+    agent = new Agent({
+      config: cfg,
+      provider,
+      tools,
+      cwd: root,
+      projectRoot: root,
+      mode: c.mode === 'project' ? (c.permissionMode ?? cfg.permissionMode ?? 'default') : 'yolo',
+      permissions,
+      skills,
+      state: cached?.agent.state,
+      systemPrompt: () =>
+        systemPromptFor({
+          conv: store.getConversation(c.id) ?? c,
+          cfg: { ...cfg, aboutMe: (globalCfg() as any).aboutMe } as any,
+          model: provider.model,
+          contextWindow: provider.contextWindow,
+          mode: agent.mode,
+          skills,
+          cwd: agent.cwd,
+          userText,
+          local: isLocalUrl(globalCfg().profiles[profileName]?.url ?? ''),
+          directMode: globalCfg().directMode !== false,
+        }),
+    });
+    if (cached && c.mode === 'project' && cached.agent.cwd.startsWith(root)) agent.cwd = cached.agent.cwd;
+    agents.set(c.id, { key, agent, mcp, setUserText: (t) => (userText = t) });
+    return agent;
+  };
+
+  const dropAgent = (id: string) => {
+    const a = agents.get(id);
+    if (!a) return;
+    a.agent.abort();
+    killAllShells(a.agent.state.shells);
+    for (const m of a.mcp) m.close();
+    agents.delete(id);
+  };
+
+  // ---------- a turn ----------
+  const userContent = (c: Conversation, text: string, atts: Attachment[], provider: Provider, cwd: string): string | ContentPart[] => {
+    let body = c.mode === 'project' ? expandMentions(text, cwd) : text;
+    const images: ContentPart[] = [];
+    const budget = Math.floor(provider.contextWindow * 3.5 * 0.4);
+    let used = 0;
+    const notes: string[] = [];
+    for (const a of atts) {
+      const file = store.attachmentPath(a);
+      const where = c.mode === 'project' ? ` (saved at ${file})` : '';
+      if (a.kind === 'image') {
+        if (provider.supportsVision) {
+          images.push({ type: 'image_url', image_url: { url: `data:${a.mime || 'image/png'};base64,${fs.readFileSync(file).toString('base64')}` } });
+          notes.push(`[Image attached: ${a.name}]`);
+        } else notes.push(`[Image attached: ${a.name}${where}. The current model can't see images; say so if the image matters.]`);
+        continue;
+      }
+      let t = store.attachmentText(a);
+      if (t === undefined) {
+        notes.push(`[File attached: ${a.name} (${Math.round(a.size / 1024)} kB, binary)${where}]`);
+        continue;
+      }
+      if (used + t.length > budget) t = t.slice(0, Math.max(2000, budget - used)) + `\n… [cut: ${a.name} is too long for the context window]`;
+      used += t.length;
+      notes.push(`<attachment name="${a.name.replace(/"/g, "'")}"${where ? ` path="${file}"` : ''}>\n${t}\n</attachment>`);
+    }
+    if (notes.length) body = `${body}\n\n${notes.join('\n\n')}`;
+    return images.length ? [{ type: 'text', text: body }, ...images] : body;
+  };
+
+  const titleFrom = (text: string) => {
+    const t = text.replace(/\s+/g, ' ').replace(/^[#>*\-\s]+/, '').trim();
+    if (!t) return 'New chat';
+    const words = t.split(' ').slice(0, 8).join(' ');
+    return (words.length > 60 ? words.slice(0, 57) + '…' : words).replace(/[.?!:,;]+$/, '');
+  };
+
+  const newConversation = (b: any) => {
+    const g = globalCfg();
+    const proj = store.getProject(b.projectId);
+    return store.createConversation({
+      projectId: proj?.id ?? null,
+      mode: b.mode === 'project' ? 'project' : 'chat',
+      folder: b.folder ?? proj?.folder ?? null,
+      profile: b.profile ?? g.activeProfile,
+      model: b.model ?? (g.autoRoute !== false ? AUTO : g.profiles[g.activeProfile]?.model),
+      webSearch: !!b.webSearch,
+      permissionMode: b.permissionMode ?? g.permissionMode ?? 'default',
+    });
+  };
+
+  const githubPublic = () => {
+    const gh = globalCfg().github;
+    return gh?.token ? { login: gh.login, name: gh.name, avatar: gh.avatar } : null;
+  };
+  /** A commit message for the current changes, written by a fast connected model. */
+  const suggestCommit = async (root: string, convId: string | null): Promise<string> => {
+    const st = await G.status(root);
+    if (!st.files.length) throw new Error('Nothing to commit.');
+    const staged = st.files.some((f) => f.staged);
+    let d = (await G.git(root, ['diff', ...(staged ? ['--cached'] : ['HEAD']), '--stat', '-p', '--no-color'])).out;
+    const untracked = st.files.filter((f) => f.untracked).map((f) => f.path);
+    if (untracked.length) d += `\nNew files: ${untracked.slice(0, 40).join(', ')}`;
+    if (d.length > 14_000) d = d.slice(0, 14_000) + '\n… (diff cut)';
+    const g = globalCfg();
+    const c = convId ? store.getConversation(convId) : undefined;
+    let prov: Provider;
+    if (c && c.model && c.model !== AUTO) prov = providerFor(c.profile ?? g.activeProfile, c.model);
+    else {
+      const cands: Candidate[] = [];
+      for (const [name, s] of conn) if (s.ok && g.profiles[name]) for (const m of s.models) cands.push({ profile: name, profileType: g.profiles[name].type, model: m });
+      const r = routeTask(cands, { kind: 'chat', label: 'commit message', needsTools: false });
+      if (!r) throw new Error('Connect a model first.');
+      prov = providerFor(r.profile, r.model);
+    }
+    const res = await prov.chat(
+      [
+        { role: 'system', content: 'You write git commit messages. Reply with only the message: a summary line under 72 characters in the imperative mood, then (only if useful) a blank line and a few short bullet points. No code fences, no quotes, no preamble.' },
+        { role: 'user', content: d },
+      ] as any,
+      [],
+      { noTools: true, maxTokens: 300, temperature: 0.2 },
+    );
+    return res.content.replace(/<think>[\s\S]*?<\/think>/g, '').replace(/^```\w*\n?|```$/g, '').trim();
+  };
+
+  /** Cruz checks the model's work after each task and hands failures back to it, a few rounds at most. */
+  const vlog = (run: Run, text: string) => {
+    run.blocks.push({ t: 'log', text });
+    broadcast({ type: 'ev', conv: run.convId, node: run.nodeId, e: { type: 'log', text } });
+  };
+  const validateTurn = async (run: Run, c: Conversation, agent: Agent, final: string): Promise<string> => {
+    const MAX = 3;
+    if (c.mode === 'project') {
+      if (!run.worked) return final;
+      for (let attempt = 1; attempt <= MAX && !run.stopped; attempt++) {
+        const root = c.folder!;
+        const checks = detectChecks(root, [...run.changed]);
+        const statics = staticChecks(root, [...run.changed]);
+        if (!checks.length && !statics.length) return final;
+        if (attempt === 1) vlog(run, `Validating: ${[...statics.map((x) => x.label), ...checks.map((x) => x.label)].join(', ')}`);
+        active!.status = 'Validating…';
+        broadcast({ type: 'status', conv: run.convId, node: run.nodeId, text: 'Validating…' });
+        const results: CheckResult[] = [...statics];
+        for (const ch of checks) {
+          if (run.stopped) return final;
+          const r = await runCheck(ch, root, run.abort.signal);
+          results.push(r);
+          if (!r.ok && /install$/.test(ch.label)) break; // nothing else can pass without dependencies
+        }
+        const failed = results.filter((r) => !r.ok);
+        if (!failed.length) {
+          vlog(run, `✓ Validation passed: ${results.map((r) => r.label).join(', ')}`);
+          return final;
+        }
+        vlog(run, `✗ Validation failed (${attempt}/${MAX}): ${failed.map((r) => r.label).join(', ')}${attempt < MAX ? ' · fixing…' : ''}`);
+        if (attempt === MAX) {
+          run.blocks.push({ t: 'error', text: `Validation still fails after ${MAX} rounds of fixes:\n\n${failed.map((r) => `${r.label}\n${r.output.split('\n').slice(-15).join('\n')}`).join('\n\n')}` });
+          broadcast({ type: 'ev', conv: run.convId, node: run.nodeId, e: { type: 'error', text: 'Validation still fails; see the details above.' } });
+          return final;
+        }
+        run.changed.clear();
+        const again = await agent.send(failureReport(results, attempt, MAX));
+        if (again) final = again;
+      }
+      return final;
+    }
+    // chat: check the reply's artifacts
+    for (let attempt = 1; attempt <= 2 && !run.stopped; attempt++) {
+      const problems = artifactProblems(final);
+      if (!problems.length) {
+        if (/<artifact\b/.test(final)) vlog(run, '✓ Artifact checked');
+        return final;
+      }
+      vlog(run, `✗ Artifact check failed: ${problems.join('; ')}${attempt < 2 ? ' · fixing…' : ''}`);
+      if (attempt === 2) return final;
+      const again = await agent.send(`Cruz checked your artifact and found problems:\n${problems.map((p) => `- ${p}`).join('\n')}\n\nFix them and write the whole artifact again with the same id.`);
+      if (again) final = again;
+    }
+    return final;
+  };
+
+  // one turn at a time: `starting` closes the gap between the check and `active = run` while send() awaits
+  let starting = false;
+  const send = async (b: any): Promise<{ conv: string; node: string }> => {
+    if (active || starting) throw Object.assign(new Error('Cruz is still answering. Stop it first, or wait.'), { code: 409 });
+    starting = true;
+    try {
+      return await startTurn(b);
+    } finally {
+      starting = false;
+    }
+  };
+  const startTurn = async (b: any): Promise<{ conv: string; node: string }> => {
+    const c = (b.conv ? store.getConversation(String(b.conv)) : undefined) ?? newConversation(b);
+    const g0 = globalCfg();
+    let routed: ReturnType<typeof routeTask> = null;
+    if (c.model === AUTO) {
+      // Auto: pick the best model for this message from every connected server
+      const prevUser = b.regenerate ? c.nodes[c.nodes[String(b.regenerate)]?.parent ?? ''] : undefined;
+      const text = prevUser ? prevUser.content : String(b.text ?? '');
+      const atts = prevUser ? (prevUser.attachments ?? []) : (((b.attachments ?? []) as string[]).map((id) => store.findAttachment(id)).filter(Boolean) as Attachment[]);
+      const attachedChars = atts.reduce((n, a) => n + (a.kind === 'image' ? 0 : (store.attachmentText(a)?.length ?? 0)), 0);
+      const task = classifyTask({ text, mode: c.mode, hasImages: atts.some((a) => a.kind === 'image'), attachedChars });
+      if (![...conn.values()].some((x) => x.ok)) await Promise.all(Object.keys(g0.profiles).map((n) => checkConnection(n)));
+      const cands: Candidate[] = [];
+      for (const [name, st] of conn) if (st.ok && g0.profiles[name]) for (const m of st.models) cands.push({ profile: name, profileType: g0.profiles[name].type, model: m });
+      routed = routeTask(cands, task);
+      if (!routed) throw new Error('Auto needs a connected model server. Check Settings → Connections.');
+    }
+    const agent = await agentFor(routed ? { ...c, profile: routed.profile, model: routed.model } : c);
+    const provider = agent.provider;
+    if (provider.model === 'auto') await provider.resolveModel();
+    else await provider.describeModel();
+
+    let userNode: Node;
+    if (b.regenerate) {
+      const a = c.nodes[String(b.regenerate)];
+      if (!a?.parent) throw new Error('Nothing to regenerate');
+      userNode = c.nodes[a.parent];
+      if (!userNode) throw new Error('Nothing to regenerate');
+    } else {
+      const text = String(b.text ?? '').trim();
+      const atts = ((b.attachments ?? []) as string[]).map((id) => store.findAttachment(id)).filter(Boolean) as Attachment[];
+      if (!text && !atts.length) throw new Error('Empty message');
+      const parent = b.editOf ? (c.nodes[String(b.editOf)]?.parent ?? null) : c.current;
+      userNode = { id: store.newId('n'), parent, role: 'user', createdAt: Date.now(), content: text, attachments: atts.length ? atts : undefined };
+      userNode.sent = userContent(c, text, atts, provider, agent.cwd);
+      c.nodes[userNode.id] = userNode;
+      if (!Object.values(c.nodes).some((n) => n.role === 'assistant')) c.title = titleFrom(text || atts[0]?.name || 'New chat');
+    }
+    if (b.auto) userNode.auto = true;
+    const asst: Node = { id: store.newId('n'), parent: userNode.id, role: 'assistant', createdAt: Date.now(), content: '', blocks: [], model: provider.model, route: routed?.reason };
+    c.nodes[asst.id] = asst;
+    c.current = asst.id;
+    if (!routed) c.model = provider.model;
+    store.saveConversation(c);
+
+    const run: Run = { convId: c.id, nodeId: asst.id, agent, blocks: routed ? [{ t: 'route', text: routed.reason }] : [], startedAt: Date.now(), status: 'Thinking…', stopped: false, changed: new Set(), worked: false, abort: new AbortController() };
+    active = run;
+    broadcast({ type: 'conv', conv: c });
+    broadcast({ type: 'turn_start', conv: c.id, node: asst.id, status: run.status, blocks: run.blocks });
+    pushState();
+    const u0 = { ...agent.usage };
+    let baseLen = agent.messages.length;
+    let comp = agent.compactions;
+    void (async () => {
+      try {
+        const history = store.historyOf(c, userNode.parent);
+        agent.load(history.map((m) => ({ ...m })) as any);
+        baseLen = agent.messages.length;
+        comp = agent.compactions;
+        agents.get(c.id)?.setUserText(userNode.content);
+        let final = await agent.send(userNode.sent ?? userNode.content);
+        if (globalCfg().autoValidate !== false && !run.stopped) final = await validateTurn(run, c, agent, final);
+        if (!run.blocks.some((x) => x.t === 'text') && final) run.blocks.push({ t: 'text', text: final });
+      } catch (e: any) {
+        spinner.stop();
+        let msg: string;
+        try {
+          msg = friendly(e);
+        } catch {
+          msg = String(e?.message ?? e);
+        }
+        asst.error = msg;
+        run.blocks.push({ t: 'error', text: msg });
+        broadcast({ type: 'ev', conv: c.id, node: asst.id, e: { type: 'error', text: msg } });
+        if (/reach|refused|unreachable|timed out|unknown host|HTTP 5|API key/i.test(msg)) checkSoon(c.profile ?? globalCfg().activeProfile);
+      } finally {
+        // always end the turn, even if saving fails: a stuck `active` would block every later message
+        active = null;
+        try {
+          cancelAsks();
+          if (agent.compactions !== comp || agent.messages.length < baseLen) asst.base = agent.messages;
+          else asst.llm = agent.messages.slice(baseLen);
+          asst.stopped = run.stopped || undefined;
+          asst.blocks = finishBlocks(run.blocks);
+          asst.content = blocksText(asst.blocks);
+          asst.usage = { prompt: agent.usage.prompt - u0.prompt, completion: agent.usage.completion - u0.completion };
+          asst.ms = Date.now() - run.startedAt;
+          const fresh = store.getConversation(c.id) ?? c;
+          fresh.nodes[asst.id] = asst;
+          store.saveConversation(fresh);
+          broadcast({ type: 'turn_end', conv: c.id, node: asst, contextPct: contextPct(fresh) });
+        } catch (e: any) {
+          console.error(`[cruz] could not save the reply: ${e?.message ?? e}`);
+          broadcast({ type: 'turn_end', conv: c.id, node: { ...asst, error: asst.error ?? `Couldn't save this reply: ${e?.message ?? e}` } });
+        }
+        try {
+          pushState();
+        } catch {}
+      }
+    })().catch((e) => console.error(`[cruz] turn failed: ${e?.stack ?? e}`));
+    return { conv: c.id, node: asst.id };
+  };
+
+  // ---------- files of a project folder ----------
+  const folderOf = (convId: string | null, projectId?: string | null): string => {
+    const c = convId ? store.getConversation(convId) : undefined;
+    const f = c?.folder ?? store.getProject(projectId ?? c?.projectId)?.folder;
+    if (!f || !fs.existsSync(f)) throw new Error('This conversation has no project folder');
+    return f;
+  };
+  const inside = (root: string, rel: string) => {
+    const abs = path.resolve(root, rel);
+    const r = path.relative(root, abs);
+    if (r.startsWith('..') || path.isAbsolute(r)) throw new Error('Path outside the project');
+    return abs;
+  };
+  const SKIP = new Set(['.git', 'node_modules', '.venv', '.venv-build', 'venv', '__pycache__', '.DS_Store', '.next', '.cache', 'target', '.build', 'DerivedData', '.cruz']);
+  const tree = (root: string) => {
+    const out: { path: string; dir: boolean; size: number; mtime: number }[] = [];
+    const walk = (d: string, depth: number) => {
+      if (out.length > 3000 || depth > 12) return;
+      let ents: fs.Dirent[] = [];
+      try {
+        ents = fs.readdirSync(d, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      ents.sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name));
+      for (const e of ents) {
+        if (SKIP.has(e.name)) continue;
+        const abs = path.join(d, e.name);
+        let st: fs.Stats;
+        try {
+          st = fs.statSync(abs);
+        } catch {
+          continue;
+        }
+        out.push({ path: path.relative(root, abs), dir: e.isDirectory(), size: st.size, mtime: st.mtimeMs });
+        if (e.isDirectory() && !e.name.endsWith('.app')) walk(abs, depth + 1);
+      }
+    };
+    walk(root, 0);
+    return out;
+  };
+
+  const contextPct = (c: Conversation) => {
+    try {
+      const prov = agents.get(c.id)?.agent.provider ?? providerFor(c.profile ?? globalCfg().activeProfile, c.model);
+      const hist = store.historyOf(c, c.current);
+      const chars = hist.reduce((s, m: any) => s + (typeof m.content === 'string' ? m.content.length : JSON.stringify(m.content).length) + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0), 0);
+      return Math.min(100, Math.round(((chars / 3.5 + 2500) / prov.contextWindow) * 100));
+    } catch {
+      return 0;
+    }
+  };
+
+  // ---------- HTTP ----------
+  const readBody = async (req: http.IncomingMessage, max = 60_000_000): Promise<any> => {
+    const chunks: Buffer[] = [];
+    let n = 0;
+    for await (const c of req) {
+      n += c.length;
+      if (n > max) throw new Error('Upload too large');
+      chunks.push(c);
+    }
+    const s = Buffer.concat(chunks).toString('utf8');
+    return s ? JSON.parse(s) : {};
+  };
+  const json = (res: http.ServerResponse, code: number, body: any) => {
+    if (res.headersSent || res.writableEnded || res.destroyed) {
+      if (!res.writableEnded) res.end();
+      return;
+    }
+    res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    res.end(JSON.stringify(body));
+  };
+  // Artifact previews run in sandboxed frames that inherit this policy: they can run scripts but reach no network
+  // except this server (connect-src 'self' covers only the window's own origin, not the frames' opaque one).
+  const CSP = [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: http://127.0.0.1:*",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob: http://127.0.0.1:*",
+    "font-src 'self' data:",
+    "connect-src 'self'",
+    "frame-src 'self' blob: data: http://127.0.0.1:*",
+    "worker-src 'self' blob:",
+    "media-src 'self' data: blob:",
+    "object-src 'none'",
+    "base-uri 'self'",
+  ].join('; ');
+
+  /** Send a file; a read error ends the response instead of crashing the engine. */
+  const pipeFile = (file: string, res: http.ServerResponse) => {
+    const st = fs.createReadStream(file);
+    st.on('error', (e) => {
+      console.error(`[cruz] read ${file}: ${e.message}`);
+      res.destroy();
+    });
+    res.on('close', () => st.destroy());
+    st.pipe(res);
+  };
+  const decode = (s: string) => {
+    try {
+      return decodeURIComponent(s);
+    } catch {
+      return null;
+    }
+  };
+
+  const serveStatic = (res: http.ServerResponse, pathname: string) => {
+    const root = uiDir();
+    const rel = decode(pathname);
+    if (rel === null || rel.includes('\0')) return json(res, 400, { error: 'bad path' });
+    let file = path.join(root, rel);
+    if (path.relative(root, file).startsWith('..') || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(root, 'index.html');
+    if (!fs.existsSync(file)) {
+      res.writeHead(500, { 'content-type': 'text/plain' });
+      return res.end(`The Cruz interface is not built. Run: npm run build:ui  (looked in ${root})`);
+    }
+    const html = file.endsWith('.html');
+    res.writeHead(200, {
+      'content-type': mimeOf(file),
+      'cache-control': html ? 'no-store' : 'public, max-age=31536000, immutable',
+      'referrer-policy': 'no-referrer',
+      'access-control-allow-origin': '*',
+      ...(html ? { 'content-security-policy': CSP } : {}),
+    });
+    pipeFile(file, res);
+  };
+
+  let port = 0;
+  const server = http.createServer((req, res) => {
+    req.on('error', () => {});
+    res.on('error', () => {});
+    handle(req, res).catch((e: any) => {
+      console.error(`[cruz] ${req.method} ${req.url}: ${e?.stack ?? e}`);
+      try {
+        json(res, 500, { error: e?.message ?? String(e) });
+      } catch {
+        res.destroy();
+      }
+    });
+  });
+  server.on('clientError', (_e, sock) => {
+    if (sock.writable) sock.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+    else sock.destroy();
+  });
+  async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
+    let url: URL;
+    try {
+      url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    } catch {
+      return json(res, 400, { error: 'bad url' });
+    }
+    if (req.headers.host !== `127.0.0.1:${port}` && req.headers.host !== `localhost:${port}`) return json(res, 403, { error: 'bad host' });
+    const p = url.pathname;
+
+    // project previews: /p/<previewToken>/<conversation id>/<file>, loaded in sandboxed frames
+    if (p.startsWith('/p/')) {
+      const [, , t, convId, ...rest] = p.split('/');
+      if (t !== previewToken) return json(res, 401, { error: 'unauthorized' });
+      try {
+        const root = folderOf(convId);
+        const rel = decode(rest.join('/'));
+        if (rel === null || rel.includes('\0')) return json(res, 400, { error: 'bad path' });
+        let file = inside(root, rel || 'index.html');
+        if (fs.existsSync(file) && fs.statSync(file).isDirectory()) file = path.join(file, 'index.html');
+        if (!fs.existsSync(file)) return json(res, 404, { error: 'not found' });
+        res.writeHead(200, { 'content-type': mimeOf(file), 'cache-control': 'no-store', 'access-control-allow-origin': '*', 'referrer-policy': 'no-referrer' });
+        return pipeFile(file, res);
+      } catch (e: any) {
+        return json(res, 404, { error: e.message });
+      }
+    }
+    if (!p.startsWith('/api/') && p !== '/events') return serveStatic(res, p);
+
+    const given = req.headers['x-cruz-token'] ?? url.searchParams.get('token');
+    if (typeof given !== 'string' || given.length !== token.length || !crypto.timingSafeEqual(Buffer.from(given), Buffer.from(token)))
+      return json(res, 401, { error: 'unauthorized' });
+
+    try {
+      const gm = p.match(/^\/api\/git\/([\w-]+)$/);
+      if (gm && req.method === 'POST' && gm[1] !== 'clone') {
+        const b = await readBody(req);
+        const root = folderOf(b.conv ? String(b.conv) : null, b.project ? String(b.project) : null);
+        const token = globalCfg().github?.token;
+        if (gm[1] === 'status') return json(res, 200, { status: await G.status(root), github: githubPublic() });
+        if (gm[1] === 'suggest-message') return json(res, 200, { message: await suggestCommit(root, b.conv ? String(b.conv) : null) });
+        const out = await G.action(root, gm[1], b, token);
+        if (['commit', 'checkout', 'merge', 'pull', 'discard', 'stash-pop', 'init'].includes(gm[1])) broadcast({ type: 'fs_changed', root });
+        return json(res, 200, out);
+      }
+      const m = p.match(/^\/api\/(conversations|projects)\/([\w-]+)(?:\/(\w+))?(?:\/([\w-]+))?$/);
+      if (m) return await entityRoute(req, res, m[1], m[2], m[3], m[4]);
+      const route = `${req.method} ${p}`;
+      switch (route) {
+        case 'GET /events': {
+          res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
+          res.write(`data: ${JSON.stringify({ type: 'hello', state: state(), previewToken, run: active ? { conv: active.convId, node: active.nodeId, blocks: active.blocks, status: active.status } : null })}\n\n`);
+          clients.add(res);
+          const hb = setInterval(() => {
+            if (!res.destroyed && !res.writableEnded) res.write(': ping\n\n');
+          }, 20000);
+          const done = () => {
+            clearInterval(hb);
+            clients.delete(res);
+          };
+          res.on('error', done);
+          res.on('close', done);
+          req.on('close', done);
+          return;
+        }
+        case 'GET /api/state':
+          return json(res, 200, state());
+        case 'POST /api/send': {
+          const b = await readBody(req);
+          try {
+            return json(res, 200, await send(b));
+          } catch (e: any) {
+            return json(res, e.code === 409 ? 409 : 400, { error: friendly(e) });
+          }
+        }
+        case 'POST /api/stop':
+          if (active) {
+            active.stopped = true;
+            active.abort.abort();
+            active.agent.abort();
+          }
+          cancelAsks();
+          return json(res, 200, { ok: true });
+        case 'POST /api/answer': {
+          const b = await readBody(req);
+          return json(res, 200, { ok: answer(String(b.id), b.value) });
+        }
+        case 'GET /api/search':
+          return json(res, 200, { results: store.searchConversations(url.searchParams.get('q') ?? '') });
+        case 'POST /api/conversations': {
+          const c = newConversation(await readBody(req));
+          pushState();
+          return json(res, 200, { conv: c });
+        }
+        case 'POST /api/projects': {
+          const b = await readBody(req);
+          const pr = store.createProject({ name: b.name, description: b.description ?? '', instructions: b.instructions ?? '', folder: b.folder ?? null });
+          pushState();
+          return json(res, 200, { project: pr });
+        }
+        case 'POST /api/upload': {
+          const b = await readBody(req);
+          const data = Buffer.from(String(b.data ?? ''), 'base64');
+          const name = String(b.name ?? 'file').slice(0, 200);
+          const kind = classify(name, String(b.mime ?? ''), data);
+          const text = extractText(name, kind, data);
+          const a = store.saveAttachment(name, String(b.mime ?? ''), data, kind === 'document' && !text ? 'binary' : kind, text);
+          return json(res, 200, { attachment: a });
+        }
+        case 'GET /api/attachment': {
+          const a = store.findAttachment(url.searchParams.get('id') ?? '');
+          if (!a) return json(res, 404, { error: 'not found' });
+          if (!fs.existsSync(store.attachmentPath(a))) return json(res, 404, { error: 'not found' });
+          res.writeHead(200, { 'content-type': a.mime || mimeOf(a.name), 'cache-control': 'private, max-age=86400' });
+          return pipeFile(store.attachmentPath(a), res);
+        }
+        case 'GET /api/config': {
+          const g = globalCfg();
+          const profiles: Record<string, any> = {};
+          for (const [n, pr] of Object.entries(g.profiles)) profiles[n] = { ...pr, apiKey: mask(pr.apiKey) };
+          return json(res, 200, {
+            activeProfile: g.activeProfile,
+            profiles,
+            systemPrompt: g.systemPrompt ?? '',
+            appendSystemPrompt: g.appendSystemPrompt ?? '',
+            aboutMe: (g as any).aboutMe ?? '',
+            webSearch: g.webSearch ?? 'duckduckgo',
+            searxngUrl: g.searxngUrl ?? '',
+            webFetch: g.webFetch !== false,
+            permissionMode: g.permissionMode ?? 'default',
+            autoRoute: g.autoRoute !== false,
+            directMode: g.directMode !== false,
+            autoValidate: g.autoValidate !== false,
+            configFile: path.join(HOME, 'config.json'),
+          });
+        }
+        case 'POST /api/config': {
+          const b = await readBody(req);
+          const g = globalCfg();
+          const changed = new Set<string>();
+          if (b.profiles) {
+            for (const [n, pr] of Object.entries(b.profiles as Record<string, any>)) {
+              changed.add(n);
+              if (pr === null) {
+                delete g.profiles[n];
+                conn.delete(n);
+                continue;
+              }
+              const old = g.profiles[n];
+              const next: Profile = { ...(old ?? {}), ...pr };
+              if (typeof pr.apiKey === 'string' && pr.apiKey.startsWith('••••')) next.apiKey = old?.apiKey;
+              for (const k of Object.keys(next) as (keyof Profile)[]) if (next[k] === '' || next[k] === null) delete next[k];
+              g.profiles[n] = next;
+            }
+            if (!g.profiles[g.activeProfile]) g.activeProfile = Object.keys(g.profiles)[0] ?? '';
+          }
+          if (typeof b.activeProfile === 'string' && g.profiles[b.activeProfile]) g.activeProfile = b.activeProfile;
+          for (const k of ['systemPrompt', 'appendSystemPrompt', 'searxngUrl', 'aboutMe'] as const)
+            if (typeof b[k] === 'string') {
+              if (b[k].trim()) (g as any)[k] = b[k];
+              else delete (g as any)[k];
+            }
+          if (typeof b.webFetch === 'boolean') g.webFetch = b.webFetch;
+          for (const k of ['autoRoute', 'directMode', 'autoValidate'] as const) if (typeof b[k] === 'boolean') g[k] = b[k];
+          if (['duckduckgo', 'searxng', 'off'].includes(b.webSearch)) g.webSearch = b.webSearch;
+          if (['default', 'acceptEdits', 'plan', 'yolo'].includes(b.permissionMode)) g.permissionMode = b.permissionMode;
+          saveGlobalConfig(g);
+          providers.clear();
+          for (const [id, a] of agents) if (active?.convId !== id) a.key = '';
+          pushState();
+          for (const n of changed) if (g.profiles[n]) checkSoon(n);
+          return json(res, 200, { ok: true });
+        }
+        case 'POST /api/connect': {
+          // try an endpoint before saving it: returns its models to choose from
+          const b = await readBody(req);
+          let key = b.apiKey as string | undefined;
+          if (key?.startsWith('••••')) key = globalCfg().profiles[b.name]?.apiKey;
+          const prof: Profile = { type: ['tiiny', 'ollama'].includes(b.type) ? b.type : 'openai', url: String(b.url ?? ''), apiKey: key || undefined };
+          const prov = new Provider(prof);
+          try {
+            return json(res, 200, { ok: true, models: await prov.listModels(), baseUrl: prov.baseUrl });
+          } catch (e: any) {
+            return json(res, 200, { ok: false, error: friendlyConn(e, prof), baseUrl: prov.baseUrl });
+          }
+        }
+        case 'POST /api/refresh': {
+          const b = await readBody(req);
+          await checkConnection(String(b.profile ?? globalCfg().activeProfile));
+          return json(res, 200, { ok: true });
+        }
+        case 'GET /api/discover': {
+          // first run: look for Ollama on this Mac and TiinyOS's local proxy
+          const probe = async (type: Profile['type'], u: string) => {
+            try {
+              const models = await new Provider({ type, url: u }).listModels();
+              return { type, url: u, models: models.length, ok: true };
+            } catch {
+              return { type, url: u, ok: false, models: 0 };
+            }
+          };
+          const found = await Promise.all([probe('ollama', 'http://127.0.0.1:11434'), probe('tiiny', 'http://openai.api.tiiny')]);
+          return json(res, 200, { found: found.filter((f) => f.ok) });
+        }
+        case 'POST /api/pick-folder': {
+          const b = await readBody(req);
+          return json(res, 200, { path: await pickFolder(String(b.prompt ?? 'Choose a folder for Cruz')) });
+        }
+        case 'POST /api/save-file': {
+          // generated content saved where the user chooses (artifacts, exports, zips)
+          const b = await readBody(req);
+          const dest = await pickSavePath(String(b.name ?? 'cruz-export.txt'));
+          if (!dest) return json(res, 200, { cancelled: true });
+          fs.mkdirSync(path.dirname(dest), { recursive: true });
+          fs.writeFileSync(dest, b.base64 !== undefined ? Buffer.from(String(b.base64), 'base64') : String(b.text ?? ''));
+          return json(res, 200, { path: dest });
+        }
+        case 'POST /api/write-project': {
+          // a "project" artifact becomes a real folder (~/Cruz Projects/<name>, or one the user picked)
+          const b = await readBody(req);
+          const safe = String(b.name ?? 'project').replace(/[^\w .-]+/g, '-').replace(/^[.\s]+/, '').trim().slice(0, 80) || 'project';
+          let root = b.folder ? path.resolve(expandHome(String(b.folder))) : path.join(store.PROJECTS_DIR, safe);
+          if (!b.folder && !b.overwrite) for (let i = 2; fs.existsSync(root); i++) root = path.join(store.PROJECTS_DIR, `${safe}-${i}`);
+          fs.mkdirSync(root, { recursive: true });
+          const written: string[] = [];
+          for (const f of b.files ?? []) {
+            const abs = inside(root, String(f.path).replace(/^\/+/, ''));
+            fs.mkdirSync(path.dirname(abs), { recursive: true });
+            fs.writeFileSync(abs, String(f.content ?? ''));
+            if (/\.(sh|command)$/.test(abs) || String(f.content ?? '').startsWith('#!')) fs.chmodSync(abs, 0o755);
+            written.push(path.relative(root, abs));
+          }
+          return json(res, 200, { folder: root, files: written });
+        }
+        case 'POST /api/open': {
+          const b = await readBody(req);
+          const target = String(b.target ?? '');
+          if (b.kind === 'url') {
+            if (!/^(https?:\/\/|mailto:)/i.test(target)) return json(res, 400, { error: 'Only web links can be opened' });
+            openWith('url', target);
+          } else {
+            const t = expandHome(target);
+            if (!fs.existsSync(t)) return json(res, 404, { error: 'Not found' });
+            openWith(b.kind === 'reveal' ? 'reveal' : b.kind === 'terminal' ? 'terminal' : b.kind === 'vscode' ? 'vscode' : 'open', t);
+          }
+          return json(res, 200, { ok: true });
+        }
+        case 'GET /api/fs/tree': {
+          const root = folderOf(url.searchParams.get('conv'), url.searchParams.get('project'));
+          return json(res, 200, { root, files: tree(root) });
+        }
+        case 'GET /api/fs/read': {
+          const root = folderOf(url.searchParams.get('conv'), url.searchParams.get('project'));
+          const file = inside(root, url.searchParams.get('path') ?? '');
+          const st = fs.statSync(file);
+          if (st.size > 2_000_000) return json(res, 200, { tooLarge: true, size: st.size });
+          const buf = fs.readFileSync(file);
+          if (buf.subarray(0, 8000).includes(0)) return json(res, 200, { binary: true, size: st.size });
+          return json(res, 200, { content: buf.toString('utf8'), size: st.size });
+        }
+        case 'GET /api/package/detect': {
+          const root = folderOf(url.searchParams.get('conv'));
+          return json(res, 200, { detection: detect(root), folder: root });
+        }
+        case 'POST /api/package/scaffold': {
+          const b = await readBody(req);
+          const root = folderOf(String(b.conv));
+          return json(res, 200, scaffold(root, { name: b.name, bundleId: b.bundleId, version: b.version, route: b.route }));
+        }
+        case 'GET /api/github': {
+          return json(res, 200, { github: githubPublic(), ghCli: !!G.ghCliToken(), git: G.gitAvailable() });
+        }
+        case 'POST /api/github/connect': {
+          const b = await readBody(req);
+          const token = b.useGhCli ? G.ghCliToken() : String(b.token ?? '').trim();
+          if (!token) throw new Error(b.useGhCli ? 'The GitHub CLI is not signed in. Run: gh auth login' : 'Paste a personal access token.');
+          const user = await G.githubUser(token);
+          const g = globalCfg();
+          g.github = user;
+          saveGlobalConfig(g);
+          pushState();
+          return json(res, 200, { github: githubPublic() });
+        }
+        case 'POST /api/github/disconnect': {
+          const g = globalCfg();
+          delete g.github;
+          saveGlobalConfig(g);
+          pushState();
+          return json(res, 200, { ok: true });
+        }
+        case 'GET /api/github/repos': {
+          const t = globalCfg().github?.token;
+          if (!t) throw new Error('Connect GitHub first.');
+          return json(res, 200, { repos: await G.githubRepos(t, url.searchParams.get('q') ?? '') });
+        }
+        case 'POST /api/github/create-repo': {
+          // create a GitHub repository and connect the project folder to it (origin), then push
+          const b = await readBody(req);
+          const t = globalCfg().github?.token;
+          if (!t) throw new Error('Connect GitHub first.');
+          const root = folderOf(String(b.conv));
+          const st = await G.status(root);
+          if (!st.repo) await G.action(root, 'init', {});
+          const repo = await G.githubCreateRepo(t, { name: b.name || path.basename(root), private: b.private !== false, description: b.description });
+          await G.action(root, 'remote-add', { name: 'origin', url: repo.url });
+          let pushed = false;
+          let note = '';
+          const st2 = await G.status(root);
+          if (!st2.lastCommit) {
+            await G.action(root, 'commit', { message: 'Initial commit', all: true }).catch((e) => (note = e.message));
+          }
+          try {
+            await G.action(root, 'push', {}, t);
+            pushed = true;
+          } catch (e: any) {
+            note = e.message;
+          }
+          return json(res, 200, { repo, pushed, note });
+        }
+        case 'POST /api/git/clone': {
+          const b = await readBody(req);
+          const name = String(b.name || String(b.url).split('/').pop() || 'repo').replace(/\.git$/, '').replace(/[^\w.-]+/g, '-');
+          const dest = b.dest ? expandHome(String(b.dest)) : path.join(store.PROJECTS_DIR, name);
+          await G.clone(String(b.url), dest, globalCfg().github?.token);
+          return json(res, 200, { folder: dest });
+        }
+        case 'POST /api/export-all': {
+          const dest = await pickSavePath(`Cruz-backup-${new Date().toISOString().slice(0, 10)}.zip`);
+          if (!dest) return json(res, 200, { cancelled: true });
+          const r = zipFolder(store.DATA_DIR, dest);
+          return json(res, r.ok ? 200 : 500, r.ok ? { path: dest } : { error: r.error });
+        }
+        default:
+          return json(res, 404, { error: 'not found' });
+      }
+    } catch (e: any) {
+      return json(res, e instanceof SyntaxError ? 400 : 500, { error: e instanceof SyntaxError ? `Bad request: ${e.message}` : (e?.message ?? String(e)) });
+    }
+  }
+
+  // /api/conversations/:id[/action] and /api/projects/:id[/action[/sub]]
+  async function entityRoute(req: http.IncomingMessage, res: http.ServerResponse, kind: string, id: string, action?: string, sub?: string) {
+    if (kind === 'conversations') {
+      const c = store.getConversation(id);
+      if (!c) return json(res, 404, { error: 'No such conversation' });
+      if (req.method === 'GET' && !action) return json(res, 200, { conv: c, contextPct: contextPct(c) });
+      if (req.method === 'POST' && action === 'update') {
+        const b = await readBody(req);
+        for (const k of ['title', 'starred', 'projectId', 'mode', 'folder', 'model', 'profile', 'permissionMode', 'webSearch'] as const) if (b[k] !== undefined) (c as any)[k] = b[k];
+        if (b.current && c.nodes[b.current]) c.current = store.deepestLeaf(c, b.current);
+        const agent = agents.get(c.id)?.agent;
+        if (agent && b.permissionMode && c.mode === 'project') agent.mode = b.permissionMode;
+        store.saveConversation(c, false);
+        broadcast({ type: 'conv', conv: c });
+        pushState();
+        return json(res, 200, { conv: c, contextPct: contextPct(c) });
+      }
+      if (req.method === 'POST' && action === 'delete') {
+        if (active?.convId === id) return json(res, 409, { error: 'Stop it first' });
+        dropAgent(id);
+        store.deleteConversation(id);
+        pushState();
+        return json(res, 200, { ok: true });
+      }
+      if (req.method === 'POST' && action === 'export') {
+        const b = await readBody(req);
+        const md = b.format !== 'json';
+        const name = `${c.title.replace(/[^\w .-]+/g, '').trim().slice(0, 60) || 'conversation'}.${md ? 'md' : 'json'}`;
+        const dest = await pickSavePath(name);
+        if (!dest) return json(res, 200, { cancelled: true });
+        fs.writeFileSync(dest, md ? store.conversationMarkdown(c) : JSON.stringify(c, null, 2));
+        return json(res, 200, { path: dest });
+      }
+      return json(res, 404, { error: 'not found' });
+    }
+    const pr = store.getProject(id);
+    if (!pr) return json(res, 404, { error: 'No such project' });
+    if (req.method === 'POST' && action === 'update') {
+      const out = store.updateProject(id, await readBody(req));
+      pushState();
+      return json(res, 200, { project: out });
+    }
+    if (req.method === 'POST' && action === 'delete') {
+      store.deleteProject(id);
+      pushState();
+      return json(res, 200, { ok: true });
+    }
+    if (req.method === 'POST' && action === 'knowledge' && !sub) {
+      const b = await readBody(req);
+      const data = Buffer.from(String(b.data ?? ''), 'base64');
+      const name = String(b.name ?? 'file');
+      const kind = classify(name, String(b.mime ?? ''), data);
+      const text = extractText(name, kind, data);
+      if (!text) return json(res, 400, { error: `Cruz can't read text from ${name}. Add text, code, Markdown, PDF or Word files.` });
+      const k = store.addKnowledge(id, name, text, data.length);
+      pushState();
+      return json(res, 200, { knowledge: k });
+    }
+    if (req.method === 'POST' && action === 'knowledge' && sub) {
+      store.removeKnowledge(id, sub);
+      pushState();
+      return json(res, 200, { ok: true });
+    }
+    if (req.method === 'GET' && action === 'knowledge' && sub) return json(res, 200, { text: store.knowledgeText(id, sub) });
+    return json(res, 404, { error: 'not found' });
+  }
+
+  // the engine must outlive any one bad turn, request or tool: log stray errors instead of exiting
+  process.on('uncaughtException', (e) => console.error(`[cruz] uncaught: ${e?.stack ?? e}`));
+  process.on('unhandledRejection', (e: any) => console.error(`[cruz] unhandled rejection: ${e?.stack ?? e}`));
+  process.stdout.on('error', () => {}); // the app went away mid-write; stdin's close handles the exit
+
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(opts.port ?? Number(process.env.CRUZ_GUI_PORT ?? 0), '127.0.0.1', () => {
+      server.off('error', reject);
+      resolve();
+    });
+  });
+  server.on('error', (e) => console.error(`[cruz] server: ${e.message}`));
+  port = (server.address() as any).port;
+  const url = `http://127.0.0.1:${port}/?token=${token}`;
+  process.stdout.write(`CRUZ_GUI_URL=${url}\n`);
+
+  if (opts.app) {
+    // the app owns this process: it answers dialog requests on stdin, and when stdin closes, we exit
+    const rl = readline.createInterface({ input: process.stdin });
+    rl.on('line', (line) => {
+      try {
+        const msg = JSON.parse(line);
+        hostWaiters.get(msg.id)?.(msg);
+        hostWaiters.delete(msg.id);
+      } catch {}
+    });
+    rl.on('close', () => process.exit(0));
+  }
+  const shutdown = () => {
+    for (const id of agents.keys()) dropAgent(id);
+    process.exit(0);
+  };
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
+
+  // check every saved connection in the background
+  for (const n of Object.keys(globalCfg().profiles)) checkSoon(n);
+  if (opts.project) {
+    const proj = path.resolve(expandHome(opts.project));
+    if (fs.existsSync(proj)) store.createConversation({ mode: 'project', folder: proj, title: path.basename(proj), profile: globalCfg().activeProfile });
+  }
+  if (opts.openBrowser) openWith('url', url);
+  return { url, port, close: () => server.close() };
+}
+
+function friendlyConn(e: any, prof: Profile): string {
+  const msg = friendly(e);
+  if (prof.type === 'ollama' && /refused/i.test(msg))
+    return /127\.0\.0\.1|localhost/.test(prof.url)
+      ? 'Ollama is not running on this Mac. Start the Ollama app (or run `ollama serve`) and try again.'
+      : `Couldn't reach Ollama at ${prof.url}. On that computer set OLLAMA_HOST=0.0.0.0, restart Ollama, and allow port 11434 through its firewall.`;
+  if (prof.type === 'tiiny' && /refused|unreachable|unknown host|timed out/i.test(msg))
+    return `Couldn't reach the Tiiny at ${prof.url}. Check that it is on and on the same network, and that TiinyOS is open.`;
+  return msg;
+}
