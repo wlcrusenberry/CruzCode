@@ -208,7 +208,8 @@ export class Spinner {
     this.draw();
   }
   update(label: string) {
-    if (sink && this.guiOn) emit({ type: 'status', text: stripAnsi(label) });
+    // in the app every turn has its own status line, so don't gate on a shared on/off flag
+    if (sink) return emit({ type: 'status', text: stripAnsi(label) });
     this.label = label;
   }
   private draw() {
@@ -219,7 +220,6 @@ export class Spinner {
   stop() {
     if (sink) {
       if (this.guiOn) emit({ type: 'status', text: null });
-      this.guiOn = false;
       return;
     }
     if (!this.timer) return;

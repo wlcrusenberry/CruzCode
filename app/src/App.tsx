@@ -1,7 +1,7 @@
 // The window: sidebar, the main view (chat, projects), the right panel, dialogs, and keyboard shortcuts.
 import { useEffect } from 'react';
 import { PanelLeftOpen, WifiOff } from 'lucide-react';
-import { useStore, branchPath } from './store';
+import { useStore, branchPath, stopConversation } from './store';
 import { api } from './api';
 import { Sidebar } from './components/Sidebar';
 import { ChatView } from './components/ChatView';
@@ -91,7 +91,7 @@ function runCommand(cmd: string) {
     case 'shortcuts':
       return st.setModal({ kind: 'shortcuts' });
     case 'stop':
-      return api('/api/stop', {});
+      return stopConversation();
     case 'diagnostics':
       return exportDiagnostics();
     case 'toggleSidebar': {
@@ -120,7 +120,7 @@ function onKey(e: KeyboardEvent) {
   const st = useStore.getState();
   const mod = e.metaKey || e.ctrlKey;
   if (e.key === 'Escape' && st.live && !st.modal) {
-    void api('/api/stop', {});
+    void stopConversation();
     return;
   }
   if (!mod) return;

@@ -25,7 +25,7 @@ export function Sidebar() {
   const server = useStore((s) => s.server);
   const convId = useStore((s) => s.convId);
   const view = useStore((s) => s.view);
-  const live = useStore((s) => s.live);
+  const lives = useStore((s) => s.lives);
   const st = useStore.getState();
   const [showAll, setShowAll] = useState(false);
   const convs = server?.conversations ?? [];
@@ -53,9 +53,9 @@ export function Sidebar() {
         <NavBtn icon={<FolderKanban size={16} />} label="Projects" active={view.kind === 'projects' || view.kind === 'project'} onClick={() => st.setView({ kind: 'projects' })} />
       </div>
       <div className="mt-3 min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-        {starred.length > 0 && <Section title="Starred" items={starred} convId={convId} liveId={live?.conv} />}
+        {starred.length > 0 && <Section title="Starred" items={starred} convId={convId} lives={lives} />}
         {recent.map(([title, items]) => (
-          <Section key={title} title={title} items={items} convId={convId} liveId={live?.conv} />
+          <Section key={title} title={title} items={items} convId={convId} lives={lives} />
         ))}
         {!convs.length && <div className="px-3 py-6 text-center text-[12.5px] text-muted">Your conversations will appear here.</div>}
         {convs.length > 60 && !showAll && (
@@ -90,12 +90,12 @@ function NavBtn({ icon, label, hint, onClick, active, strong }: { icon: any; lab
   );
 }
 
-function Section({ title, items, convId, liveId }: { title: string; items: ConversationMeta[]; convId: string | null; liveId?: string }) {
+function Section({ title, items, convId, lives }: { title: string; items: ConversationMeta[]; convId: string | null; lives: Record<string, unknown> }) {
   return (
     <div className="mb-3">
       <div className="px-3 pb-1 text-[11.5px] font-medium text-muted">{title}</div>
       {items.map((c) => (
-        <ConvRow key={c.id} c={c} active={c.id === convId} live={c.id === liveId} />
+        <ConvRow key={c.id} c={c} active={c.id === convId} live={!!lives[c.id]} />
       ))}
     </div>
   );

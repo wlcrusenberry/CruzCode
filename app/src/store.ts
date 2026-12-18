@@ -19,7 +19,10 @@ type S = {
   conv: Conversation | null;
   convId: string | null;
   contextPct: number;
+  /** The reply streaming in the open conversation (derived from `lives`). */
   live: Live | null;
+  /** Every reply streaming now, by conversation: chats run in parallel. */
+  lives: Record<string, Live>;
   /** Draft settings for the next new chat. */
   draft: { mode: 'chat' | 'project'; folder: string | null; projectId: string | null; webSearch: boolean; model?: string; profile?: string };
   panel: { open: boolean; tab: PanelTab; artifactKey: string | null; adhoc: Artifact | null; file: string | null; width: number };
@@ -49,6 +52,7 @@ export const useStore = create<S>((set, get) => ({
   convId: null,
   contextPct: 0,
   live: null,
+  lives: {},
   draft: { mode: 'chat', folder: null, projectId: null, webSearch: false },
   panel: { open: false, tab: 'artifact', artifactKey: null, adhoc: null, file: null, width: Number(localStorage.getItem('cruz.panelWidth')) || 560 },
   sidebarOpen: localStorage.getItem('cruz.sidebar') !== '0',
@@ -67,10 +71,10 @@ export const useStore = create<S>((set, get) => ({
 
   async openConversation(id) {
     if (!id) {
-      set({ conv: null, convId: null, contextPct: 0 });
+      set({ conv: null, convId: null, contextPct: 0, live: null });
       return;
     }
-    set({ convId: id, view: { kind: 'chat' } });
+    set({ convId: id, view: { kind: 'chat' }, live: get().lives[id] ?? null });
     try {
       const r = await api<{ conv: Conversation; contextPct: number }>(`/api/conversations/${id}`);
       if (get().convId !== id) return;
@@ -86,7 +90,7 @@ export const useStore = create<S>((set, get) => ({
   newChat(opts = {}) {
     localStorage.removeItem('cruz.lastConv');
     const d = get().draft;
-    set({ conv: null, convId: null, contextPct: 0, view: { kind: 'chat' }, draft: { mode: 'chat', folder: null, projectId: null, webSearch: d.webSearch, ...opts }, panel: { ...get().panel, open: false, artifactKey: null, adhoc: null, file: null } });
+    set({ conv: null, convId: null, live: null, contextPct: 0, view: { kind: 'chat' }, draft: { mode: 'chat', folder: null, projectId: null, webSearch: d.webSearch, ...opts }, panel: { ...get().panel, open: false, artifactKey: null, adhoc: null, file: null } });
     setTimeout(() => document.getElementById('composer')?.focus(), 30);
   },
 
@@ -115,14 +119,34 @@ export const useStore = create<S>((set, get) => ({
   },
 }));
 
+/** Change the streaming replies; `live` follows the open conversation. */
+function setLives(fn: (l: Record<string, Live>) => Record<string, Live>) {
+  const st = useStore.getState();
+  const lives = fn(st.lives);
+  useStore.setState({ lives, live: st.convId ? (lives[st.convId] ?? null) : null });
+}
+const without = (l: Record<string, Live>, conv: string) => {
+  const { [conv]: _, ...rest } = l;
+  return rest;
+};
+
+/** Stop the reply in one conversation (the open one by default). */
+export function stopConversation(conv?: string | null) {
+  const id = conv ?? useStore.getState().convId;
+  return api('/api/stop', id ? { conv: id } : {});
+}
+
 function handleEvent(e: any) {
   const st = useStore.getState();
   const set = useStore.setState;
   switch (e.type) {
-    case 'hello':
-      set({ server: e.state, previewToken: e.previewToken, live: e.run ? { conv: e.run.conv, node: e.run.node, blocks: e.run.blocks, status: e.run.status } : null });
+    case 'hello': {
+      const list: any[] = e.runs ?? (e.run ? [e.run] : []);
+      set({ server: e.state, previewToken: e.previewToken });
+      setLives(() => Object.fromEntries(list.map((r) => [r.conv, { conv: r.conv, node: r.node, blocks: r.blocks ?? [], status: r.status }])));
       if (st.convId) void st.refreshConv().catch(() => {});
       break;
+    }
     case 'state': {
       const { type, ...rest } = e;
       set({ server: rest });
@@ -132,20 +156,25 @@ function handleEvent(e: any) {
       if (e.conv.id === st.convId) set({ conv: e.conv });
       break;
     case 'ev': {
-      let live = st.live;
-      if (!live || live.node !== e.node) live = { conv: e.conv, node: e.node, blocks: [], status: 'Thinking…' };
-      const blocks = applyEvent(live.blocks.map((b) => ({ ...b })) as Block[], e.e);
-      const next: Live = { ...live, blocks };
-      set({ live: next });
-      if (e.e.type === 'diff' || (e.e.type === 'tool_result' && st.conv?.mode === 'project')) set({ filesVersion: st.filesVersion + 1 });
+      setLives((l) => {
+        let live = l[e.conv];
+        if (!live || live.node !== e.node) live = { conv: e.conv, node: e.node, blocks: [], status: 'Thinking…' };
+        const blocks = applyEvent(live.blocks.map((b) => ({ ...b })) as Block[], e.e);
+        return { ...l, [e.conv]: { ...live, blocks } };
+      });
+      if (e.conv === st.convId && (e.e.type === 'diff' || (e.e.type === 'tool_result' && st.conv?.mode === 'project'))) set({ filesVersion: st.filesVersion + 1 });
       break;
     }
     case 'turn_start':
-      set({ live: { conv: e.conv, node: e.node, blocks: e.blocks ?? [], status: e.status ?? 'Thinking…' } });
+      setLives((l) => ({ ...l, [e.conv]: { conv: e.conv, node: e.node, blocks: e.blocks ?? [], status: e.status ?? 'Thinking…' } }));
       break;
     case 'status':
-      if (st.live && st.live.conv === e.conv) set({ live: { ...st.live, status: e.text } });
-      else if (e.node) set({ live: { conv: e.conv, node: e.node, blocks: [], status: e.text } });
+      setLives((l) => {
+        const live = l[e.conv];
+        if (live && (!e.node || live.node === e.node)) return { ...l, [e.conv]: { ...live, status: e.text } };
+        if (e.node) return { ...l, [e.conv]: { conv: e.conv, node: e.node, blocks: [], status: e.text } };
+        return l;
+      });
       break;
     case 'turn_end': {
       const conv = st.conv;
@@ -153,7 +182,8 @@ function handleEvent(e: any) {
         const nodes = { ...conv.nodes, [e.node.id]: e.node as Node };
         set({ conv: { ...conv, nodes }, contextPct: e.contextPct ?? st.contextPct });
       }
-      set({ live: null, filesVersion: useStore.getState().filesVersion + 1 });
+      setLives((l) => without(l, e.conv));
+      if (e.conv === st.convId) set({ filesVersion: useStore.getState().filesVersion + 1 });
       break;
     }
   }

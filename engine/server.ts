@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawnSync } from 'node:child_process';
 import { HOME, VERSION, loadConfig, loadGlobalConfig, saveGlobalConfig, DEFAULT_CONFIG } from './config.ts';
 import type { Config, Profile } from './config.ts';
@@ -100,11 +101,16 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
   const token = process.env.CRUZ_GUI_TOKEN || crypto.randomBytes(24).toString('hex');
   const previewToken = process.env.CRUZ_PREVIEW_TOKEN || crypto.randomBytes(16).toString('hex');
   const clients = new Set<http.ServerResponse>();
-  const pending = new Map<string, { resolve: (v: string | number) => void; req: AskRequest }>();
+  const pending = new Map<string, { resolve: (v: string | number) => void; req: AskRequest; run?: Run }>();
   const conn = new Map<string, ConnStatus>();
   const providers = new Map<string, Provider>();
   const agents = new Map<string, { key: string; agent: Agent; mcp: McpClient[]; setUserText: (t: string, vec?: number[] | null) => void }>();
-  let active: Run | null = null;
+  // turns run in parallel, one per conversation; each turn's async work carries its Run, so engine events
+  // (text, tools, questions) land in the right conversation
+  const runs = new Map<string, Run>();
+  const turnContext = new AsyncLocalStorage<Run>();
+  const firstRun = () => runs.values().next().value as Run | undefined;
+  const runInfo = (r: Run) => ({ conv: r.convId, node: r.nodeId, status: r.status });
 
   const broadcast = (e: any) => {
     let data: string;
@@ -127,31 +133,36 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
   };
 
   // engine UI events → blocks of the running turn
-  setSink((e) => {
-    if (!active) return;
+  const onRunEvent = (run: Run, e: any) => {
     if (e.type === 'status') {
-      active.status = e.text;
-      return broadcast({ type: 'status', conv: active.convId, node: active.nodeId, text: e.text });
+      run.status = e.text;
+      return broadcast({ type: 'status', conv: run.convId, node: run.nodeId, text: e.text });
     }
     if (e.type === 'user' || e.type === 'state' || e.type === 'turn_end' || e.type === 'reset') return;
     if (e.type === 'tool' && !e.sub) {
       if (/^(Write|Edit|MultiEdit|NotebookEdit)$/.test(e.name)) {
-        active.worked = true;
+        run.worked = true;
         const f = String(e.summary ?? '').split(/\s+[(·—-]\s*|\s{2,}/)[0].trim();
-        if (f) active.changed.add(f);
-      } else if (e.name === 'Bash') active.worked = true;
+        if (f) run.changed.add(f);
+      } else if (e.name === 'Bash') run.worked = true;
     }
-    if (e.type === 'diff' && e.file) active.changed.add(e.file);
-    applyEvent(active.blocks, e);
-    broadcast({ type: 'ev', conv: active.convId, node: active.nodeId, e });
+    if (e.type === 'diff' && e.file) run.changed.add(e.file);
+    applyEvent(run.blocks, e);
+    broadcast({ type: 'ev', conv: run.convId, node: run.nodeId, e });
+  };
+  setSink((e) => {
+    const run = turnContext.getStore();
+    if (run && runs.get(run.convId) === run) onRunEvent(run, e);
   });
   let askSeq = 0;
   setAsker(
     (req) =>
       new Promise((resolve) => {
         const id = `ask${++askSeq}`;
-        pending.set(id, { resolve, req });
-        emit({ type: 'ask', id, req });
+        const run = turnContext.getStore();
+        pending.set(id, { resolve, req, run });
+        if (run) onRunEvent(run, { type: 'ask', id, req });
+        else emit({ type: 'ask', id, req });
       }),
   );
   const answer = (id: string, value: string | number) => {
@@ -159,12 +170,13 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     if (!p) return false;
     pending.delete(id);
     const label = p.req.kind === 'text' ? String(value) : Number(value) < 0 ? 'Stopped' : (p.req.options?.[Number(value)] ?? String(value));
-    emit({ type: 'ask_done', id, answer: label });
+    if (p.run && runs.get(p.run.convId) === p.run) onRunEvent(p.run, { type: 'ask_done', id, answer: label });
     p.resolve(value);
     return true;
   };
-  const cancelAsks = () => {
-    for (const [id, p] of pending) answer(id, p.req.kind === 'text' ? '' : -1);
+  /** Cancel open questions: one turn's, or all. */
+  const cancelAsks = (run?: Run) => {
+    for (const [id, p] of pending) if (!run || p.run === run) answer(id, p.req.kind === 'text' ? '' : -1);
   };
 
   // ---------- config and connections ----------
@@ -228,7 +240,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
         `Version ${VERSION} · ${process.platform} ${os.release()} ${process.arch} · Node ${process.version}`,
         `Data: ${store.DATA_DIR}`,
         `Secrets: ${vaultName()}`,
-        `Running: ${active ? `a turn in ${active.convId} for ${Math.round((Date.now() - active.startedAt) / 1000)} s` : 'idle'}`,
+        `Running: ${runs.size ? [...runs.values()].map((r) => `${r.convId} (${Math.round((Date.now() - r.startedAt) / 1000)} s)`).join(', ') : 'idle'}`,
         '',
         'Connections:',
         ...(conns.length ? conns : ['  (none)']),
@@ -262,7 +274,8 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       conn: Object.fromEntries(conn),
       conversations: store.listConversations(),
       projects: store.listProjects(),
-      active: active ? { conv: active.convId, node: active.nodeId, status: active.status } : null,
+      active: firstRun() ? runInfo(firstRun()!) : null,
+      running: [...runs.values()].map(runInfo),
       defaults: { permissionMode: g.permissionMode ?? 'default', webSearch: g.webSearch ?? 'duckduckgo' },
     };
   };
@@ -459,7 +472,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
         const statics = staticChecks(root, [...run.changed]);
         if (!checks.length && !statics.length) return final;
         if (attempt === 1) vlog(run, `Validating: ${[...statics.map((x) => x.label), ...checks.map((x) => x.label)].join(', ')}`);
-        active!.status = 'Validating…';
+        run.status = 'Validating…';
         broadcast({ type: 'status', conv: run.convId, node: run.nodeId, text: 'Validating…' });
         const results: CheckResult[] = [...statics];
         for (const ch of checks) {
@@ -500,15 +513,50 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     return final;
   };
 
-  // one turn at a time: `starting` closes the gap between the check and `active = run` while send() awaits
-  let starting = false;
+  // ---------- how many turns may use one model server at once ----------
+  // A Tiiny runs one model at a time on its NPU, so its turns queue; other servers take 2 (Settings: parallelPerServer)
+  const slots = new Map<string, { used: number; queue: (() => void)[] }>();
+  const acquireSlot = (key: string, limit: number, signal: AbortSignal, onWait: () => void): Promise<() => void> => {
+    const s = slots.get(key) ?? { used: 0, queue: [] };
+    slots.set(key, s);
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      s.used--;
+      s.queue.shift()?.();
+    };
+    if (s.used < limit) {
+      s.used++;
+      return Promise.resolve(release);
+    }
+    onWait();
+    return new Promise((resolve) => {
+      const go = () => {
+        signal.removeEventListener('abort', cancel);
+        s.used++;
+        resolve(release);
+      };
+      const cancel = () => {
+        s.queue = s.queue.filter((f) => f !== go);
+        resolve(() => {});
+      };
+      s.queue.push(go);
+      signal.addEventListener('abort', cancel, { once: true });
+    });
+  };
+
+  // one turn at a time per conversation: `starting` closes the gap between the check and runs.set() while
+  // startTurn awaits. Other conversations run alongside.
+  const starting = new Set<string>();
   const send = async (b: any): Promise<{ conv: string; node: string }> => {
-    if (active || starting) throw Object.assign(new Error('Cruz is still answering. Stop it first, or wait.'), { code: 409 });
-    starting = true;
+    const key = b.conv ? String(b.conv) : `new:${Math.random()}`;
+    if (runs.has(key) || starting.has(key)) throw Object.assign(new Error('Cruz is still answering in this chat. Stop it first, or wait.'), { code: 409 });
+    starting.add(key);
     try {
       return await startTurn(b);
     } finally {
-      starting = false;
+      starting.delete(key);
     }
   };
   const startTurn = async (b: any): Promise<{ conv: string; node: string }> => {
@@ -557,7 +605,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     store.saveConversation(c);
 
     const run: Run = { convId: c.id, nodeId: asst.id, agent, blocks: routed ? [{ t: 'route', text: routed.reason }] : [], startedAt: Date.now(), status: 'Thinking…', stopped: false, changed: new Set(), worked: false, abort: new AbortController() };
-    active = run;
+    runs.set(c.id, run);
     broadcast({ type: 'conv', conv: c });
     broadcast({ type: 'turn_start', conv: c.id, node: asst.id, status: run.status, blocks: run.blocks });
     pushState();
@@ -582,9 +630,18 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       }
     };
     const saver = setInterval(checkpoint, CHECKPOINT_MS);
+    let release = () => {};
+    const profName = routed?.profile ?? (c.profile && globalCfg().profiles[c.profile] ? c.profile : globalCfg().activeProfile);
+    const prof = globalCfg().profiles[profName];
+    const limit = Math.max(1, Number((globalCfg() as any).parallelPerServer) || (prof?.type === 'tiiny' ? 1 : 2));
     log('info', `turn start · conv ${c.id} · ${c.mode} · ${provider.model}${routed ? ` (auto: ${routed.reason})` : ''}`);
-    void (async () => {
+    void turnContext.run(run, async () => {
       try {
+        release = await acquireSlot(prof?.url ?? profName, limit, run.abort.signal, () => {
+          run.status = 'Waiting for the model server (another chat is using it)…';
+          broadcast({ type: 'status', conv: c.id, node: asst.id, text: run.status });
+        });
+        if (run.stopped) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
         const history = store.historyOf(c, userNode.parent);
         agent.load(history.map((m) => ({ ...m })) as any);
         baseLen = agent.messages.length;
@@ -603,6 +660,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
         if (!run.blocks.some((x) => x.t === 'text') && final) run.blocks.push({ t: 'text', text: final });
       } catch (e: any) {
         spinner.stop();
+        if (run.stopped) return; // stopped by the user (perhaps while waiting for the server): not an error
         let msg: string;
         try {
           msg = friendly(e);
@@ -617,9 +675,10 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
         // always end the turn, even if saving fails: a stuck `active` would block every later message
         clearInterval(saver);
         delete asst.interrupted;
-        active = null;
+        if (runs.get(c.id) === run) runs.delete(c.id);
+        release();
         try {
-          cancelAsks();
+          cancelAsks(run);
           if (agent.compactions !== comp || agent.messages.length < baseLen) asst.base = agent.messages;
           else asst.llm = agent.messages.slice(baseLen);
           asst.stopped = run.stopped || undefined;
@@ -640,7 +699,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           pushState();
         } catch {}
       }
-    })().catch((e) => console.error(`[cruz] turn failed: ${e?.stack ?? e}`));
+    }).catch((e) => console.error(`[cruz] turn failed: ${e?.stack ?? e}`));
     return { conv: c.id, node: asst.id };
   };
 
@@ -840,7 +899,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       switch (route) {
         case 'GET /events': {
           res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
-          res.write(`data: ${JSON.stringify({ type: 'hello', state: state(), previewToken, run: active ? { conv: active.convId, node: active.nodeId, blocks: active.blocks, status: active.status } : null })}\n\n`);
+          res.write(`data: ${JSON.stringify({ type: 'hello', state: state(), previewToken, run: firstRun() ? { ...runInfo(firstRun()!), blocks: firstRun()!.blocks } : null, runs: [...runs.values()].map((r) => ({ ...runInfo(r), blocks: r.blocks })) })}\n\n`);
           clients.add(res);
           const hb = setInterval(() => {
             if (!res.destroyed && !res.writableEnded) res.write(': ping\n\n');
@@ -864,14 +923,19 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
             return json(res, e.code === 409 ? 409 : 400, { error: friendly(e) });
           }
         }
-        case 'POST /api/stop':
-          if (active) {
-            active.stopped = true;
-            active.abort.abort();
-            active.agent.abort();
+        case 'POST /api/stop': {
+          // stop one conversation's turn, or every turn when no conversation is named
+          const b = await readBody(req).catch(() => ({}));
+          const targets = b.conv ? [runs.get(String(b.conv))].filter(Boolean) as Run[] : [...runs.values()];
+          for (const r of targets) {
+            r.stopped = true;
+            r.abort.abort();
+            r.agent.abort();
+            cancelAsks(r);
           }
-          cancelAsks();
-          return json(res, 200, { ok: true });
+          if (!b.conv) cancelAsks();
+          return json(res, 200, { ok: true, stopped: targets.length });
+        }
         case 'POST /api/answer': {
           const b = await readBody(req);
           return json(res, 200, { ok: answer(String(b.id), b.value) });
@@ -957,7 +1021,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           if (['default', 'acceptEdits', 'plan', 'yolo'].includes(b.permissionMode)) g.permissionMode = b.permissionMode;
           saveGlobalConfig(g);
           providers.clear();
-          for (const [id, a] of agents) if (active?.convId !== id) a.key = '';
+          for (const [id, a] of agents) if (!runs.has(id)) a.key = '';
           pushState();
           for (const n of changed) if (g.profiles[n]) checkSoon(n);
           return json(res, 200, { ok: true });
@@ -1156,7 +1220,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
         return json(res, 200, { conv: c, contextPct: contextPct(c) });
       }
       if (req.method === 'POST' && action === 'delete') {
-        if (active?.convId === id) return json(res, 409, { error: 'Stop it first' });
+        if (runs.has(id)) return json(res, 409, { error: 'Stop it first' });
         dropAgent(id);
         store.deleteConversation(id);
         pushState();

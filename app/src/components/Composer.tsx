@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
 import { ArrowUp, Square, Paperclip, X, FileText, Globe, Code2, MessageSquare, Folder, ChevronDown, Check, Settings2, Eye, Wrench, Brain, Loader2, Sparkles } from 'lucide-react';
 import { api, fileToBase64, attachmentUrl } from '../api';
-import { useStore, activeConn } from '../store';
+import { useStore, activeConn, stopConversation } from '../store';
 import type { Attachment, Conversation, ModelInfo } from '../types';
 import { fmtBytes, fmtCtx, Spinner } from './ui';
 
@@ -84,7 +84,7 @@ export function Composer({ conv, editing, onCancelEdit, onEditLast, autoFocus, p
     }
   };
 
-  const stop = () => api('/api/stop', {});
+  const stop = () => stopConversation(live?.conv);
 
   const setOpt = async (patch: Partial<Conversation> & Record<string, any>) => {
     if (conv) await api(`/api/conversations/${conv.id}/update`, patch);
