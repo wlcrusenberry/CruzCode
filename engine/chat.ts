@@ -1,5 +1,6 @@
 // What the model is told in the app: Chat mode (Claude.ai-style, with artifacts) and Project mode (the coding
 // agent), plus the user's custom instructions, the Project's instructions and knowledge files.
+import { knowledgeForPrompt } from './knowledge.ts';
 import { osName } from './platform.ts';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -56,25 +57,14 @@ export function packagingGuide(text: string): string {
   }
 }
 
-function projectContext(c: Conversation, budgetChars: number): string {
+function projectContext(c: Conversation, budgetChars: number, userText: string, queryVec?: number[] | null): string {
   const p = getProject(c.projectId);
   if (!p) return '';
   const parts = [`# Project: ${p.name}`];
   if (p.description) parts.push(p.description);
   if (p.instructions.trim()) parts.push(`## Project instructions (from the user; follow them)\n${p.instructions.trim()}`);
-  if (p.knowledge.length) {
-    let left = budgetChars;
-    const docs: string[] = [];
-    for (const k of p.knowledge) {
-      let t = knowledgeText(p.id, k.id);
-      if (!t) continue;
-      if (t.length > left) t = t.slice(0, Math.max(0, left)) + `\n… [${k.name} cut to fit the context window]`;
-      left -= t.length;
-      docs.push(`<document name="${k.name.replace(/"/g, "'")}">\n${t}\n</document>`);
-      if (left <= 0) break;
-    }
-    if (docs.length) parts.push(`## Project knowledge\nFiles the user added to this project. Use them when relevant.\n\n${docs.join('\n\n')}`);
-  }
+  const kn = knowledgeForPrompt(p.id, userText, budgetChars, queryVec);
+  if (kn) parts.push(kn);
   return parts.join('\n\n');
 }
 
@@ -105,6 +95,8 @@ export type PromptInput = {
   skills: SkillInfo[];
   cwd: string;
   userText: string;
+  /** The user's message as a vector, for meaning search in project knowledge (when an embedding model is available). */
+  queryVec?: number[] | null;
   /** The model runs on this machine or the private network. */
   local?: boolean;
   directMode?: boolean;
@@ -116,7 +108,7 @@ export function systemPromptFor(o: PromptInput): string {
   const extra: string[] = [];
   const about = (cfg as any).aboutMe as string | undefined;
   if (about?.trim()) extra.push(`# About the user\n${about.trim()}`);
-  const pc = projectContext(conv, knowledgeBudget);
+  const pc = projectContext(conv, knowledgeBudget, o.userText, o.queryVec);
   if (pc) extra.push(pc);
   const guide = packagingGuide(o.userText);
 

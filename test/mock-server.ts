@@ -2,10 +2,11 @@
 import http from 'node:http';
 
 type Reply = { text?: string; think?: string; calls?: { name: string; args: any }[] };
-export type MockOpts = { rejectTools?: boolean; key?: string; /** ms between streamed chunks */ delayMs?: number; script: (msgs: any[], promptMode: boolean) => Reply };
+export type MockOpts = { rejectTools?: boolean; key?: string; /** ms between streamed chunks */ delayMs?: number; /** also offer an embedding model */ embed?: boolean; script: (msgs: any[], promptMode: boolean) => Reply };
 
-export function startMock(opts: MockOpts): Promise<{ url: string; requests: any[]; close: () => void }> {
+export function startMock(opts: MockOpts): Promise<{ url: string; requests: any[]; embedCalls: number[]; close: () => void }> {
   const requests: any[] = [];
+  const embedCalls: number[] = [];
   const server = http.createServer(async (req, res) => {
     if (opts.key && req.headers.authorization !== `Bearer ${opts.key}`) {
       res.writeHead(401, { 'content-type': 'application/json' });
@@ -13,7 +14,22 @@ export function startMock(opts: MockOpts): Promise<{ url: string; requests: any[
     }
     if (req.method === 'GET' && req.url === '/v1/models') {
       res.writeHead(200, { 'content-type': 'application/json' });
-      return res.end(JSON.stringify({ data: [{ id: 'qwen3-30b', thinking: 'switch' }, { id: 'other-model' }] }));
+      return res.end(JSON.stringify({ data: [{ id: 'qwen3-30b', thinking: 'switch' }, { id: 'other-model' }, ...(opts.embed ? [{ id: 'nomic-embed-text' }] : [])] }));
+    }
+    if (opts.embed && req.method === 'POST' && req.url === '/v1/embeddings') {
+      let body = '';
+      for await (const c of req) body += c;
+      const j = JSON.parse(body);
+      embedCalls.push(j.input.length);
+      // a toy meaning model: words map to topics, so "lava" and "magma" land near each other
+      const topics: Record<string, number> = { volcano: 0, lava: 0, magma: 0, eruption: 0, ocean: 1, whale: 1, tide: 1, reef: 1, piano: 2, chord: 2, melody: 2, sonata: 2 };
+      const vec = (t: string) => {
+        const v = [0.01, 0.01, 0.01];
+        for (const w of t.toLowerCase().match(/[a-z]+/g) ?? []) if (w in topics) v[topics[w]] += 1;
+        return v;
+      };
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ data: j.input.map((t: string, i: number) => ({ index: i, embedding: vec(t) })) }));
     }
     if (req.method === 'GET' && req.url === '/api/v1/models/running') {
       res.writeHead(200, { 'content-type': 'application/json' });
@@ -58,7 +74,7 @@ export function startMock(opts: MockOpts): Promise<{ url: string; requests: any[
     server.listen(0, '127.0.0.1', () => {
       server.unref(); // a failed test must not keep the run open
       const port = (server.address() as any).port;
-      resolve({ url: `http://127.0.0.1:${port}`, requests, close: () => { server.closeAllConnections(); server.close(); } });
+      resolve({ url: `http://127.0.0.1:${port}`, requests, embedCalls, close: () => { server.closeAllConnections(); server.close(); } });
     }),
   );
 }

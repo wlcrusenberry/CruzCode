@@ -107,6 +107,17 @@ export class Provider {
     return res.json();
   }
 
+  /** Vectors for texts from an embedding model on the same server (Ollama /api/embed, or OpenAI /embeddings). */
+  async embed(model: string, input: string[], timeoutMs = 120000): Promise<number[][]> {
+    const url = this.isOllama ? `${this.baseUrl}/api/embed` : `${this.baseUrl}/embeddings`;
+    const res = await fetch(url, { method: 'POST', headers: this.headers(), body: JSON.stringify({ model, input }), signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok) throw new ProviderError(`Embeddings from ${model}: ${res.status} ${res.statusText}`, res.status);
+    const j: any = await res.json();
+    const v = this.isOllama ? j.embeddings : j.data?.map((d: any) => d.embedding);
+    if (!Array.isArray(v) || v.length !== input.length || !v.every((x: any) => Array.isArray(x) && x.length)) throw new ProviderError(`Embeddings from ${model}: unexpected reply`);
+    return v;
+  }
+
   /** Every model the endpoint offers. On a Tiiny, `loaded` says which are running on the NPU now. */
   async listModels(): Promise<ModelInfo[]> {
     if (this.isOllama) return ollamaModels(this.baseUrl, this.headers());

@@ -40,6 +40,7 @@ import { detect, scaffold } from './packaging.ts';
 import { uiDir } from './paths.ts';
 import { adoptLoginPath, openWith, zipFolder, IS_MAC } from './platform.ts';
 import { vaultName } from './vault.ts';
+import { knowledgeTool, needsSearch, embedKnowledge, embeddingModel } from './knowledge.ts';
 import { startLog, log, tailLog, logFile, redact } from './log.ts';
 
 const MIME: Record<string, string> = {
@@ -102,7 +103,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
   const pending = new Map<string, { resolve: (v: string | number) => void; req: AskRequest }>();
   const conn = new Map<string, ConnStatus>();
   const providers = new Map<string, Provider>();
-  const agents = new Map<string, { key: string; agent: Agent; mcp: McpClient[]; setUserText: (t: string) => void }>();
+  const agents = new Map<string, { key: string; agent: Agent; mcp: McpClient[]; setUserText: (t: string, vec?: number[] | null) => void }>();
   let active: Run | null = null;
 
   const broadcast = (e: any) => {
@@ -267,6 +268,22 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
   };
   const pushState = () => broadcast(state());
 
+  // ---------- project knowledge: meaning search when the server has an embedding model ----------
+  /** The query as a vector (passages embedded first), or null to use keyword search alone. */
+  const queryVector = async (profileName: string, projectId: string, text: string): Promise<number[] | null> => {
+    const model = embeddingModel(conn.get(profileName)?.models ?? []);
+    const prof = globalCfg().profiles[profileName];
+    if (!model || !prof || !text.trim()) return null;
+    try {
+      const p = new Provider({ ...prof });
+      await embedKnowledge(projectId, p, model);
+      return (await p.embed(model, [text.slice(0, 4000)]))[0] ?? null;
+    } catch (e: any) {
+      log('warn', `knowledge embeddings (${model}) unavailable, using keyword search: ${e?.message ?? e}`);
+      return null;
+    }
+  };
+
   // ---------- agents: one per conversation, rebuilt when its mode, folder or model changes ----------
   const agentFor = async (c: Conversation): Promise<Agent> => {
     const g = globalCfg();
@@ -275,7 +292,8 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     const provider = providerFor(profileName, c.model);
     const folder = c.mode === 'project' ? c.folder : null;
     if (c.mode === 'project' && (!folder || !fs.existsSync(folder))) throw new Error('Choose a folder for this project first: Project mode works in a folder on disk.');
-    const key = `${c.mode}|${folder}|${profileName}|${provider.model}|${c.webSearch ? 1 : 0}|${JSON.stringify(g.profiles[profileName])}`;
+    const hasKnowledge = !!store.getProject(c.projectId)?.knowledge.length;
+    const key = `${c.mode}|${folder}|${profileName}|${provider.model}|${c.webSearch ? 1 : 0}|${hasKnowledge ? 1 : 0}|${JSON.stringify(g.profiles[profileName])}`;
     const cached = agents.get(c.id);
     if (cached?.key === key) return cached.agent;
 
@@ -285,9 +303,14 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     let mcp: McpClient[] = cached?.mcp ?? [];
     if (c.mode === 'project' && !cached && Object.keys(cfg.mcpServers ?? {}).length) mcp = await startMcpServers(cfg.mcpServers, root);
     const tools = c.mode === 'project' ? [...builtinTools(cfg, skills), ...mcp.flatMap((m) => m.tools)] : c.webSearch ? [WebSearch, WebFetch] : [];
+    if (hasKnowledge && c.projectId) {
+      const pid = c.projectId;
+      tools.push(knowledgeTool(pid, (q) => queryVector(profileName, pid, q)));
+    }
     let agent!: Agent;
     const permissions = new Permissions(cfg, root, () => agent?.cwd ?? root);
     let userText = '';
+    let queryVec: number[] | null = null;
     agent = new Agent({
       config: cfg,
       provider,
@@ -308,12 +331,21 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           skills,
           cwd: agent.cwd,
           userText,
+          queryVec,
           local: isLocalUrl(globalCfg().profiles[profileName]?.url ?? ''),
           directMode: globalCfg().directMode !== false,
         }),
     });
     if (cached && c.mode === 'project' && cached.agent.cwd.startsWith(root)) agent.cwd = cached.agent.cwd;
-    agents.set(c.id, { key, agent, mcp, setUserText: (t) => (userText = t) });
+    agents.set(c.id, {
+      key,
+      agent,
+      mcp,
+      setUserText: (t, vec) => {
+        userText = t;
+        queryVec = vec ?? null;
+      },
+    });
     return agent;
   };
 
@@ -557,7 +589,15 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
         agent.load(history.map((m) => ({ ...m })) as any);
         baseLen = agent.messages.length;
         comp = agent.compactions;
-        agents.get(c.id)?.setUserText(userNode.content);
+        let vec: number[] | null = null;
+        const kb = Math.floor(provider.contextWindow * 3.5 * 0.35);
+        if (needsSearch(c.projectId, kb)) {
+          run.status = 'Searching the project files…';
+          broadcast({ type: 'status', conv: c.id, node: asst.id, text: run.status });
+          const prof = routed?.profile ?? (c.profile && globalCfg().profiles[c.profile] ? c.profile : globalCfg().activeProfile);
+          vec = await queryVector(prof, c.projectId!, userNode.content);
+        }
+        agents.get(c.id)?.setUserText(userNode.content, vec);
         let final = await agent.send(userNode.sent ?? userNode.content);
         if (globalCfg().autoValidate !== false && !run.stopped) final = await validateTurn(run, c, agent, final);
         if (!run.blocks.some((x) => x.t === 'text') && final) run.blocks.push({ t: 'text', text: final });
