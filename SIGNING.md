@@ -16,6 +16,9 @@ public key is built into the app (`src-tauri/tauri.conf.json` → `plugins.updat
 2. Each release writes `dist/updates/<version>/` (the signed bundles) and `dist/updates/latest.json`.
 3. Upload the whole `dist/updates` folder to any web server, S3 bucket or similar, keeping its layout.
    (Links in `latest.json` are relative to it.)
+   The app reads the feed through its own local engine, so http addresses work too (a server on your
+   network): what keeps updates safe is the signature check, which every download must pass. Prefer
+   https for a feed on the internet.
 4. In Cruz: **Settings → About → Update feed**, enter the address of `latest.json`. Cruz checks 20 seconds
    after it starts and every 6 hours after that. You can also use **Check for Updates…** in the menu.
    It asks before it installs.

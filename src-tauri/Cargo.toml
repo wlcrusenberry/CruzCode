@@ -1,6 +1,6 @@
 [package]
 name = "cruz"
-version = "2.1.1"
+version = "2.1.2"
 description = "Cruz: a local-first AI chat and coding app"
 edition = "2021"
 publish = false
