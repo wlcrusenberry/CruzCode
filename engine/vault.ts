@@ -1,0 +1,91 @@
+// Where secrets (API keys, the GitHub token) live, instead of the plain config file:
+//   macOS   the login Keychain (generic passwords, service "Cruz"), through /usr/bin/security
+//   Windows Windows Data Protection (DPAPI): encrypted to the user's Windows account, in %APPDATA%\Cruz\secrets
+//   other   the config file (readable only by the user), as before
+// The config file then keeps "@vault" in place of each secret. Secrets never travel on a command line: they go
+// to the helper programs on stdin, so other processes can't read them from the process list.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+
+export const VAULT_REF = '@vault';
+const SERVICE = () => process.env.CRUZ_VAULT_SERVICE || 'Cruz';
+const cache = new Map<string, string | null>();
+
+export type VaultKind = 'keychain' | 'dpapi' | 'file';
+export function vaultKind(): VaultKind {
+  const forced = process.env.CRUZ_VAULT as VaultKind | undefined;
+  if (forced === 'keychain' || forced === 'dpapi' || forced === 'file') return forced;
+  if (process.platform === 'darwin' && fs.existsSync('/usr/bin/security')) return 'keychain';
+  if (process.platform === 'win32') return 'dpapi';
+  return 'file';
+}
+export const vaultName = () => ({ keychain: 'macOS Keychain', dpapi: 'Windows Data Protection', file: 'the config file' })[vaultKind()];
+
+// the `security` tool's interactive mode reads commands from stdin; quote for its parser
+const sq = (s: string) => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+
+function dpapiDir() {
+  const base = process.env.CRUZ_DATA || path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'Cruz');
+  return path.join(base, 'secrets');
+}
+const dpapiFile = (name: string) => path.join(dpapiDir(), crypto.createHash('sha256').update(name).digest('hex').slice(0, 32) + '.dpapi');
+const ps = (script: string, input: string) =>
+  spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { input, encoding: 'utf8', windowsHide: true, timeout: 20000 });
+
+/** Store a secret. Returns false if this system's vault couldn't take it (the caller keeps it in the file). */
+export function vaultSet(name: string, secret: string): boolean {
+  const kind = vaultKind();
+  if (kind === 'file') return false;
+  try {
+    if (kind === 'keychain') {
+      const r = spawnSync('/usr/bin/security', ['-i'], { input: `add-generic-password -U -s ${sq(SERVICE())} -a ${sq(name)} -l ${sq(`Cruz: ${name}`)} -w ${sq(secret)}\n`, encoding: 'utf8', timeout: 20000 });
+      if (r.status !== 0 || /error|fail/i.test(r.stderr ?? '')) return false;
+    } else {
+      const r = ps('[Console]::In.ReadToEnd() | ConvertTo-SecureString -AsPlainText -Force | ConvertFrom-SecureString', secret);
+      const enc = (r.stdout ?? '').trim();
+      if (r.status !== 0 || !enc) return false;
+      fs.mkdirSync(dpapiDir(), { recursive: true });
+      fs.writeFileSync(dpapiFile(name), enc, { mode: 0o600 });
+    }
+    cache.set(name, secret);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Read a secret, or undefined if there is none. */
+export function vaultGet(name: string): string | undefined {
+  if (cache.has(name)) return cache.get(name) ?? undefined;
+  let v: string | null = null;
+  try {
+    const kind = vaultKind();
+    if (kind === 'keychain') {
+      const r = spawnSync('/usr/bin/security', ['find-generic-password', '-s', SERVICE(), '-a', name, '-w'], { encoding: 'utf8', timeout: 20000 });
+      if (r.status === 0) v = r.stdout.replace(/\n$/, '');
+    } else if (kind === 'dpapi' && fs.existsSync(dpapiFile(name))) {
+      const r = ps(
+        '$s = [Console]::In.ReadToEnd().Trim() | ConvertTo-SecureString; [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s))',
+        fs.readFileSync(dpapiFile(name), 'utf8'),
+      );
+      if (r.status === 0) v = (r.stdout ?? '').replace(/\r?\n$/, '');
+    }
+  } catch {}
+  cache.set(name, v);
+  return v ?? undefined;
+}
+
+export function vaultDelete(name: string) {
+  cache.delete(name);
+  try {
+    const kind = vaultKind();
+    if (kind === 'keychain') spawnSync('/usr/bin/security', ['delete-generic-password', '-s', SERVICE(), '-a', name], { encoding: 'utf8', timeout: 20000 });
+    else if (kind === 'dpapi') fs.rmSync(dpapiFile(name), { force: true });
+  } catch {}
+}
+
+/** For tests: forget what was read. */
+export const vaultClearCache = () => cache.clear();

@@ -39,6 +39,7 @@ import { classify, extractText } from './extract.ts';
 import { detect, scaffold } from './packaging.ts';
 import { uiDir } from './paths.ts';
 import { adoptLoginPath, openWith, zipFolder, IS_MAC } from './platform.ts';
+import { vaultName } from './vault.ts';
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
@@ -218,6 +219,8 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       dataDir: store.DATA_DIR,
       projectsDir: store.PROJECTS_DIR,
       configFile: path.join(HOME, 'config.json'),
+      platform: process.platform,
+      secretStore: vaultName(),
       home: os.homedir(),
       activeProfile: g.activeProfile,
       github: githubPublic(),

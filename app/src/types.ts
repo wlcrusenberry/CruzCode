@@ -85,6 +85,8 @@ export type ServerState = {
   dataDir: string;
   projectsDir: string;
   configFile: string;
+  platform?: string;
+  secretStore?: string;
   home: string;
   activeProfile: string;
   autoRoute?: boolean;

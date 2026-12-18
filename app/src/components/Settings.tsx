@@ -471,7 +471,7 @@ function DataTab() {
   return (
     <div className="space-y-5">
       <h2 className="text-[17px] font-semibold">Data</h2>
-      <p className="text-[13px] text-fg-2">Everything stays on this Mac.</p>
+      <p className="text-[13px] text-fg-2">Everything stays on this computer.{server.secretStore ? ` API keys and your GitHub token are kept in ${server.secretStore}.` : ''}</p>
       <Row label="Conversations, projects, attachments" value={server.dataDir} onOpen={() => reveal(server.dataDir)} />
       <Row label="Generated projects" value={server.projectsDir} onOpen={() => reveal(server.projectsDir)} />
       <Row label="Settings and connections" value={server.configFile} onOpen={() => reveal(server.configFile)} />
@@ -491,6 +491,7 @@ function DataTab() {
 }
 
 function Row({ label, value, onOpen }: { label: string; value: string; onOpen: () => void }) {
+  const server = useStore((s) => s.server);
   return (
     <div className="flex items-center gap-3 rounded-xl border border-line p-3">
       <div className="min-w-0 flex-1">
@@ -498,7 +499,7 @@ function Row({ label, value, onOpen }: { label: string; value: string; onOpen: (
         <div className="truncate font-mono text-[12px] text-muted">{value}</div>
       </div>
       <Button size="sm" onClick={onOpen}>
-        Show in Finder
+        {server?.platform === 'win32' ? 'Show in Explorer' : 'Show in Finder'}
       </Button>
     </div>
   );

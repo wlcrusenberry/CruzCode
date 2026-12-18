@@ -68,7 +68,7 @@ if (WIN) {
 run('Checking for Anthropic endpoints', node, ['scripts/check-no-anthropic.mjs']);
 run('Type-checking the interface', bin('tsc'), ['--noEmit', '-p', 'app']);
 run('Type-checking the engine', bin('tsc'), ['--noEmit', '-p', 'engine']);
-if (!args.includes('--skip-tests')) run('Running the tests', node, ['--test', 'test/']);
+if (!args.includes('--skip-tests')) run('Running the tests', node, ['--test', 'test/'], { env: { ...process.env, CRUZ_VAULT: 'file' } });
 
 // ---------- version ----------
 const current = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;

@@ -1,4 +1,5 @@
 // Settings: a global config in ~/.cruz, plus per-project .cruz/ settings (Claude Code-style files are read too).
+import { VAULT_REF, vaultGet, vaultSet, vaultDelete, vaultKind } from './vault.ts';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -134,7 +135,21 @@ export function loadGlobalConfig(): Config | undefined {
     return undefined;
   }
   try {
-    return normalizeConfig(JSON.parse(text));
+    const cfg = normalizeConfig(JSON.parse(text));
+    // secrets: "@vault" → the real value; a secret still in the file moves to the vault on this load
+    let plain = false;
+    for (const [n, p] of Object.entries(cfg.profiles)) {
+      if (p.apiKey === VAULT_REF) p.apiKey = vaultGet(`profile:${n}`) ?? '';
+      else if (p.apiKey) plain = true;
+    }
+    if (cfg.github?.token === VAULT_REF) cfg.github.token = vaultGet('github') ?? '';
+    else if (cfg.github?.token) plain = true;
+    if (plain && vaultKind() !== 'file') {
+      try {
+        saveGlobalConfig(cfg);
+      } catch {}
+    }
+    return cfg;
   } catch (e: any) {
     // a damaged file: keep a copy before anything saves over it, then start from defaults
     const backup = `${file}.corrupt-${Date.now()}`;
@@ -162,8 +177,24 @@ export function writeAtomic(file: string, data: string, mode = 0o644) {
 export function saveGlobalConfig(cfg: Config) {
   fs.mkdirSync(HOME, { recursive: true, mode: 0o700 });
   // keep project-merged fields out of the global file
-  const { ...toSave } = cfg as any;
+  const toSave = structuredClone(cfg) as any;
   delete toSave._project;
+  // secrets go to the vault; the file keeps "@vault". If the vault can't take one, it stays in the file (0600).
+  let before: any = {};
+  try {
+    before = JSON.parse(fs.readFileSync(globalFile(), 'utf8'));
+  } catch {}
+  for (const [n, p] of Object.entries((toSave.profiles ?? {}) as Record<string, Profile>)) {
+    if (!p.apiKey || p.apiKey === VAULT_REF) {
+      if (!p.apiKey) vaultDelete(`profile:${n}`);
+      continue;
+    }
+    if (vaultGet(`profile:${n}`) === p.apiKey || vaultSet(`profile:${n}`, p.apiKey)) p.apiKey = VAULT_REF;
+  }
+  for (const n of Object.keys(before?.profiles ?? {})) if (!toSave.profiles?.[n]) vaultDelete(`profile:${n}`);
+  if (toSave.github?.token && toSave.github.token !== VAULT_REF) {
+    if (vaultGet('github') === toSave.github.token || vaultSet('github', toSave.github.token)) toSave.github.token = VAULT_REF;
+  } else if (!toSave.github?.token && before?.github?.token) vaultDelete('github');
   writeAtomic(globalFile(), JSON.stringify(toSave, null, 2) + '\n', 0o600);
   try {
     fs.chmodSync(globalFile(), 0o600);
