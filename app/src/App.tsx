@@ -13,6 +13,7 @@ import { SearchModal, ShortcutsModal, PackageModal, Toasts } from './components/
 import { copyText } from './components/ui';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { exportDiagnostics } from './lib/diagnostics';
+import { kbd } from './lib/platform';
 
 export function App() {
   const view = useStore((s) => s.view);
@@ -46,7 +47,7 @@ export function App() {
       {sidebarOpen && <Sidebar />}
       <main className="relative flex min-w-0 flex-1">
         {!sidebarOpen && (
-          <button onClick={() => (useStore.setState({ sidebarOpen: true }), localStorage.setItem('cruz.sidebar', '1'))} className="absolute top-2.5 left-3 z-20 rounded-md p-1.5 text-muted hover:bg-hover hover:text-fg" title="Show sidebar (⌘B)">
+          <button onClick={() => (useStore.setState({ sidebarOpen: true }), localStorage.setItem('cruz.sidebar', '1'))} className="absolute top-2.5 left-3 z-20 rounded-md p-1.5 text-muted hover:bg-hover hover:text-fg" title={`Show sidebar (${kbd('⌘B')})`}>
             <PanelLeftOpen size={16} />
           </button>
         )}

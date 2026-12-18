@@ -1,4 +1,4 @@
-// Search (⌘K), keyboard shortcuts (⌘/), Package as DMG, and toasts.
+// Search (⌘K / Ctrl+K), keyboard shortcuts, Package as App (DMG on macOS, setup.exe on Windows), and toasts.
 import { useEffect, useState } from 'react';
 import clsx from 'clsx';
 import { Search, Package, Check, AlertTriangle, X, Code2, MessageSquare } from 'lucide-react';
@@ -6,6 +6,7 @@ import { useStore } from '../store';
 import { api } from '../api';
 import { Modal, Button, Field, inputCls, Spinner } from './ui';
 import { ShortcutList } from './Settings';
+import { IS_WIN } from '../lib/platform';
 
 export function SearchModal() {
   const server = useStore((s) => s.server);
@@ -68,9 +69,9 @@ export function ShortcutsModal() {
   );
 }
 
-type Detection = { kind: string; label: string; name: string; version: string; bundleId: string; route: string; hasPackaging: boolean; needs: string[]; webDir?: string };
+type Detection = { kind: string; label: string; name: string; version: string; bundleId: string; route: string; hasPackaging: boolean; needs: string[]; webDir?: string; target?: 'mac' | 'windows'; supported?: boolean };
 
-/** Package as DMG: detect the project type, write packaging scripts, then have the agent build and verify. */
+/** Package as App: detect the project type, write packaging scripts, then have the agent build and verify. */
 export function PackageModal() {
   const conv = useStore((s) => s.conv);
   const live = useStore((s) => s.live);
@@ -100,9 +101,13 @@ export function PackageModal() {
     try {
       const r = await api('/api/package/scaffold', { conv: conv.id, name, bundleId, version, route });
       const text =
-        `Package this project as a macOS app inside a .dmg installer. I added packaging scripts for a ${d.label.toLowerCase()} (${r.files.join(', ')}). ` +
-        `Use the package-dmg skill: read packaging/build-dmg.sh, adjust it if this project needs anything different, run it, and fix every error until dist/ contains the .dmg. ` +
-        `Then verify the DMG (attach it read-only, check the app and the Applications link, detach) and tell me where it is.`;
+        d.target === 'windows'
+          ? `Package this project as a Windows app with an installer. I added packaging scripts for a ${d.label.toLowerCase()} (${r.files.join(', ')}). ` +
+            `Use the package-windows skill: read packaging\\build-installer.ps1, adjust it if this project needs anything different, run it with \`${r.command}\`, and fix every error until dist\\ contains the installer (or the .zip). ` +
+            `Then verify it (an .exe that starts with MZ, or a .zip that unpacks to the app) and tell me where it is.`
+          : `Package this project as a macOS app inside a .dmg installer. I added packaging scripts for a ${d.label.toLowerCase()} (${r.files.join(', ')}). ` +
+            `Use the package-dmg skill: read packaging/build-dmg.sh, adjust it if this project needs anything different, run it, and fix every error until dist/ contains the .dmg. ` +
+            `Then verify the DMG (attach it read-only, check the app and the Applications link, detach) and tell me where it is.`;
       close();
       await api('/api/send', { conv: conv.id, text });
     } catch (e: any) {
@@ -115,7 +120,7 @@ export function PackageModal() {
     <Modal
       title={
         <span className="flex items-center gap-2">
-          <Package size={17} className="text-accent" /> Package as a Mac app (.dmg)
+          <Package size={17} className="text-accent" /> {d?.target === 'windows' || (!d && IS_WIN) ? 'Package as a Windows app (setup.exe)' : 'Package as a Mac app (.dmg)'}
         </span>
       }
       onClose={close}
@@ -125,7 +130,7 @@ export function PackageModal() {
           <Button variant="ghost" onClick={close}>
             Cancel
           </Button>
-          <Button variant="primary" disabled={!d || busy || !!live || !name.trim()} onClick={go}>
+          <Button variant="primary" disabled={!d || d.supported === false || busy || !!live || !name.trim()} onClick={go}>
             {busy ? <Spinner size={13} /> : <Package size={14} />} {d?.hasPackaging ? 'Rebuild scripts and package' : 'Add scripts and package'}
           </Button>
         </>
@@ -143,9 +148,9 @@ export function PackageModal() {
             <div className="rounded-xl border border-line bg-bg-2 p-3.5">
               <div className="text-[12px] text-muted">Detected</div>
               <div className="font-medium">{d.label}</div>
-              <div className="mt-1 text-[12.5px] text-fg-2">{route === 'electron' && web ? 'npm run build → Electron + electron-builder → .dmg and .zip' : d.route}</div>
+              <div className={clsx('mt-1 text-[12.5px]', d.supported === false ? 'text-err' : 'text-fg-2')}>{route === 'electron' && web && d.target !== 'windows' ? 'npm run build → Electron + electron-builder → .dmg and .zip' : d.route}</div>
             </div>
-            {web && (
+            {web && d.target !== 'windows' && (
               <Field label="App shell">
                 <div className="grid grid-cols-2 gap-2">
                   {(['webview', 'electron'] as const).map((r) => (
@@ -174,7 +179,7 @@ export function PackageModal() {
             </div>
             {d.needs.length > 0 && (
               <div className="text-[12.5px] text-fg-2">
-                <div className="mb-1 font-medium">Needs on this Mac</div>
+                <div className="mb-1 font-medium">Needs on this {d.target === 'windows' ? 'PC' : 'Mac'}</div>
                 <ul className="list-disc space-y-0.5 pl-5 text-muted">
                   {d.needs.map((n) => (
                     <li key={n}>{n}</li>
@@ -182,9 +187,15 @@ export function PackageModal() {
                 </ul>
               </div>
             )}
+            {d.target === 'windows' ? (
+              <p className="text-[12px] text-muted">
+                Cruz writes <code>packaging\build-installer.ps1</code> and helper scripts into the project, then runs them in this chat and fixes any errors. You approve each command unless the chat is in Full auto. With Inno Setup installed you get a setup.exe, otherwise a .zip. The installer is unsigned, so Windows SmartScreen warns on first run; to sign it, set <code>SIGNTOOL_CMD</code> (see packaging\make-installer.ps1).
+              </p>
+            ) : (
             <p className="text-[12px] text-muted">
               Cruz writes <code>packaging/build-dmg.sh</code> and helper scripts into the project, then runs them in this chat and fixes any errors. You approve each command unless the chat is in Full auto. The result is ad-hoc signed: it opens on other Macs with right-click → Open. For public distribution, set <code>SIGN_IDENTITY</code> and <code>NOTARY_PROFILE</code> (see packaging/make-dmg.sh).
             </p>
+            )}
           </>
         )}
       </div>

@@ -9,6 +9,7 @@ import { useStore } from '../store';
 import { api, openUrl } from '../api';
 import { Button, Menu, Spinner, Toggle, inputCls } from './ui';
 import type { MenuItem } from './ui';
+import { kbd } from '../lib/platform';
 
 type FileStatus = { path: string; orig?: string; index: string; work: string; staged: boolean; unstaged: boolean; untracked: boolean; conflicted: boolean };
 type Status = {
@@ -230,7 +231,7 @@ export function GitPanel() {
                 onChange={(e) => setMsg(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && (e.metaKey || e.ctrlKey) && msg.trim() && void commit(false)}
                 rows={msg.split('\n').length > 2 ? 4 : 2}
-                placeholder={`Commit message (⌘↩ to commit${staged.length ? ' staged' : ' all'})`}
+                placeholder={`Commit message (${kbd('⌘↩')} to commit${staged.length ? ' staged' : ' all'})`}
                 className={clsx(inputCls, 'resize-none pr-9')}
               />
               <button title="Suggest a message from the changes" disabled={!!busy || !st.files.length} onClick={suggest} className="absolute top-1.5 right-1.5 rounded-md p-1 text-muted hover:bg-hover hover:text-accent disabled:opacity-40">

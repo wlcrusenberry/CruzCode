@@ -6,6 +6,7 @@ import { useStore, activeConn } from '../store';
 import { api } from '../api';
 import { CruzMark, Menu, Dot, Kbd } from './ui';
 import type { ConversationMeta } from '../types';
+import { kbd } from '../lib/platform';
 
 const DAY = 86400000;
 function group(list: ConversationMeta[]) {
@@ -39,17 +40,17 @@ export function Sidebar() {
         <CruzMark size={22} />
         <span className="font-serif text-[19px] tracking-tight">Cruz</span>
         <div className="flex-1" />
-        <button onClick={() => (useStore.setState({ sidebarOpen: false }), localStorage.setItem('cruz.sidebar', '0'))} className="rounded-md p-1.5 text-muted hover:bg-hover hover:text-fg" title="Hide sidebar (⌘B)">
+        <button onClick={() => (useStore.setState({ sidebarOpen: false }), localStorage.setItem('cruz.sidebar', '0'))} className="rounded-md p-1.5 text-muted hover:bg-hover hover:text-fg" title={`Hide sidebar (${kbd('⌘B')})`}>
           <PanelLeftClose size={16} />
         </button>
       </div>
       <div className="space-y-0.5 px-2">
-        <NavBtn icon={<Plus size={16} className="text-accent" />} label="New chat" hint="⌘N" onClick={() => st.newChat()} strong />
+        <NavBtn icon={<Plus size={16} className="text-accent" />} label="New chat" hint={kbd('⌘N')} onClick={() => st.newChat()} strong />
         <NavBtn icon={<Code2 size={16} />} label="New coding project" onClick={async () => {
           const r = await api<{ path: string | null }>('/api/pick-folder', { prompt: 'Choose (or create) the folder for your project' });
           if (r.path) st.newChat({ mode: 'project', folder: r.path });
         }} />
-        <NavBtn icon={<Search size={16} />} label="Search" hint="⌘K" onClick={() => st.setModal({ kind: 'search' })} />
+        <NavBtn icon={<Search size={16} />} label="Search" hint={kbd('⌘K')} onClick={() => st.setModal({ kind: 'search' })} />
         <NavBtn icon={<FolderKanban size={16} />} label="Projects" active={view.kind === 'projects' || view.kind === 'project'} onClick={() => st.setView({ kind: 'projects' })} />
       </div>
       <div className="mt-3 min-h-0 flex-1 overflow-y-auto px-2 pb-3">
@@ -71,7 +72,7 @@ export function Sidebar() {
             <span className="block truncate text-[13px] font-medium">{ac?.profile?.label ?? 'No model connected'}</span>
             <span className="block truncate text-[11.5px] text-muted">{ac?.profile ? (ac.conn?.ok ? `${ac.conn.models.length} models · ${ac.profile.model || 'auto'}` : ac.conn?.checking ? 'Connecting…' : ac.conn?.error || 'Not connected') : 'Click to connect'}</span>
           </span>
-          <span onClick={(e) => (e.stopPropagation(), st.setModal({ kind: 'settings' }))} className="rounded-md p-1 text-muted hover:bg-line hover:text-fg" title="Settings (⌘,)">
+          <span onClick={(e) => (e.stopPropagation(), st.setModal({ kind: 'settings' }))} className="rounded-md p-1 text-muted hover:bg-line hover:text-fg" title={`Settings (${kbd('⌘,')})`}>
             <Settings size={15} />
           </span>
         </button>

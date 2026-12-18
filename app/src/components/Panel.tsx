@@ -15,6 +15,7 @@ import { CodeBlock, Markdown } from './Markdown';
 import { Button, Menu, copyText, Spinner, fmtBytes } from './ui';
 import { fileNameFor, langOfPath, slugify } from '../lib/artifacts';
 import type { Artifact, ArtifactFile } from '../lib/artifacts';
+import { PACKAGE, IS_WIN, FILE_MANAGER } from '../lib/platform';
 
 export function Panel() {
   const panel = useStore((s) => s.panel);
@@ -221,7 +222,7 @@ export async function saveProject(a: Artifact, thenOpen: boolean) {
     await api(`/api/conversations/${st.conv.id}/update`, { mode: 'project', folder: r.folder });
     st.setPanel({ open: true, tab: 'files' });
     st.toast(`Saved ${r.files.length} files to ${r.folder}. This chat is now in Project mode there.`, 'ok');
-  } else st.toast(`Saved ${r.files.length} files to ${r.folder}`, 'ok', { label: 'Show in Finder', run: () => reveal(r.folder) });
+  } else st.toast(`Saved ${r.files.length} files to ${r.folder}`, 'ok', { label: `Show in ${FILE_MANAGER}`, run: () => reveal(r.folder) });
   return r.folder;
 }
 
@@ -420,9 +421,12 @@ function ProjectRun({ a }: { a: Artifact }) {
   const steps = useMemo(() => {
     const out: string[] = [];
     if (pkg) out.push('npm install', /"dev"/.test(pkg.content) ? 'npm run dev' : /"start"/.test(pkg.content) ? 'npm start' : 'npm run build');
-    else if ((a.files ?? []).some((f) => f.path === 'requirements.txt')) out.push('python3 -m venv .venv && source .venv/bin/activate', 'pip install -r requirements.txt', `python3 ${(a.files ?? []).find((f) => /^(main|app)\.py$/.test(f.path))?.path ?? 'main.py'}`);
-    else if ((a.files ?? []).some((f) => f.path === 'index.html')) out.push('open index.html');
-    if (hasPackaging) out.push('packaging/build-dmg.sh');
+    else if ((a.files ?? []).some((f) => f.path === 'requirements.txt')) {
+      const main = (a.files ?? []).find((f) => /^(main|app)\.py$/.test(f.path))?.path ?? 'main.py';
+      if (IS_WIN) out.push('py -3 -m venv .venv', '.venv\\Scripts\\pip install -r requirements.txt', `.venv\\Scripts\\python ${main}`);
+      else out.push('python3 -m venv .venv && source .venv/bin/activate', 'pip install -r requirements.txt', `python3 ${main}`);
+    } else if ((a.files ?? []).some((f) => f.path === 'index.html')) out.push(IS_WIN ? 'start index.html' : 'open index.html');
+    if (hasPackaging) out.push(IS_WIN ? `powershell -ExecutionPolicy Bypass -File ${PACKAGE.script}` : PACKAGE.script);
     return out;
   }, [a]);
   const run = async (open: boolean) => {
@@ -445,8 +449,8 @@ function ProjectRun({ a }: { a: Artifact }) {
         <ActionRow icon={<Download size={16} />} title="Download as .zip" desc="One archive with every file." onClick={() => downloadZip(a)} disabled={!a.complete} />
         <ActionRow
           icon={<Package size={16} />}
-          title="Package as a Mac app (DMG)"
-          desc={hasPackaging ? 'This project includes packaging scripts. Open it in Project mode and Cruz builds the DMG.' : 'Open it in Project mode, then use Package to add scripts and build a .dmg.'}
+          title={PACKAGE.title}
+          desc={hasPackaging ? `This project includes packaging scripts. Open it in Project mode and Cruz builds the ${PACKAGE.file}.` : `Open it in Project mode, then use Package to add scripts and build a ${PACKAGE.file}.`}
           onClick={async () => {
             await run(true);
             useStore.getState().setModal({ kind: 'package' });
@@ -607,7 +611,7 @@ function FilesView() {
       <div className="w-56 shrink-0 overflow-y-auto border-r border-line py-2">
         <div className="mb-1 flex items-center justify-between px-3 text-[11px] font-semibold tracking-wide text-muted uppercase">
           <span className="truncate" title={tree.root}>{tree.root.split('/').pop()}</span>
-          <button onClick={() => reveal(tree.root)} title="Show in Finder" className="rounded p-0.5 hover:bg-hover hover:text-fg">
+          <button onClick={() => reveal(tree.root)} title={`Show in ${FILE_MANAGER}`} className="rounded p-0.5 hover:bg-hover hover:text-fg">
             <ExternalLink size={12} />
           </button>
         </div>

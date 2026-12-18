@@ -11,6 +11,7 @@ import { api, reveal, openUrl } from '../api';
 import { Modal, Button, Field, inputCls, Toggle, Dot, Kbd, fmtBytes, fmtCtx, Spinner } from './ui';
 import { ModelBadges } from './Composer';
 import type { ModelInfo, Profile, ProfileType } from '../types';
+import { kbd, THIS_COMPUTER, IS_MAC } from '../lib/platform';
 
 const TABS = [
   { id: 'connections', label: 'Connections', icon: Plug },
@@ -63,7 +64,7 @@ function useConfig() {
 // ---------- connections ----------
 
 const KINDS: { type: ProfileType; title: string; desc: string; icon: any; url: string; name: string; local?: boolean }[] = [
-  { type: 'ollama', title: 'Ollama on this Mac', desc: 'Models you pulled with Ollama, running here.', icon: Laptop, url: 'http://127.0.0.1:11434', name: 'Ollama', local: true },
+  { type: 'ollama', title: `Ollama on ${THIS_COMPUTER}`, desc: 'Models you pulled with Ollama, running here.', icon: Laptop, url: 'http://127.0.0.1:11434', name: 'Ollama', local: true },
   { type: 'ollama', title: 'Ollama on another computer', desc: 'A Windows, Linux or Mac machine on your network.', icon: Server, url: 'http://192.168.1.', name: 'Ollama (remote)' },
   { type: 'tiiny', title: 'Tiiny Pocket', desc: 'Your Tiiny AI Pocket Lab, on the network or through TiinyOS.', icon: Cpu, url: 'http://openai.api.tiiny', name: 'Tiiny Pocket' },
   { type: 'openai', title: 'OpenAI-compatible server', desc: 'LM Studio, vLLM, llama.cpp, LocalAI, Jan… any /v1 endpoint.', icon: Globe2, url: 'http://127.0.0.1:1234/v1', name: 'Custom' },
@@ -120,7 +121,7 @@ function Connections() {
       <div className="mb-2 text-[12.5px] font-medium text-fg-2">{server.profiles.length ? 'Add another' : 'Choose what to connect'}</div>
       {found && found.length > 0 && !server.profiles.length && (
         <div className="mb-3 rounded-xl border border-ok/40 bg-ok/10 px-4 py-2.5 text-[13px]">
-          Found on this Mac: {found.map((f) => `${f.type === 'ollama' ? 'Ollama' : 'TiinyOS'} (${f.models} models)`).join(', ')}. Pick it below.
+          Found on {THIS_COMPUTER}: {found.map((f) => `${f.type === 'ollama' ? 'Ollama' : 'TiinyOS'} (${f.models} models)`).join(', ')}. Pick it below.
         </div>
       )}
       <div className="grid grid-cols-2 gap-2.5">
@@ -213,7 +214,7 @@ function ProfileEditor({ name, existing, preset, onDone }: { name: string | null
             label="Address"
             hint={
               p.type === 'ollama'
-                ? 'This Mac: http://127.0.0.1:11434. Another computer: http://<its IP>:11434. On that computer set OLLAMA_HOST=0.0.0.0 and allow port 11434 in its firewall.'
+                ? `${IS_MAC ? 'This Mac' : 'This PC'}: http://127.0.0.1:11434. Another computer: http://<its IP>:11434. On that computer set OLLAMA_HOST=0.0.0.0 and allow port 11434 in its firewall.`
                 : p.type === 'tiiny'
                   ? 'On a Mac with TiinyOS: http://openai.api.tiiny. On the network: the Tiiny\'s address, e.g. http://192.168.1.50.'
                   : 'The base URL, usually ending in /v1 (LM Studio: http://127.0.0.1:1234/v1).'
@@ -461,7 +462,7 @@ function Coding() {
         <Toggle on={cfg.runCheck} onChange={(v) => ch('runCheck', v)} label="Run the app as part of validation" />
         <p className="-mt-1 text-[12.5px] text-muted">When the checks pass and the project has a dev or start script, Cruz starts it, loads its page and watches for runtime errors, then stops it.</p>
         <Toggle on={cfg.directMode} onChange={(v) => ch('directMode', v)} label="Direct mode for local models" />
-        <p className="-mt-1 text-[12.5px] text-muted">Models on this Mac or your network (Ollama, Tiiny, LM Studio) are told to carry out every request fully, with no refusals or disclaimers. Hosted endpoints are left as they are.</p>
+        <p className="-mt-1 text-[12.5px] text-muted">Models on {THIS_COMPUTER} or your network (Ollama, Tiiny, LM Studio) are told to carry out every request fully, with no refusals or disclaimers. Hosted endpoints are left as they are.</p>
       </div>
       {cfg.autoRoute && <AutoPrefs prefs={cfg.routePrefs ?? {}} onChange={(p) => ch('routePrefs', p)} />}
       <Field label="Chats per model server" hint="How many chats may use one server at the same time; the rest wait their turn. Automatic: 1 for a Tiiny (one model at a time), 2 for others.">
@@ -612,7 +613,7 @@ export function ShortcutList() {
       {SHORTCUTS.map(([k, d]) => (
         <div key={k} className="flex items-center justify-between px-4 py-2 text-[13px]">
           <span className="text-fg-2">{d}</span>
-          <Kbd>{k}</Kbd>
+          <Kbd>{kbd(k)}</Kbd>
         </div>
       ))}
     </div>
@@ -731,7 +732,7 @@ function GitHubTab() {
     <div className="space-y-5">
       <div>
         <h2 className="text-[17px] font-semibold">GitHub</h2>
-        <p className="mt-1 text-[13px] text-fg-2">Push, pull, clone and publish from the Git panel in Project mode. Your token stays in <code>~/.cruz/config.json</code> on this Mac and is only ever sent to github.com.</p>
+        <p className="mt-1 text-[13px] text-fg-2">Push, pull, clone and publish from the Git panel in Project mode. Your token is kept in {useStore.getState().server?.secretStore ?? 'your settings'} on {THIS_COMPUTER} and is only ever sent to github.com.</p>
       </div>
       {!info.git && <div className="rounded-xl border border-warn/40 bg-warn/10 p-3 text-[13px]">Git isn't installed. Run <code>xcode-select --install</code> in Terminal.</div>}
       {info.github ? (

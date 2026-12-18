@@ -13,6 +13,7 @@ import { useStore, siblings } from '../store';
 import type { Block, Conversation, Node } from '../types';
 import { parseSegments } from '../lib/artifacts';
 import type { Artifact } from '../lib/artifacts';
+import { kbd } from '../lib/platform';
 
 type Props = { node: Node; conv: Conversation; live?: { blocks: Block[]; status: string | null } | null; isLast: boolean; onEdit?: (n: Node) => void; versionOf: (key: string) => { version: number; versions: number } };
 
@@ -217,7 +218,7 @@ function AssistantMessage({ node, conv, live, isLast, versionOf }: { node: Node;
       {!streaming && (
         <div className={clsx('mt-2 flex items-center gap-0.5 transition-opacity', isLast ? 'opacity-100' : 'opacity-0 group-hover/msg:opacity-100')}>
           <CopyBtn text={text} />
-          <button title="Regenerate (⌘R)" onClick={regenerate} className="rounded-md p-1.5 text-muted hover:bg-hover hover:text-fg">
+          <button title={`Regenerate (${kbd('⌘R')})`} onClick={regenerate} className="rounded-md p-1.5 text-muted hover:bg-hover hover:text-fg">
             <RefreshCw size={14} />
           </button>
           <BranchNav conv={conv} node={node} />

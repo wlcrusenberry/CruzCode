@@ -1,4 +1,4 @@
-# electron-builder settings: `npx electron-builder --mac dmg zip`
+# electron-builder settings: `npx electron-builder --mac dmg zip` (macOS) or `npx electron-builder --win nsis zip` (Windows)
 appId: __BUNDLE_ID__
 productName: __APP_NAME__
 directories:
@@ -17,3 +17,13 @@ mac:
   # icon: packaging/icon.icns
 dmg:
   title: __APP_NAME__ ${version}
+win:
+  target:
+    - target: nsis
+    - target: zip
+  # icon: packaging/icon.ico
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true

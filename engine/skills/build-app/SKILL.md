@@ -13,7 +13,7 @@ description: Scaffold and build a complete multi-file application or project fro
    features the user asked for. Keep modules small and focused.
 4. **Install and run it**: `npm install` / `pip install -r requirements.txt` (ask first if it downloads a lot), then
    build, run the tests, or start it briefly (background shell) and check its output. Fix every error you see.
-5. **Report**: what was built, how to run it, and what is not done. Offer to package it (the package-dmg skill).
+5. **Report**: what was built, how to run it, and what is not done. Offer to package it (the package-dmg skill on macOS, package-windows on Windows).
 
 Conventions: modern syntax; no network resources at runtime unless the app needs them; sensible defaults; clear
 error messages; accessible HTML (labels, contrast); responsive layout; dark-mode friendly CSS when it's a UI.

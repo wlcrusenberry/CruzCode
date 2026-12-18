@@ -44,14 +44,15 @@ const CHAT_CORE = `You are Cruz, a helpful, knowledgeable and capable AI assista
 - Use Markdown: headings for long answers, lists, tables for comparisons, \`code\` for names. Math in LaTeX: $inline$ and $$display$$.
 - When you're unsure, say so. Never invent facts, citations, APIs or command output.`;
 
-const PACKAGING_HINT = /\b(dmg|installer|package (it|this|the app|as)|packag(e|ing) (the )?app|app bundle|\.app\b|notari[sz]|codesign|electron-builder|pyinstaller|create-dmg)/i;
+const PACKAGING_HINT = /\b(dmg|installer|setup\.exe|msi|nsis|inno setup|package (it|this|the app|as)|packag(e|ing) (the )?app|app bundle|\.app\b|notari[sz]|codesign|electron-builder|pyinstaller|create-dmg)/i;
 
-/** The package-dmg skill, when a message is about packaging (so even small models get the procedure). */
-export function packagingGuide(text: string): string {
+/** The packaging skill for this system, when a message is about packaging (so even small models get the procedure). */
+export function packagingGuide(text: string, platform: string = process.platform): string {
   if (!PACKAGING_HINT.test(text)) return '';
+  const skill = platform === 'win32' ? 'package-windows' : 'package-dmg';
   try {
-    const body = fs.readFileSync(path.join(skillsDir(), 'package-dmg', 'SKILL.md'), 'utf8').replace(/^---[\s\S]*?---\n/, '');
-    return `# Packaging guide (relevant to this request)\nTemplate scripts are in ${path.join(skillsDir(), 'package-dmg', 'templates')}.\n${body}`;
+    const body = fs.readFileSync(path.join(skillsDir(), skill, 'SKILL.md'), 'utf8').replace(/^---[\s\S]*?---\r?\n/, '');
+    return `# Packaging guide (relevant to this request)\nTemplate scripts are in ${path.join(skillsDir(), skill, 'templates')}.\n${body}`;
   } catch {
     return '';
   }

@@ -37,7 +37,8 @@ import { detectChecks, staticChecks, runCheck, failureReport, artifactProblems, 
 import type { CheckResult } from './validate.ts';
 import * as G from './git.ts';
 import { classify, extractText } from './extract.ts';
-import { detect, scaffold } from './packaging.ts';
+import { detect, defaultTarget, scaffold } from './packaging.ts';
+import { scaffoldWindows } from './packaging-win.ts';
 import { uiDir } from './paths.ts';
 import { adoptLoginPath, openWith, zipFolder, IS_MAC } from './platform.ts';
 import { vaultName } from './vault.ts';
@@ -1206,12 +1207,14 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
         }
         case 'GET /api/package/detect': {
           const root = folderOf(url.searchParams.get('conv'));
-          return json(res, 200, { detection: detect(root), folder: root });
+          const target = url.searchParams.get('target') === 'windows' ? 'windows' : url.searchParams.get('target') === 'mac' ? 'mac' : defaultTarget();
+          return json(res, 200, { detection: detect(root, target), folder: root });
         }
         case 'POST /api/package/scaffold': {
           const b = await readBody(req);
           const root = folderOf(String(b.conv));
-          return json(res, 200, scaffold(root, { name: b.name, bundleId: b.bundleId, version: b.version, route: b.route }));
+          const target = b.target === 'windows' || b.target === 'mac' ? b.target : defaultTarget();
+          return json(res, 200, target === 'windows' ? scaffoldWindows(root, { name: b.name, bundleId: b.bundleId, version: b.version }) : scaffold(root, { name: b.name, bundleId: b.bundleId, version: b.version, route: b.route }));
         }
         case 'GET /api/github': {
           return json(res, 200, { github: githubPublic(), ghCli: !!G.ghCliToken(), git: G.gitAvailable() });

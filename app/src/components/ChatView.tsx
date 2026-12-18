@@ -10,6 +10,7 @@ import { Composer } from './Composer';
 import { Menu, Button, CruzMark } from './ui';
 import type { Node, PermissionMode } from '../types';
 import { collectArtifacts } from '../lib/artifacts';
+import { kbd, PACKAGE, FILE_MANAGER, THIS_COMPUTER } from '../lib/platform';
 
 export function useArtifacts() {
   const conv = useStore((s) => s.conv);
@@ -199,7 +200,7 @@ function ChatHeader() {
       )}
       {proj && (
         <>
-          <Button variant="ghost" size="sm" onClick={() => useStore.getState().setModal({ kind: 'package' })} title="Package this project as a Mac app and DMG">
+          <Button variant="ghost" size="sm" onClick={() => useStore.getState().setModal({ kind: 'package' })} title={`Package this project as ${PACKAGE.short}`}>
             <Package size={14} /> <span className={clsx(panel.open && 'hidden 2xl:inline')}>Package</span>
           </Button>
           <Button variant="ghost" size="icon" title="Project files" onClick={() => setPanel({ open: !(panel.open && panel.tab === 'files'), tab: 'files' })} className={clsx(panel.open && panel.tab === 'files' && 'text-accent')}>
@@ -213,7 +214,7 @@ function ChatHeader() {
           </Button>
         </>
       )}
-      <Button variant="ghost" size="icon" title="Artifacts panel (⌘\)" onClick={() => setPanel({ open: !(panel.open && panel.tab === 'artifact'), tab: 'artifact' })} className={clsx(panel.open && panel.tab === 'artifact' && 'text-accent')}>
+      <Button variant="ghost" size="icon" title={`Artifacts panel (${kbd('⌘\\')})`} onClick={() => setPanel({ open: !(panel.open && panel.tab === 'artifact'), tab: 'artifact' })} className={clsx(panel.open && panel.tab === 'artifact' && 'text-accent')}>
         <PanelRight size={16} />
       </Button>
       <Menu
@@ -231,7 +232,7 @@ function ChatHeader() {
           ...(proj && conv.folder
             ? [
                 { divider: true, label: '' },
-                { label: 'Open folder in Finder', icon: <FolderOpen size={14} />, onClick: () => openPath(conv.folder!) },
+                { label: `Open folder in ${FILE_MANAGER}`, icon: <FolderOpen size={14} />, onClick: () => openPath(conv.folder!) },
                 { label: 'Open in Terminal', icon: <Terminal size={14} />, onClick: () => openPath(conv.folder!, 'terminal') },
                 { label: 'Open in VS Code', icon: <Code2 size={14} />, onClick: () => openPath(conv.folder!, 'vscode') },
               ]
@@ -253,13 +254,13 @@ const STARTERS = {
   chat: [
     { icon: LayoutTemplate, text: 'Build a polished landing page for a coffee shop as an HTML artifact' },
     { icon: Sparkles, text: 'Make an interactive React dashboard with charts for monthly expenses' },
-    { icon: Boxes, text: 'Create a complete Pomodoro timer app as a project, with a README and a script to package it as a DMG' },
+    { icon: Boxes, text: `Create a complete Pomodoro timer app as a project, with a README and a script to package it as ${PACKAGE.short}` },
     { icon: FileCode2, text: 'Explain how async/await works in JavaScript, with examples' },
   ],
   project: [
     { icon: Boxes, text: 'Scaffold a React + Vite + TypeScript to-do app here, install it, and make sure it builds' },
     { icon: Bug, text: 'Look around this project, run its tests, and fix anything that fails' },
-    { icon: Package, text: 'Package this project as a macOS app and DMG installer' },
+    { icon: Package, text: `Package this project as ${PACKAGE.short}` },
     { icon: FileCode2, text: 'Explain how this codebase is organized' },
   ],
 };
@@ -330,7 +331,7 @@ function ConnectPrompt() {
   return (
     <div className="rounded-2xl border border-line bg-card p-6 text-center shadow-pop">
       <div className="text-[17px] font-semibold">Connect your model to start</div>
-      <p className="mx-auto mt-2 max-w-md text-[13.5px] text-fg-2">Cruz runs entirely on models you host: Ollama on this Mac or another computer, a Tiiny Pocket, or any OpenAI-compatible server. Nothing is sent anywhere else.</p>
+      <p className="mx-auto mt-2 max-w-md text-[13.5px] text-fg-2">Cruz runs entirely on models you host: Ollama on {THIS_COMPUTER} or another computer, a Tiiny Pocket, or any OpenAI-compatible server. Nothing is sent anywhere else.</p>
       <Button variant="primary" className="mt-5" onClick={() => useStore.getState().setModal({ kind: 'settings', tab: 'connections' })}>
         Connect a model
       </Button>

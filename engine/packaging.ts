@@ -1,5 +1,6 @@
-// The "Package as DMG" feature: recognise what kind of project a folder holds, and copy the right packaging
-// scripts into it (packaging/build-dmg.sh plus helpers). The agent then runs and repairs them.
+// The "Package as App" feature: recognise what kind of project a folder holds, and copy the right packaging scripts
+// into it. macOS (here): packaging/build-dmg.sh plus helpers, a .app in a .dmg. Windows: packaging-win.ts.
+// The agent then runs and repairs them.
 import fs from 'node:fs';
 import path from 'node:path';
 import { skillsDir } from './paths.ts';
@@ -17,7 +18,13 @@ export type Detection = {
   route: string;
   hasPackaging: boolean;
   needs: string[];
+  /** What it packages for: the system Cruz runs on. */
+  target: Target;
+  /** False when this kind of project can't be packaged for the target (a Swift app on Windows). */
+  supported: boolean;
 };
+export type Target = 'mac' | 'windows';
+export const defaultTarget = (): Target => (process.platform === 'win32' ? 'windows' : 'mac');
 
 const LABEL: Record<Kind, string> = {
   'static-web': 'Static web app',
@@ -44,7 +51,7 @@ const readJson = (f: string) => {
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 30) || 'app';
 const titleCase = (s: string) => s.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()).trim();
 
-export function detect(root: string): Detection {
+export function detect(root: string, target: Target = defaultTarget()): Detection {
   const has = (p: string) => fs.existsSync(path.join(root, p));
   const files = (() => {
     try {
@@ -91,11 +98,15 @@ export function detect(root: string): Detection {
   const pv = py.match(/^version\s*=\s*"([^"]+)"/m)?.[1];
   if (pv) version = pv;
 
-  if (['static-web', 'web-build', 'swiftpm'].includes(kind)) needs.push('Xcode Command Line Tools (swiftc): xcode-select --install');
-  if (kind === 'web-build' || kind === 'electron' || kind === 'tauri' || kind === 'node-cli') needs.push('Node.js and npm');
-  if (kind === 'electron') needs.push('electron and electron-builder (npm, downloaded on first build)');
-  if (kind === 'tauri') needs.push('Rust (rustup) and the Tauri CLI');
+  const win = target === 'windows';
+  if (!win && ['static-web', 'web-build', 'swiftpm'].includes(kind)) needs.push('Xcode Command Line Tools (swiftc): xcode-select --install');
+  if (kind === 'web-build' || kind === 'electron' || kind === 'tauri' || kind === 'node-cli' || (win && kind === 'static-web')) needs.push('Node.js and npm');
+  if (kind === 'electron' || (win && (kind === 'static-web' || kind === 'web-build'))) needs.push('electron and electron-builder (npm, downloaded on first build)');
+  if (kind === 'tauri') needs.push(win ? 'Rust (rustup), the Tauri CLI and the Visual Studio C++ build tools' : 'Rust (rustup) and the Tauri CLI');
   if (kind === 'python') needs.push('Python 3 and PyInstaller (pip, downloaded on first build)');
+  if (win && kind === 'python') needs.push('Inno Setup for a setup.exe (winget install JRSoftware.InnoSetup); without it you get a .zip');
+  if (win && kind === 'go') needs.push('Go');
+  if (win && kind === 'rust') needs.push('Rust (rustup)');
 
   const route: Record<Kind, string> = {
     'static-web': 'Native window (WKWebView) around the web files → .app → .dmg. No downloads.',
@@ -112,12 +123,28 @@ export function detect(root: string): Detection {
     unknown: 'Cruz will inspect the project and choose a route',
   };
 
-  return { kind, label: LABEL[kind], name, version, bundleId: `com.${slug(process.env.USER ?? 'me')}.${slug(name)}`, webDir, route: route[kind], hasPackaging: has('packaging/build-dmg.sh'), needs };
+  const winRoute: Record<Kind, string> = {
+    'static-web': 'Electron around the web files → setup.exe and .zip',
+    'web-build': `npm run build → Electron around ${webDir}/ → setup.exe and .zip`,
+    electron: 'electron-builder → setup.exe (NSIS) and .zip',
+    tauri: 'tauri build --bundles nsis → setup.exe',
+    python: 'PyInstaller → app folder → setup.exe (Inno Setup) or .zip',
+    swiftpm: 'Swift apps can only be packaged on a Mac',
+    xcode: 'Xcode projects can only be packaged on a Mac',
+    'node-cli': 'npm pack → a .tgz to install with npm install -g (a command-line tool needs no installer)',
+    go: 'go build → .exe → .zip',
+    rust: 'cargo build --release → .exe → .zip',
+    'app-bundle': 'A macOS .app can only be packaged on a Mac',
+    unknown: 'Cruz will inspect the project and choose a route',
+  };
+  const supported = !(win && (kind === 'swiftpm' || kind === 'xcode' || kind === 'app-bundle'));
+  const user = process.env.USER ?? process.env.USERNAME ?? 'me';
+  return { kind, label: LABEL[kind], name, version, bundleId: `com.${slug(user)}.${slug(name)}`, webDir, route: (win ? winRoute : route)[kind], hasPackaging: has(win ? 'packaging/build-installer.ps1' : 'packaging/build-dmg.sh'), needs, target, supported };
 }
 
 /** Copy the packaging scripts into <root>/packaging and write build-dmg.sh for the detected route. */
 export function scaffold(root: string, o: { name?: string; bundleId?: string; version?: string; route?: 'webview' | 'electron' } = {}): { files: string[]; command: string; detection: Detection } {
-  const d = detect(root);
+  const d = detect(root, 'mac');
   const name = (o.name || d.name).replace(/["$`\\]/g, '');
   const bundleId = (o.bundleId || d.bundleId).replace(/[^\w.-]/g, '');
   const version = (o.version || d.version).replace(/[^\w.-]/g, '');
@@ -200,9 +227,14 @@ packaging/make-dmg.sh "build/$APP_NAME.app" "$APP_NAME" "$VERSION" dist
   fs.chmodSync(script, 0o755);
   written.push('packaging/build-dmg.sh');
 
+  ignoreBuildOutput(root);
+  return { files: written, command: 'packaging/build-dmg.sh', detection: d };
+}
+
+/** Keep build output out of git. */
+export function ignoreBuildOutput(root: string) {
   const gi = path.join(root, '.gitignore');
   const cur = fs.existsSync(gi) ? fs.readFileSync(gi, 'utf8') : '';
-  const add = ['build/', 'dist/', 'dist-desktop/', '.venv-build/'].filter((l) => !cur.split('\n').includes(l));
+  const add = ['build/', 'dist/', 'dist-desktop/', '.venv-build/'].filter((l) => !cur.split(/\r?\n/).includes(l));
   if (add.length) fs.writeFileSync(gi, cur + (cur && !cur.endsWith('\n') ? '\n' : '') + add.join('\n') + '\n');
-  return { files: written, command: 'packaging/build-dmg.sh', detection: d };
 }
