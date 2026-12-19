@@ -72,13 +72,18 @@ export type TeamConfig = {
   worker?: string;
 };
 
+/** A phone or tablet paired with Cruz (engine/devices.ts). Only a hash of its key is kept. */
+export type PairedDevice = { id: string; name: string; hash: string; created: number; lastSeen?: number };
+
 export type DevicesConfig = {
   /** Let phones and tablets on your network use Cruz (off by default). */
   enabled?: boolean;
   /** The port they connect to (default 47830). */
   port?: number;
-  /** Their own key, separate from the app's; a new one signs every device out. */
-  token?: string;
+  /** Accept devices only over Tailscale, which encrypts the connection. */
+  tailscaleOnly?: boolean;
+  /** Paired devices, each with its own key. */
+  devices?: PairedDevice[];
 };
 
 export type Config = {

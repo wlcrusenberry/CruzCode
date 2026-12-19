@@ -193,13 +193,16 @@ test('skills, backgrounds and team settings over the API', async () => {
   }
 });
 
-test('phones and tablets: off by default; their own key; IP or .local host only; desktop-only endpoints refused', async () => {
-  const { startGuiServer, deviceHostOk, localHostName } = await import('../engine/server.ts');
+test('phones and tablets: off by default; pair with a one-time code; each device has its own revocable key', async () => {
+  const { startGuiServer } = await import('../engine/server.ts');
+  const { deviceHostOk, localHostName, deviceName, isTailscale } = await import('../engine/devices.ts');
   assert.ok(deviceHostOk('192.168.1.20:47830', 47830));
   assert.ok(deviceHostOk(`${localHostName()}.local:47830`, 47830));
   assert.ok(!deviceHostOk('evil.example.com:47830', 47830), 'DNS rebinding');
   assert.ok(!deviceHostOk('192.168.1.20:9999', 47830));
   assert.ok(!deviceHostOk(undefined, 47830));
+  assert.equal(deviceName('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1'), 'iPhone · Safari');
+  assert.ok(isTailscale('100.101.102.103') && isTailscale('::ffff:100.64.0.1') && !isTailscale('100.128.0.1') && !isTailscale('192.168.1.2'));
 
   const out = process.stdout.write;
   process.stdout.write = (() => true) as any;
@@ -210,27 +213,62 @@ test('phones and tablets: off by default; their own key; IP or .local host only;
     const r = await fetch(base + p, { method: body ? 'POST' : 'GET', headers: { 'x-cruz-token': 'test-token', 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
     return { status: r.status, json: (await r.json()) as any };
   };
+  const port = 47000 + Math.floor(Math.random() * 800);
+  type R = { status: number; cookie?: string; location?: string; body: string };
+  const dev = (p: string, o: { cookie?: string; host?: string; method?: string; header?: boolean; body?: string } = {}) =>
+    new Promise<R>((resolve) => {
+      const r = http.request(
+        { host: '127.0.0.1', port, path: p, method: o.method ?? 'GET', headers: { host: o.host ?? `127.0.0.1:${port}`, ...(o.cookie ? { cookie: o.cookie } : {}), ...(o.header ? { 'x-cruz-client': '1' } : {}), 'content-type': o.body ? 'application/x-www-form-urlencoded' : 'application/json' } },
+        (res) => {
+          let body = '';
+          res.on('data', (d) => (body += d));
+          res.on('end', () => resolve({ status: res.statusCode!, cookie: String(res.headers['set-cookie']?.[0] ?? '').split(';')[0] || undefined, location: res.headers.location, body }));
+        },
+      );
+      if (o.method === 'POST') r.end(o.body ?? '{}');
+      else r.end();
+    });
   try {
     assert.equal((await call('/api/devices')).json.running, false);
-    const port = 47000 + Math.floor(Math.random() * 800);
+    assert.equal((await call('/api/devices/pair', {})).status, 400, 'no pairing while off');
     const on = (await call('/api/devices', { enabled: true, port })).json;
     assert.equal(on.running, true, on.error);
-    const key = new URL(on.urls.at(-1)).searchParams.get('token')!;
-    assert.ok(key && key !== 'test-token', 'its own key');
-    const dev = (p: string, k: string, host?: string) => {
-      return new Promise<number>((resolve) =>
-        http.get({ host: '127.0.0.1', port, path: p, headers: { 'x-cruz-token': k, host: host ?? `127.0.0.1:${port}` } }, (r: any) => (r.resume(), resolve(r.statusCode))),
-      );
-    };
-    assert.equal(await dev('/api/state', key), 200);
-    assert.equal(await dev('/api/state', 'test-token'), 401, "the app's key doesn't work from a phone");
-    assert.equal(await dev('/api/state', key, `rebind.example:${port}`), 403);
-    assert.equal(await dev('/api/devices', key), 403, 'a phone cannot change device access');
-    // a new key signs devices out
-    const rotated = (await call('/api/devices', { rotate: true })).json;
-    assert.equal(await dev('/api/state', key), 401);
-    assert.equal(await dev('/api/state', new URL(rotated.urls.at(-1)).searchParams.get('token')!), 200);
-    const off = (await call('/api/devices', { enabled: false })).json;
+    assert.equal(on.pair, null, 'no code until asked');
+    // not paired: a page telling you how, and no API
+    assert.equal((await dev('/')).status, 401);
+    assert.equal((await dev('/api/state')).status, 401);
+    // pair: the link carries a one-time code, never a key
+    const pair = (await call('/api/devices/pair', {})).json.pair;
+    const link = new URL(pair.urls[0].url);
+    assert.ok(pair.expires > Date.now() && link.pathname === '/pair' && !link.search.includes('token'));
+    // opening the link (or a link preview fetching it) only shows a button; it doesn't use the code
+    const shown = await dev(link.pathname + link.search);
+    assert.equal(shown.status, 200);
+    assert.match(shown.body, /Pair this device/);
+    assert.equal(shown.cookie, undefined);
+    assert.equal((await dev(link.pathname + link.search)).status, 200, 'still valid after being looked at');
+    const paired = await dev('/pair', { method: 'POST', body: `c=${link.searchParams.get('c')}` });
+    assert.equal(paired.status, 303);
+    assert.match(paired.cookie ?? '', /^cruz_device=/);
+    assert.equal((await dev('/pair', { method: 'POST', body: `c=${link.searchParams.get('c')}` })).status, 401, 'a code works once');
+    assert.equal((await dev(link.pathname + link.search)).status, 401);
+    const cookie = paired.cookie!;
+    assert.equal((await dev('/api/state', { cookie })).status, 200);
+    assert.equal((await dev('/api/state', { cookie, host: `rebind.example:${port}` })).status, 403);
+    assert.equal((await dev('/api/devices', { cookie })).status, 403, 'a phone cannot change device access');
+    assert.equal((await dev('/api/conversations/x/update', { cookie, method: 'POST' })).status, 403, 'writes need the page header');
+    assert.notEqual((await dev('/api/conversations/x/update', { cookie, method: 'POST', header: true })).status, 403);
+    // the key is stored only as a hash
+    const listed = (await call('/api/devices')).json.devices;
+    assert.equal(listed.length, 1);
+    assert.ok(!JSON.stringify(listed).includes(cookie.split('=')[1]));
+    // remove it: signed out at once
+    await call('/api/devices/remove', { id: listed[0].id });
+    assert.equal((await dev('/api/state', { cookie })).status, 401);
+    // Tailscale only: a Wi-Fi connection (here, loopback) is refused
+    await call('/api/devices', { tailscaleOnly: true });
+    assert.equal((await dev('/')).status, 403);
+    const off = (await call('/api/devices', { enabled: false, tailscaleOnly: false })).json;
     assert.equal(off.running, false);
     assert.equal((await call('/api/devices', { port: 80 })).status, 400);
   } finally {
@@ -245,16 +283,21 @@ test('the app keeps the same port each launch, and moves aside when it is taken'
   const prevPort = process.env.CRUZ_GUI_PORT;
   delete process.env.CRUZ_GUI_PORT;
   process.env.CRUZ_GUI_APP = '1';
+  const fixed = 48000 + Math.floor(Math.random() * 900); // the real app's 47317 may be in use by an installed Cruz
+  process.env.CRUZ_APP_PORT = String(fixed);
+  const open: { close: () => void }[] = [];
   try {
     const a = await startGuiServer({});
+    open.push(a);
     const b = await startGuiServer({}); // a second one finds the port taken
-    assert.equal(a.port, 47317);
-    assert.notEqual(b.port, 47317);
+    open.push(b);
+    assert.equal(a.port, fixed);
+    assert.notEqual(b.port, fixed);
     assert.ok(b.port > 0);
-    a.close();
-    b.close();
   } finally {
+    for (const s of open) s.close();
     delete process.env.CRUZ_GUI_APP;
+    delete process.env.CRUZ_APP_PORT;
     if (prevPort !== undefined) process.env.CRUZ_GUI_PORT = prevPort;
     process.stdout.write = out;
   }

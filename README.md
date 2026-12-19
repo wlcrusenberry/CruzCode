@@ -15,9 +15,11 @@ endpoints or keys; `npm run check` verifies that on every build.
 
 ## Install
 
-**Mac:** open `dist/Cruz-<version>-aarch64.dmg`, drag **Cruz** to Applications, and open it. The
-build is ad-hoc signed, so the first time: right-click Cruz → **Open** → **Open** (or System
-Settings → Privacy & Security → *Open Anyway*).
+**Mac:** open `dist/Cruz-<version>-aarch64.dmg`, drag **Cruz** to Applications, and open it. Unless
+the build was signed with a Developer ID and notarized (see [SIGNING.md](SIGNING.md)), macOS blocks
+it the first time with *"Cruz" Not Opened*. Click **Done**, then open **System Settings → Privacy &
+Security**, scroll down and click **Open Anyway** next to Cruz, and confirm. (Right-click → Open no
+longer skips this on macOS 15 and later.) You only do this once per version.
 
 **Windows (10/11, x64):** run `dist/Cruz-<version>-x64-setup.exe`. It installs for the current user
 (no administrator rights needed) and adds Cruz to the Start menu. The installer is not code-signed,
@@ -105,6 +107,7 @@ fix (Ollama not running, a wrong address, a missing API key, a firewall).
 | **Several chats at once** | Start a reply in one chat and switch to another: each keeps running, with a spinner in the sidebar. A Tiiny takes one chat at a time (the others wait their turn); other servers take two. Change it in Settings → Coding → Chats per model server. Stop (⌘. or Esc) stops the chat you are looking at. |
 | **Never lose a reply** | Replies are saved while they stream. If Cruz or the computer closes mid-reply, the partial reply is there next time with a **Continue** button. |
 | **Code mode** | Switch the message box to **Code** and choose a folder. Cruz then works like a coding agent: it reads, searches, writes and edits files (diffs shown inline), runs shell commands, installs dependencies, runs tests and builds, keeps a to-do list, and can plan first. The **Files** tab browses the folder; **Preview** shows its HTML pages and reloads as files change. Permission modes: **Ask** (approve edits and commands), **Auto-edit**, **Plan** (read only until you approve a plan) and **Full auto**. |
+| **Model check for Code mode** | Coding needs a model that handles tools reliably. When the chosen model is likely too small (under about 7B parameters, or it scored under 50% on Cruz's own benchmark), Code mode says so above the message box and links to **Test it** in Settings → Benchmark. A good benchmark score overrides the size guess. **Use it anyway** hides the note for that model. |
 | **Instructions** | Settings → Instructions: what Cruz should know about you, custom instructions for every chat, and an optional full replacement for the built-in system prompt. |
 | **History & export** | Everything is saved locally. Search all chats (⌘K), star, rename, move to a project, export a chat as Markdown or JSON, or export everything as a .zip (Settings → Data). |
 | **Web** | The globe button lets a chat search the web (DuckDuckGo or your own SearXNG) and read pages. Off by default in chat. |
@@ -115,7 +118,7 @@ fix (Ollama not running, a wrong address, a missing API key, a firewall).
 | **Recommended skills** | Cruz learns what you ask it for, on this computer only, and suggests skills that fit: ready-made ones from its catalog (data analysis, tests, Git, SQL, Docker…) and new ones it drafts from requests you repeat. Settings → Skills → Recommended: add one, say **Not interested**, turn learning off, or **Forget my activity**. A suggestion shows at most once a day. |
 | **Tour and Help** | A short guided tour with tooltips runs the first time Cruz opens. Run it again from Settings → **Help** (or the Help menu → Take the Tour), which also has answers to common questions, the shortcuts and diagnostics. |
 | **Dark mode** | Cruz always uses its dark theme. |
-| **Computer, tablet or phone** | The layout adapts to the screen by itself: on a phone the sidebar becomes a slide-over menu, panels and Settings fill the screen, and controls are sized for fingers; on a tablet in portrait the sidebar slides over, too. Rotate or resize and it adjusts. To use Cruz from your phone or tablet, Settings → **Phone & tablet** → turn on, then scan the QR code (same Wi-Fi, or Tailscale). Devices get their own key, which **Replace key** changes to sign them all out; they can't change device access or reach the update feed. Off by default. |
+| **Computer, tablet or phone** | The layout adapts to the screen by itself: on a phone the sidebar becomes a slide-over menu, panels and Settings fill the screen, and controls are sized for fingers; on a tablet in portrait the sidebar slides over, too. Rotate or resize and it adjusts. To use Cruz from your phone or tablet: Settings → **Phone & tablet** → turn on → **Pair a device**, scan the QR code and tap **Pair this device**. The code works once, for 10 minutes; each device then has its own key, kept in its browser where page scripts can't read it (Cruz stores only a hash), and you can **Remove** any device to sign it out at once. Over Wi-Fi the connection isn't encrypted, so on shared networks use Tailscale and turn on **Only over Tailscale**. Devices can't change device access or reach the update feed. Off by default. |
 
 ### Auto: the best model for each task
 
@@ -360,6 +363,12 @@ Windows installer carries `Cruz.exe`, the engine, the interface and the skills. 
 - `dist/Cruz-<version>-x64-setup.exe`
 - `dist/updates/<version>/` and `dist/updates/latest.json`: the signed update bundles and the feed,
   when the update key exists (`~/.cruz-release/updater.key`; see [SIGNING.md](SIGNING.md))
+
+**Testing on real Windows.** The Mac can build the Windows installer but can't run it. Push the project to
+GitHub and the **Windows** workflow (`.github/workflows/windows.yml`) runs on a real Windows machine: the
+checks and tests, the Windows engine (it must start and answer), then it installs the built `setup.exe`
+silently, opens Cruz, and checks that it stays up with its engine listening. The installer it built is
+attached to the run. Run it by hand from the repository's Actions tab, too.
 
 On an Intel Mac the same command builds an Intel Mac version.
 

@@ -1,0 +1,92 @@
+# Builds Cruz on a real Windows machine and checks that it runs there: the tests, the engine, and the installed app.
+# Cruz's own releases cross-build the Windows installer on a Mac, where it can't be launched; this is the test that
+# it actually works on Windows. Runs on every push to main and by hand (Actions → Windows → Run workflow).
+name: Windows
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install
+        run: npm ci
+
+      - name: No Anthropic endpoints, and type checks
+        run: npm run check
+
+      - name: Engine tests
+        run: npm test
+
+      - name: Interface tests
+        run: npm run test:ui
+
+      - name: Build the interface and icons
+        run: npx vite build && node scripts/icons.mjs
+
+      - name: Build the Windows engine
+        run: node scripts/build-engine.mjs --target x86_64-pc-windows-msvc --node-exe "$(command -v node).exe" || node scripts/build-engine.mjs --target x86_64-pc-windows-msvc --node-exe "$(command -v node)"
+
+      - name: The engine starts and answers on Windows
+        run: |
+          set -e
+          ENGINE=src-tauri/binaries/cruz-engine-x86_64-pc-windows-msvc.exe
+          export CRUZ_DATA="$RUNNER_TEMP/data" CRUZ_HOME="$RUNNER_TEMP/home" CRUZ_GUI_TOKEN=ci CRUZ_RESOURCES="$PWD"
+          "$ENGINE" --gui-server > engine.log 2>&1 &
+          for i in $(seq 1 60); do
+            URL=$(grep -o 'http://127.0.0.1:[0-9]*' engine.log | head -1 || true)
+            [ -n "$URL" ] && break
+            sleep 1
+          done
+          cat engine.log
+          [ -n "$URL" ] || { echo "The engine never printed its address"; exit 1; }
+          curl -fsS -H 'x-cruz-token: ci' "$URL/api/state" | head -c 300
+          echo
+          kill %1 || true
+
+      - name: Build the installer
+        run: npx tauri build --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":false}}'
+
+      - name: Install it and open Cruz
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe | Select-Object -First 1
+          Write-Host "Installing $($setup.Name)"
+          Start-Process $setup.FullName -ArgumentList '/S' -Wait
+          $exe = Join-Path $env:LOCALAPPDATA 'Cruz\Cruz.exe'
+          if (-not (Test-Path $exe)) { $exe = (Get-ChildItem -Path $env:LOCALAPPDATA -Recurse -Filter Cruz.exe -ErrorAction SilentlyContinue | Select-Object -First 1).FullName }
+          if (-not $exe) { throw 'Cruz.exe was not installed' }
+          Write-Host "Starting $exe"
+          $app = Start-Process $exe -PassThru
+          Start-Sleep -Seconds 20
+          if ($app.HasExited) { throw "Cruz exited right away (code $($app.ExitCode))" }
+          $engine = Get-Process cruz-engine -ErrorAction SilentlyContinue
+          if (-not $engine) { throw 'Cruz is open but its engine is not running' }
+          $listening = Get-NetTCPConnection -State Listen -LocalPort 47317 -ErrorAction SilentlyContinue
+          if (-not $listening) { throw 'The engine is not listening on 127.0.0.1:47317' }
+          Write-Host 'Cruz is running on Windows, with its engine answering.'
+          Stop-Process -Id $app.Id -Force
+          $engine | Stop-Process -Force -ErrorAction SilentlyContinue
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cruz-windows-installer
+          path: src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: ignore

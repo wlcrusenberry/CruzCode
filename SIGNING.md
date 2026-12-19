@@ -25,19 +25,31 @@ public key is built into the app (`src-tauri/tauri.conf.json` → `plugins.updat
 
 ## macOS: Developer ID and notarization
 
-You need an Apple Developer account and a "Developer ID Application" certificate in your keychain.
+Without this, every Mac except the one that built Cruz blocks it on first launch (*"Cruz" Not Opened*), and
+people have to allow it in System Settings → Privacy & Security. With it, Cruz opens like any app.
+
+One-time setup (needs an [Apple Developer](https://developer.apple.com/programs/) membership, $99/year):
+
+1. In Xcode → Settings → Accounts, add your Apple ID, then **Manage Certificates… → + → Developer ID
+   Application**. The certificate goes into your login keychain.
+2. Make an app-specific password at [account.apple.com](https://account.apple.com) → Sign-In and Security, and
+   save it for notarization (your Team ID is under Membership on developer.apple.com):
 
 ```bash
-export APPLE_SIGNING_IDENTITY="Developer ID Application: Your Name (TEAMID)"
-# notarize with an app-specific password…
-export APPLE_ID="you@example.com" APPLE_PASSWORD="app-specific-password" APPLE_TEAM_ID="TEAMID"
-# …or with an App Store Connect API key
-export APPLE_API_ISSUER="…" APPLE_API_KEY="KEYID" APPLE_API_KEY_PATH="/path/AuthKey_KEYID.p8"
-node scripts/release.mjs
+xcrun notarytool store-credentials cruz-notary --apple-id "you@example.com" --team-id "TEAMID"
 ```
 
-The release checks the result with `spctl`. Without `APPLE_SIGNING_IDENTITY` the app is ad-hoc signed, and on
-other Macs people right-click → Open the first time.
+That's all: `node scripts/release.mjs` finds the certificate and the `cruz-notary` profile by itself, signs,
+notarizes, staples the ticket to the app and the DMG, and fails the release if Gatekeeper would still refuse it.
+
+Other ways to give the same details (they take precedence):
+
+```bash
+export APPLE_SIGNING_IDENTITY="Developer ID Application: Your Name (TEAMID)"   # a specific certificate
+export CRUZ_NOTARY_PROFILE="my-profile"                                          # another notarytool profile
+export APPLE_ID="you@example.com" APPLE_PASSWORD="app-specific-password" APPLE_TEAM_ID="TEAMID"   # or
+export APPLE_API_ISSUER="…" APPLE_API_KEY="KEYID" APPLE_API_KEY_PATH="/path/AuthKey_KEYID.p8"
+```
 
 ## Windows: Authenticode
 

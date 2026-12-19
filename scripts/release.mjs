@@ -86,8 +86,18 @@ if (!updaterKey) {
 }
 const winSign = process.env.CRUZ_WIN_SIGN_COMMAND;
 const tauriArgs = (extra) => [...extra, ...(Object.keys(configOverride).length ? ['--config', JSON.stringify(configOverride)] : [])];
-const appleId = process.env.APPLE_SIGNING_IDENTITY;
-console.log(`  macOS signing: ${appleId ? `${appleId}${process.env.APPLE_ID || process.env.APPLE_API_KEY ? ' + notarization' : ' (not notarized: no APPLE_ID/APPLE_API_KEY)'}` : 'ad hoc (no APPLE_SIGNING_IDENTITY)'}`);
+// A "Developer ID Application" certificate in the login keychain is used by itself; APPLE_SIGNING_IDENTITY overrides.
+const findDeveloperId = () => {
+  const r = spawnSync('security', ['find-identity', '-v', '-p', 'codesigning'], { encoding: 'utf8' });
+  return r.stdout?.match(/"(Developer ID Application: [^"]+)"/)?.[1];
+};
+const appleId = process.env.APPLE_SIGNING_IDENTITY || (process.platform === 'darwin' ? findDeveloperId() : undefined);
+if (appleId) process.env.APPLE_SIGNING_IDENTITY = appleId;
+// Notarize with Tauri's variables, or afterwards with a notarytool profile saved in the keychain
+// (xcrun notarytool store-credentials cruz-notary --apple-id … --team-id …), named by CRUZ_NOTARY_PROFILE.
+const notaryProfile = process.env.CRUZ_NOTARY_PROFILE || (appleId && spawnSync('xcrun', ['notarytool', 'history', '--keychain-profile', 'cruz-notary'], { encoding: 'utf8' }).status === 0 ? 'cruz-notary' : '');
+const notarizing = !!(appleId && (process.env.APPLE_ID || process.env.APPLE_API_KEY || notaryProfile));
+console.log(`  macOS signing: ${appleId ? `${appleId}${notarizing ? ' + notarization' : ' (NOT notarized: other Macs will still block it; see SIGNING.md)'}` : 'ad hoc: other Macs will block it until opened via Privacy & Security (no Developer ID certificate; see SIGNING.md)'}`);
 console.log(`  Windows signing: ${winSign ? 'CRUZ_WIN_SIGN_COMMAND' : 'unsigned (no CRUZ_WIN_SIGN_COMMAND)'}`);
 const updates = { platforms: {} };
 /** Copy one platform's update bundle and signature into dist/updates/<dir>/ and note it for latest.json. */
@@ -226,10 +236,22 @@ if (MAC) {
   if (ver.status !== 0) fail(`The DMG does not verify: ${ver.stderr}`);
   console.log('  ✓ app contents, version, signature and DMG checksum');
   fs.mkdirSync(DIST, { recursive: true });
+  if (appleId && notaryProfile && !process.env.APPLE_ID && !process.env.APPLE_API_KEY) {
+    // Tauri didn't notarize (no APPLE_ID/API key): send the DMG with the saved profile, then staple the ticket
+    console.log(`  … notarizing ${dmg} with the "${notaryProfile}" profile (a few minutes)`);
+    const n = spawnSync('xcrun', ['notarytool', 'submit', path.join(dmgDir, dmg), '--keychain-profile', notaryProfile, '--wait'], { encoding: 'utf8' });
+    if (n.status !== 0 || !/status: Accepted/i.test(n.stdout)) fail(`Notarization failed:\n${n.stdout}${n.stderr}`);
+    for (const t of [app, path.join(dmgDir, dmg)]) {
+      const st = spawnSync('xcrun', ['stapler', 'staple', t], { encoding: 'utf8' });
+      if (st.status !== 0) fail(`Couldn't staple the notarization ticket to ${t}: ${st.stderr || st.stdout}`);
+    }
+  }
   if (appleId) {
     const gk = spawnSync('spctl', ['--assess', '--type', 'execute', '-vv', app], { encoding: 'utf8' });
-    console.log(gk.status === 0 ? '  ✓ Gatekeeper accepts Cruz.app' : `  ! Gatekeeper: ${(gk.stderr || gk.stdout).trim()}`);
-  }
+    if (gk.status === 0) console.log('  ✓ Gatekeeper accepts Cruz.app: it opens on any Mac without warnings');
+    else if (notarizing) fail(`Gatekeeper rejects the signed, notarized Cruz.app: ${(gk.stderr || gk.stdout).trim()}`);
+    else console.log(`  ! Signed but not notarized: Gatekeeper says ${(gk.stderr || gk.stdout).trim()}`);
+  } else console.log('  ! Ad-hoc signed: on other Macs, open it once via System Settings → Privacy & Security → Open Anyway');
   const out = freeName(dmgName(VERSION));
   fs.copyFileSync(path.join(dmgDir, dmg), out, fs.constants.COPYFILE_EXCL);
   outputs.push(out);

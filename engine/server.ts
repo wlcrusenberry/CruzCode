@@ -16,6 +16,7 @@ import type { Config, Profile } from './config.ts';
 import { Provider, friendly } from './provider.ts';
 import type { ContentPart, ModelInfo } from './provider.ts';
 import { Agent } from './agent.ts';
+import { deviceAccess } from './devices.ts';
 import { Permissions } from './permissions.ts';
 import { builtinTools } from './tools/index.ts';
 import { WebFetch, WebSearch } from './tools/web.ts';
@@ -102,43 +103,8 @@ async function pickSavePath(defaultName: string): Promise<string | null> {
 
 // ---------- the server ----------
 
-/** This computer's addresses on your networks (Wi-Fi, Ethernet, Tailscale), private ranges only. */
-export function lanAddresses(): string[] {
-  const out: string[] = [];
-  for (const list of Object.values(os.networkInterfaces()))
-    for (const a of list ?? []) {
-      if (a.internal || a.family !== 'IPv4') continue;
-      if (/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(a.address)) out.push(a.address);
-    }
-  return [...new Set(out)];
-}
-
-/** This computer's name on the local network (Bonjour/mDNS), e.g. "Warrens-MacBook-Pro" for Warrens-MacBook-Pro.local. */
-let localName: string | null = null;
-export function localHostName(): string {
-  if (localName !== null) return localName;
-  let n = '';
-  if (process.platform === 'darwin') {
-    try {
-      n = spawnSync('scutil', ['--get', 'LocalHostName'], { encoding: 'utf8', timeout: 3000 }).stdout?.trim() ?? '';
-    } catch {}
-  }
-  return (localName = (n || os.hostname()).replace(/\.local$/i, ''));
-}
-
-/** A phone may address Cruz by an IP address or this computer's .local name, on the devices port, and nothing else. */
-export function deviceHostOk(host: string | undefined, port: number): boolean {
-  if (!host || !port) return false;
-  const m = host.toLowerCase().match(/^(\[[0-9a-f:.]+\]|[^:]+)(?::(\d+))?$/);
-  if (!m || Number(m[2] ?? 80) !== port) return false;
-  const h = m[1];
-  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(h)) return true;
-  if (h.startsWith('[')) return true;
-  return h === `${localHostName().toLowerCase()}.local`;
-}
-
 /** The app's own port, the same at every launch. */
-const APP_PORT = 47317;
+const appPort = () => Number(process.env.CRUZ_APP_PORT) || 47317;
 
 const BG_TYPES: Record<string, string> = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif' };
 const bgDir = () => path.join(store.DATA_DIR, 'backgrounds');
@@ -317,7 +283,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     const safe = structuredClone(g) as any;
     for (const p of Object.values(safe.profiles ?? {}) as any[]) if (p.apiKey) p.apiKey = '••••';
     if (safe.github?.token) safe.github.token = '••••';
-    if (safe.devices?.token) safe.devices.token = '••••';
+    if (safe.devices?.devices) safe.devices.devices = safe.devices.devices.map((d: any) => ({ ...d, hash: '••••' }));
     const conns = [...conn.entries()].map(([n, s]) => `  ${n}: ${s.ok ? 'connected' : `not connected (${s.error || 'unchecked'})`} · ${s.baseUrl} · ${s.models.length} models`);
     return redact(
       [
@@ -1073,49 +1039,17 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
   };
   const server = http.createServer(serve(false));
 
-  // ---------- phones and tablets on your network ----------
-  let deviceServer: http.Server | null = null;
-  let devicePort = 0;
-  let deviceError = '';
-  const restartDevices = async () => {
-    if (deviceServer) {
-      const s = deviceServer;
-      deviceServer = null;
-      devicePort = 0;
-      s.closeAllConnections?.();
-      await new Promise<void>((r) => s.close(() => r()));
-    }
-    deviceError = '';
-    const d = globalCfg().devices;
-    if (!d?.enabled || !d.token) return;
-    const s = http.createServer(serve(true));
-    s.on('clientError', (_e, sock) => sock.destroy());
-    try {
-      await new Promise<void>((resolve, reject) => {
-        s.once('error', reject);
-        s.listen(d.port ?? 47830, '0.0.0.0', () => (s.off('error', reject), resolve()));
-      });
-      s.on('error', (e) => log('warn', `devices: ${e.message}`));
-      deviceServer = s;
-      devicePort = (s.address() as any).port;
-      log('info', `phones and tablets can connect on port ${devicePort}`);
-    } catch (e: any) {
-      deviceError = e?.code === 'EADDRINUSE' ? `Port ${d.port ?? 47830} is in use by another program. Choose another port.` : (e?.message ?? String(e));
-      log('warn', `devices: ${deviceError}`);
-    }
-  };
-  const devicesInfo = () => {
-    const d = globalCfg().devices ?? {};
-    const addrs = lanAddresses();
-    return {
-      enabled: !!d.enabled,
-      port: d.port ?? 47830,
-      running: !!deviceServer,
-      error: deviceError,
-      urls: deviceServer && d.token ? [...addrs.map((a) => `http://${a}:${devicePort}/?token=${d.token}`), `http://${localHostName()}.local:${devicePort}/?token=${d.token}`] : [],
-      addresses: addrs,
-    };
-  };
+  // ---------- phones and tablets on your network (engine/devices.ts) ----------
+  const devices = deviceAccess({
+    handle: serve(true),
+    cfg: () => globalCfg().devices ?? {},
+    save: (d) => {
+      const g = globalCfg();
+      g.devices = d;
+      saveGlobalConfig(g);
+    },
+    log,
+  });
   server.on('clientError', (_e, sock) => {
     if (sock.writable) sock.end('HTTP/1.1 400 Bad Request\r\n\r\n');
     else sock.destroy();
@@ -1127,11 +1061,8 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     } catch {
       return json(res, 400, { error: 'bad url' });
     }
-    if (remote) {
-      // phones and tablets: only an IP address or this computer's .local name (a web page's own domain name would
-      // mean DNS rebinding), only on the devices port, and only with the devices key
-      if (!deviceHostOk(req.headers.host, devicePort)) return json(res, 403, { error: 'bad host' });
-    } else if (req.headers.host !== `127.0.0.1:${port}` && req.headers.host !== `localhost:${port}`) return json(res, 403, { error: 'bad host' });
+    // phones and tablets were already checked (host, network, paired device) in engine/devices.ts
+    if (!remote && req.headers.host !== `127.0.0.1:${port}` && req.headers.host !== `localhost:${port}`) return json(res, 403, { error: 'bad host' });
     const p = url.pathname;
     if (remote && (p.startsWith('/u/') || p.startsWith('/api/devices'))) return json(res, 403, { error: 'Only the Cruz app on this computer can do that.' });
 
@@ -1163,10 +1094,11 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     }
     if (!p.startsWith('/api/') && p !== '/events') return serveStatic(res, p);
 
-    const given = req.headers['x-cruz-token'] ?? url.searchParams.get('token');
-    const want = remote ? (globalCfg().devices?.token ?? '') : token;
-    if (!want || typeof given !== 'string' || given.length !== want.length || !crypto.timingSafeEqual(Buffer.from(given), Buffer.from(want)))
-      return json(res, 401, { error: 'unauthorized' });
+    if (!remote) {
+      const given = req.headers['x-cruz-token'] ?? url.searchParams.get('token');
+      if (typeof given !== 'string' || given.length !== token.length || !crypto.timingSafeEqual(Buffer.from(given), Buffer.from(token)))
+        return json(res, 401, { error: 'unauthorized' });
+    }
 
     try {
       const gm = p.match(/^\/api\/git\/([\w-]+)$/);
@@ -1204,22 +1136,30 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           return json(res, 200, { ...state(), remote });
         // Phones and tablets on your network (Settings → Devices). Only the app on this computer reaches these.
         case 'GET /api/devices':
-          return json(res, 200, devicesInfo());
+          return json(res, 200, devices.info());
         case 'POST /api/devices': {
           const b = await readBody(req);
           const g = globalCfg();
           const d = { ...(g.devices ?? {}) };
+          delete (d as any).token; // the shared key of 2.3.x: devices now pair one by one
           if (typeof b.enabled === 'boolean') d.enabled = b.enabled;
+          if (typeof b.tailscaleOnly === 'boolean') d.tailscaleOnly = b.tailscaleOnly;
           if (b.port !== undefined) {
             const n = Math.round(Number(b.port));
             if (!(n >= 1024 && n <= 65535)) return json(res, 400, { error: 'Choose a port from 1024 to 65535.' });
             d.port = n;
           }
-          if (b.rotate || !d.token) d.token = crypto.randomBytes(24).toString('hex');
           g.devices = d;
           saveGlobalConfig(g);
-          await restartDevices();
-          return json(res, 200, devicesInfo());
+          await devices.restart();
+          return json(res, 200, devices.info());
+        }
+        case 'POST /api/devices/pair':
+          if (!devices.info().running) return json(res, 400, { error: 'Turn on phone and tablet access first.' });
+          return json(res, 200, devices.pair());
+        case 'POST /api/devices/remove': {
+          const b = await readBody(req);
+          return json(res, 200, devices.remove(b.all ? 'all' : String(b.id ?? '')));
         }
         case 'POST /api/send': {
           const b = await readBody(req);
@@ -1888,7 +1828,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       });
     // The app keeps one address from launch to launch, so the window's saved settings (sidebar, tour, panels)
     // stay with it; if another program has that port, any free one will do.
-    const preferred = opts.port ?? Number(process.env.CRUZ_GUI_PORT ?? (process.env.CRUZ_GUI_APP ? APP_PORT : 0));
+    const preferred = opts.port ?? Number(process.env.CRUZ_GUI_PORT ?? (process.env.CRUZ_GUI_APP ? appPort() : 0));
     const retry = (e: any) => {
       if (e?.code === 'EADDRINUSE' && preferred !== 0 && !opts.port && !process.env.CRUZ_GUI_PORT) {
         server.once('error', reject);
@@ -1900,7 +1840,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
   });
   server.on('error', (e) => console.error(`[cruz] server: ${e.message}`));
   port = (server.address() as any).port;
-  await restartDevices();
+  await devices.restart();
   const url = `http://127.0.0.1:${port}/?token=${token}`;
   process.stdout.write(`CRUZ_GUI_URL=${url}\n`);
 
@@ -1940,8 +1880,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     port,
     close: () => {
       server.close();
-      deviceServer?.closeAllConnections?.();
-      deviceServer?.close();
+      devices.close();
     },
   };
 }

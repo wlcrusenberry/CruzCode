@@ -2,11 +2,12 @@
 // model picker, Chat/Code switch, web search toggle, and send/stop.
 import { useEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
-import { ArrowUp, Square, Paperclip, X, FileText, Globe, Code2, MessageSquare, Folder, ChevronDown, Check, Settings2, Eye, Wrench, Brain, Loader2, Sparkles } from 'lucide-react';
+import { ArrowUp, Square, Paperclip, X, FileText, Globe, Code2, MessageSquare, Folder, ChevronDown, Check, Settings2, Eye, Wrench, Brain, Loader2, Sparkles, AlertTriangle } from 'lucide-react';
 import { api, fileToBase64, attachmentUrl } from '../api';
 import { useStore, activeConn, stopConversation } from '../store';
 import type { Attachment, Conversation, ModelInfo } from '../types';
 import { fmtBytes, fmtCtx, Spinner } from './ui';
+import { codeFitness, type BenchScore } from '../lib/fitness';
 
 export type Pending = { key: string; name: string; size: number; uploading: boolean; att?: Attachment; preview?: string; error?: string };
 
@@ -142,6 +143,7 @@ export function Composer({ conv, editing, onCancelEdit, onEditLast, autoFocus, p
           ))}
         </div>
       )}
+      {mode === 'project' && <FitnessNote conv={conv} />}
       <textarea
         data-tour="composer"
         id="composer"
@@ -340,5 +342,50 @@ function ModelRow({ title, sub, active, onClick, badges }: { title: string; sub?
       </span>
       {active && <Check size={14} className="shrink-0 text-accent" />}
     </button>
+  );
+}
+
+// ---------- is this model up to Code mode? ----------
+let scoreCache: { at: number; scores: BenchScore[] } | null = null;
+async function benchScores(): Promise<BenchScore[]> {
+  if (scoreCache && Date.now() - scoreCache.at < 60_000) return scoreCache.scores;
+  const r = await api<{ reports: BenchScore[] }>('/api/bench').catch(() => ({ reports: [] as BenchScore[] }));
+  scoreCache = { at: Date.now(), scores: r.reports ?? [] };
+  return scoreCache.scores;
+}
+
+/** A quiet warning above the message box when the chosen model is likely too small for coding. */
+export function FitnessNote({ conv }: { conv: Conversation | null }) {
+  const server = useStore((s) => s.server);
+  const draft = useStore((s) => s.draft);
+  const [scores, setScores] = useState<BenchScore[]>([]);
+  const [hidden, setHidden] = useState<string[]>(() => JSON.parse(localStorage.getItem('cruz.fitnessOk') ?? '[]'));
+  useEffect(() => {
+    void benchScores().then(setScores);
+  }, [conv?.id]);
+  if (!server) return null;
+  const ac = activeConn(server, conv?.profile ?? draft.profile ?? server.activeProfile);
+  const id = conv?.model || draft.model || (server.autoRoute !== false ? '@auto' : ac?.profile?.model) || '';
+  const info = ac?.conn?.models.find((m) => m.id === id) ?? (id ? { id } : undefined);
+  const fit = codeFitness(info, scores);
+  if (fit.level !== 'weak' || hidden.includes(id)) return null;
+  const keep = () => {
+    const next = [...hidden, id];
+    localStorage.setItem('cruz.fitnessOk', JSON.stringify(next));
+    setHidden(next);
+  };
+  return (
+    <div role="status" className="mx-3 mt-2.5 flex items-start gap-2 rounded-lg bg-warn/10 px-3 py-2 text-[12.5px] text-fg-2">
+      <AlertTriangle size={14} className="mt-0.5 shrink-0 text-warn" />
+      <div className="min-w-0 flex-1">
+        <b className="font-medium text-fg">{id.replace(/:latest$/, '')}</b> may struggle in Code mode. {fit.reason} For coding, choose a 12B or larger model, or Auto.{' '}
+        <button className="text-accent hover:underline" onClick={() => useStore.getState().setModal({ kind: 'settings', tab: 'benchmark' })}>
+          Test it
+        </button>
+      </div>
+      <button className="shrink-0 text-muted hover:text-fg" onClick={keep} title="Don’t warn about this model again">
+        Use it anyway
+      </button>
+    </div>
   );
 }
