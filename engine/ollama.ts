@@ -49,7 +49,9 @@ export async function ollamaShow(base: string, headers: Record<string, string>, 
     tools: caps.length ? caps.includes('tools') : undefined,
     vision: caps.includes('vision'),
     thinking: caps.includes('thinking') ? 'switch' : caps.length ? 'none' : undefined,
-    type: caps.length && !caps.includes('completion') && caps.includes('embedding') ? 'embedding' : 'chat',
+    type: caps.length && !caps.includes('completion') && caps.includes('embedding') ? 'embedding' : caps.length && !caps.includes('completion') && caps.includes('image') ? 'image' : 'chat',
+    // image generators (x/flux2-klein, x/z-image-turbo…) list "image" but not "completion"
+    chat: caps.length ? caps.includes('completion') : undefined,
   };
 }
 

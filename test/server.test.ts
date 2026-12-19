@@ -302,3 +302,78 @@ test('the app keeps the same port each launch, and moves aside when it is taken'
     process.stdout.write = out;
   }
 });
+
+test('Auto skips models that cannot chat, and if one slips through it retries with the next model', async () => {
+  const IMAGE = 'abenzerps/Qwen-Image-2.1-Uncensored-Quantized';
+  const mock = await startMock({
+    // what a Tiiny really sends for an image model, plus one with no metadata that still can't chat
+    extraModels: [
+      { id: IMAGE, type: 'Text-to-Image', capabilities: ['image'], supports_chat: false, supports_vision: false, thinking: { supported: false, toggleable: false } },
+      { id: 'pixel-maker' },
+    ],
+    running: [IMAGE, 'pixel-maker'],
+    noChat: [IMAGE, 'pixel-maker'],
+    script: () => ({ text: 'Hi there!' }),
+  });
+  const { startGuiServer } = await import('../engine/server.ts');
+  const out = process.stdout.write;
+  process.stdout.write = (() => true) as any;
+  const srv = await startGuiServer({});
+  process.stdout.write = out;
+  const base = `http://127.0.0.1:${srv.port}`;
+  const call = async (p: string, body?: any) => {
+    const r = await fetch(base + p, { method: body ? 'POST' : 'GET', headers: { 'x-cruz-token': 'test-token', 'x-cruz-client': '1', 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+    return { status: r.status, json: (await r.json()) as any };
+  };
+  const ac = new AbortController();
+  try {
+    await call('/api/config', { profiles: { Tiiny: { type: 'tiiny', url: mock.url, model: 'auto' } }, activeProfile: 'Tiiny', autoRoute: true });
+    const conn = await call('/api/connect', { type: 'tiiny', url: mock.url, apiKey: '' });
+    assert.equal(conn.json.ok, true, JSON.stringify(conn.json));
+    const id = (await call('/api/conversations', { mode: 'chat', model: '@auto' })).json.conv.id;
+    const r = await fetch(`${base}/events?token=test-token`, { signal: ac.signal });
+    const reader = r.body!.getReader();
+    let buf = '';
+    const ended = (async () => {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) return;
+        buf += new TextDecoder().decode(value);
+        if (buf.includes('"turn_end"')) return;
+      }
+    })();
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal((await call('/api/send', { conv: id, text: 'Hello' })).status, 200);
+    await Promise.race([ended, new Promise((_, no) => setTimeout(() => no(new Error('no reply in 10 s')), 10000))]);
+
+    const saved = (await call(`/api/conversations/${id}`)).json.conv;
+    const replies = (Object.values(saved.nodes) as any[]).filter((n) => n.role === 'assistant');
+    assert.equal(replies.length, 1, 'the failed attempt leaves no trace');
+    assert.equal(replies[0].error, undefined);
+    assert.equal(replies[0].model, 'qwen3-30b');
+    assert.match(replies[0].content, /Hi there/);
+    assert.equal(saved.current, replies[0].id);
+    // the image model was never asked to chat; the nameless one was tried once and then skipped
+    const asked = mock.requests.map((q) => q.model);
+    assert.ok(!asked.includes(IMAGE), asked.join(', '));
+    assert.equal(asked.filter((m) => m === 'pixel-maker').length, 1, asked.join(', '));
+    // the next message goes straight to a chat model
+    mock.requests.length = 0;
+    buf = '';
+    const again = (async () => {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) return;
+        buf += new TextDecoder().decode(value);
+        if (buf.includes('"turn_end"')) return;
+      }
+    })();
+    await call('/api/send', { conv: id, text: 'Hello again' });
+    await Promise.race([again, new Promise((_, no) => setTimeout(() => no(new Error('no reply in 10 s')), 10000))]);
+    assert.deepEqual(mock.requests.map((q) => q.model).filter((m) => m !== 'qwen3-30b'), []);
+  } finally {
+    ac.abort();
+    srv.close();
+    mock.close();
+  }
+});

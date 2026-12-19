@@ -13,7 +13,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawnSync } from 'node:child_process';
 import { HOME, VERSION, loadConfig, loadGlobalConfig, saveGlobalConfig, DEFAULT_CONFIG } from './config.ts';
 import type { Config, Profile } from './config.ts';
-import { Provider, friendly } from './provider.ts';
+import { Provider, friendly, notChatError } from './provider.ts';
 import type { ContentPart, ModelInfo } from './provider.ts';
 import { Agent } from './agent.ts';
 import { deviceAccess } from './devices.ts';
@@ -75,6 +75,8 @@ const CHECKPOINT_MS = Number(process.env.CRUZ_CHECKPOINT_MS) || 3000;
 
 /** The model value that means: pick the best model for each message. */
 const AUTO = '@auto';
+/** `${profile}/${model}` that refused a chat message (image, video or speech models): Auto skips them until restart. */
+const noChat = new Set<string>();
 
 let hostSeq = 0;
 const hostWaiters = new Map<number, (v: any) => void>();
@@ -737,9 +739,10 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     const c = (b.conv ? store.getConversation(String(b.conv)) : undefined) ?? newConversation(b);
     const g0 = globalCfg();
     let routed: ReturnType<typeof routeTask> = null;
+    const retryUser = b.retryOf ? c.nodes[String(b.retryOf)] : undefined;
     if (c.model === AUTO) {
       // Auto: pick the best model for this message from every connected server
-      const prevUser = b.regenerate ? c.nodes[c.nodes[String(b.regenerate)]?.parent ?? ''] : undefined;
+      const prevUser = retryUser ?? (b.regenerate ? c.nodes[c.nodes[String(b.regenerate)]?.parent ?? ''] : undefined);
       const text = prevUser ? prevUser.content : String(b.text ?? '');
       const atts = prevUser ? (prevUser.attachments ?? []) : (((b.attachments ?? []) as string[]).map((id) => store.findAttachment(id)).filter(Boolean) as Attachment[]);
       const attachedChars = atts.reduce((n, a) => n + (a.kind === 'image' ? 0 : (store.attachmentText(a)?.length ?? 0)), 0);
@@ -747,7 +750,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       if (![...conn.values()].some((x) => x.ok)) await Promise.all(Object.keys(g0.profiles).map((n) => checkConnection(n)));
       const cands: Candidate[] = [];
       for (const [name, st] of conn) if (st.ok && g0.profiles[name]) for (const m of st.models) cands.push({ profile: name, profileType: g0.profiles[name].type, model: m });
-      routed = routeTask(cands, task, { stats: routeStats(), prefs: g0.routePrefs });
+      routed = routeTask(cands, task, { stats: routeStats(), prefs: g0.routePrefs, skip: noChat });
       if (!routed) throw new Error('Auto needs a connected model server. Check Settings → Connections.');
     }
     const agent = await agentFor(routed ? { ...c, profile: routed.profile, model: routed.model } : c);
@@ -756,7 +759,10 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     else await provider.describeModel();
 
     let userNode: Node;
-    if (b.regenerate) {
+    if (retryUser) {
+      // Auto's first pick turned out not to chat: answer the same message with the next model
+      userNode = retryUser;
+    } else if (b.regenerate) {
       const a = c.nodes[String(b.regenerate)];
       // regenerating an Auto reply means it wasn't good enough: Auto learns from that
       if (a?.routeKind && a.routeProfile && a.model && !a.error) recordOutcome(a.routeKind, a.routeProfile, a.model, false);
@@ -815,6 +821,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     const prof = globalCfg().profiles[profName];
     const limit = Math.max(1, Number((globalCfg() as any).parallelPerServer) || (prof?.type === 'tiiny' ? 1 : 2));
     log('info', `turn start · conv ${c.id} · ${c.mode} · ${provider.model}${routed ? ` (auto: ${routed.reason})` : ''}`);
+    let retry = false;
     void turnContext.run(run, async () => {
       try {
         release = await acquireSlot(prof?.url ?? profName, limit, run.abort.signal, () => {
@@ -841,6 +848,13 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       } catch (e: any) {
         spinner.stop();
         if (run.stopped) return; // stopped by the user (perhaps while waiting for the server): not an error
+        if (routed && notChatError(e) && !run.blocks.some((x) => x.t !== 'route') && (b.retries ?? 0) < 4) {
+          // Auto picked a model that makes images, video or speech: never pick it for chat again, and try the next one
+          noChat.add(`${routed.profile}/${provider.model}`);
+          retry = true;
+          log('warn', `auto: ${provider.model} on ${routed.profile} can't chat; skipping it and trying the next model`);
+          return;
+        }
         let msg: string;
         try {
           msg = friendly(e);
@@ -857,6 +871,31 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
         delete asst.interrupted;
         if (runs.get(c.id) === run) runs.delete(c.id);
         release();
+        if (retry) {
+          // drop the failed attempt without a trace and answer the same message with the next model
+          try {
+            const fresh = store.getConversation(c.id) ?? c;
+            delete fresh.nodes[asst.id];
+            fresh.current = userNode.id;
+            store.saveConversation(fresh);
+            broadcast({ type: 'conv', conv: fresh });
+            await startTurn({ conv: c.id, retryOf: userNode.id, retries: (b.retries ?? 0) + 1 });
+          } catch (e: any) {
+            const msg = String(e?.message ?? e);
+            asst.error = msg;
+            asst.blocks = finishBlocks([...run.blocks, { t: 'error', text: msg }]);
+            asst.content = blocksText(asst.blocks);
+            const fresh = store.getConversation(c.id) ?? c;
+            fresh.nodes[asst.id] = asst;
+            fresh.current = asst.id;
+            store.saveConversation(fresh);
+            broadcast({ type: 'turn_end', conv: c.id, node: asst });
+          }
+          try {
+            pushState();
+          } catch {}
+          return;
+        }
         try {
           cancelAsks(run);
           if (agent.compactions !== comp || agent.messages.length < baseLen) asst.base = agent.messages;

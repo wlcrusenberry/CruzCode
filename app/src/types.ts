@@ -6,6 +6,8 @@ export type ModelInfo = {
   loaded?: boolean;
   thinking?: string;
   type?: string;
+  /** false: makes images, video or speech; can't answer chat messages */
+  chat?: boolean;
   contextWindow?: number;
   size?: number;
   params?: string;

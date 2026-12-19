@@ -2,7 +2,7 @@
 import http from 'node:http';
 
 type Reply = { text?: string; think?: string; calls?: { name: string; args: any }[] };
-export type MockOpts = { rejectTools?: boolean; key?: string; /** ms between streamed chunks */ delayMs?: number; /** also offer an embedding model */ embed?: boolean; script: (msgs: any[], promptMode: boolean, body?: any) => Reply };
+export type MockOpts = { rejectTools?: boolean; key?: string; /** ms between streamed chunks */ delayMs?: number; /** also offer an embedding model */ embed?: boolean; /** more /v1/models entries, as a real server sends them */ extraModels?: any[]; /** which models are running (default qwen3-30b) */ running?: string[]; /** these answer chat with 400 "does not support chat" */ noChat?: string[]; script: (msgs: any[], promptMode: boolean, body?: any) => Reply };
 
 export function startMock(opts: MockOpts): Promise<{ url: string; requests: any[]; embedCalls: number[]; close: () => void }> {
   const requests: any[] = [];
@@ -14,7 +14,7 @@ export function startMock(opts: MockOpts): Promise<{ url: string; requests: any[
     }
     if (req.method === 'GET' && req.url === '/v1/models') {
       res.writeHead(200, { 'content-type': 'application/json' });
-      return res.end(JSON.stringify({ data: [{ id: 'qwen3-30b', thinking: 'switch' }, { id: 'other-model' }, ...(opts.embed ? [{ id: 'nomic-embed-text' }] : [])] }));
+      return res.end(JSON.stringify({ data: [{ id: 'qwen3-30b', thinking: 'switch' }, { id: 'other-model' }, ...(opts.embed ? [{ id: 'nomic-embed-text' }] : []), ...(opts.extraModels ?? [])] }));
     }
     if (opts.embed && req.method === 'POST' && req.url === '/v1/embeddings') {
       let body = '';
@@ -33,13 +33,17 @@ export function startMock(opts: MockOpts): Promise<{ url: string; requests: any[
     }
     if (req.method === 'GET' && req.url === '/api/v1/models/running') {
       res.writeHead(200, { 'content-type': 'application/json' });
-      return res.end(JSON.stringify({ instances: { running: [{ model_id: 'qwen3-30b' }] } }));
+      return res.end(JSON.stringify({ instances: { running: (opts.running ?? ['qwen3-30b']).map((model_id) => ({ model_id })) } }));
     }
     if (req.method === 'POST' && req.url === '/v1/chat/completions') {
       let body = '';
       for await (const c of req) body += c;
       const j = JSON.parse(body);
       requests.push(j);
+      if (opts.noChat?.includes(j.model)) {
+        res.writeHead(400, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify({ error: { message: `Model '${j.model}' does not support chat.` } }));
+      }
       if (opts.rejectTools && j.tools) {
         res.writeHead(400, { 'content-type': 'application/json' });
         return res.end(JSON.stringify({ error: { message: 'tools are not supported by this chat template' } }));

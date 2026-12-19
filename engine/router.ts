@@ -1,7 +1,7 @@
 // Auto model routing: for each message, work out what kind of task it is and pick the best model across every
 // connected server (Ollama here or on another computer, Tiiny, OpenAI-compatible). Pure heuristics, so it costs
 // nothing and adds no delay: model names, sizes and the capabilities the servers report.
-import type { ModelInfo } from './provider.ts';
+import { canChat, type ModelInfo } from './provider.ts';
 
 export type TaskKind = 'code' | 'vision' | 'reasoning' | 'long' | 'chat';
 export type Task = { kind: TaskKind; label: string; needsTools: boolean };
@@ -100,8 +100,9 @@ export function learnedBonus(st?: { ok: number; fail: number }): number {
 }
 
 /** The best model for this task; null if no server is connected. Your preference wins; then score + experience. */
-export function route(cands: Candidate[], task: Task, opts: { stats?: RouteStats; prefs?: RoutePrefs } = {}): Route | null {
-  const usable = cands.filter((c) => !isEmbedding(c.model));
+export function route(cands: Candidate[], task: Task, opts: { stats?: RouteStats; prefs?: RoutePrefs; skip?: Set<string> } = {}): Route | null {
+  // only models that can hold a conversation: never an image, video, speech or embedding model
+  const usable = cands.filter((c) => !isEmbedding(c.model) && canChat(c.model) && !opts.skip?.has(`${c.profile}/${c.model.id}`));
   if (!usable.length) return null;
   const pref = opts.prefs?.[task.kind];
   const chosen = pref ? usable.find((c) => `${c.profile}/${c.model.id}` === pref) : undefined;

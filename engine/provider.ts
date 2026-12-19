@@ -51,7 +51,25 @@ export type ModelInfo = {
   tools?: boolean;
   vision?: boolean;
   owner?: string;
+  /** false: the server says this model can't hold a conversation (it makes images, video or speech, or embeddings). */
+  chat?: boolean;
 };
+
+const NOT_CHAT_TYPE = /text-to-(image|video|speech|audio|music)|image-to-(image|video)|video|speech|audio|tts|asr|transcri|diffusion|embed|rerank/i;
+const CHAT_TYPE = /-to-text$|^text$|chat|llm|completion|instruct/i;
+const NOT_CHAT_NAME = /(^|[\/_:-])(flux\d*(\.\d+)?|sdxl|sd-?3(\.5)?|stable-?diffusion|qwen-image|z-image|hidream|wan-?2(\.\d)?|hunyuan-?video|ltx-?video|cogvideo|minimax-h\d|whisper|kokoro|bark|musicgen|parler|xtts|f5-tts|tts)([\/_:.-]|$)/i;
+
+/** Can this model answer a chat message? Uses what the server reports, then the model's name. */
+export function canChat(m: ModelInfo): boolean {
+  if (m.chat === false) return false;
+  if (m.chat === true) return true;
+  if (m.type && CHAT_TYPE.test(m.type)) return true;
+  if (m.type && NOT_CHAT_TYPE.test(m.type)) return false;
+  return !NOT_CHAT_NAME.test(m.id);
+}
+
+/** The server turned the model down because it doesn't do chat (an image or speech model, say). */
+export const notChatError = (e: any): boolean => /does not support (chat|completion|generate)|not a chat model|not support(ed)? for chat|only supports (image|video|audio|embedding)/i.test(String(e?.message ?? e));
 
 export class ProviderError extends Error {
   status?: number;
@@ -124,6 +142,12 @@ export class Provider {
 
   /** Every model the endpoint offers. On a Tiiny, `loaded` says which are running on the NPU now. */
   async listModels(): Promise<ModelInfo[]> {
+    const list = await this.listRaw();
+    for (const m of list) m.chat = canChat(m); // settled here, so every picker and Auto agree
+    return list;
+  }
+
+  private async listRaw(): Promise<ModelInfo[]> {
     if (this.isOllama) return ollamaModels(this.baseUrl, this.headers());
     const models = new Map<string, ModelInfo>();
     let v1Err: any;
@@ -132,13 +156,22 @@ export class Provider {
       for (const m of j?.data ?? j?.models ?? []) {
         const id = m.id ?? m.name ?? m.model;
         if (!id) continue;
+        const caps: string[] = Array.isArray(m.capabilities) ? m.capabilities.map((c: any) => String(c).toLowerCase()) : [];
+        const th = m.thinking;
         models.set(id, {
           id,
-          thinking: typeof m.thinking === 'string' ? m.thinking : undefined,
+          // older TiinyOS: "switch" | "always" | "none"; newer: { supported, toggleable }
+          thinking: typeof th === 'string' ? th : th && typeof th === 'object' ? (th.toggleable ? 'switch' : th.supported ? 'always' : 'none') : undefined,
           type: m.type,
           contextWindow: m.context_length ?? m.max_model_len ?? m.context_window ?? m.meta?.n_ctx_train ?? undefined,
           owner: m.owned_by,
-          vision: typeof m.vision === 'boolean' ? m.vision : undefined,
+          vision: typeof m.vision === 'boolean' ? m.vision : typeof m.supports_vision === 'boolean' ? m.supports_vision : undefined,
+          chat:
+            typeof m.supports_chat === 'boolean'
+              ? m.supports_chat
+              : caps.length && !caps.some((c) => /chat|text|completion|llm|tool/.test(c)) && caps.some((c) => /image|video|audio|speech|embed/.test(c))
+                ? false
+                : undefined,
         });
       }
     } catch (e) {
@@ -172,10 +205,9 @@ export class Provider {
       if (this.model !== 'auto') return this.model;
       throw new ProviderError(`Could not list models at ${this.baseUrl}: ${friendly(e)}`);
     }
-    const isText = (m: ModelInfo) => !m.type || /text|chat|llm|generation|completion/i.test(m.type);
     if (this.model === 'auto') {
-      const pick = models.find((m) => m.loaded && isText(m)) ?? models.find((m) => m.loaded) ?? models.find(isText) ?? models[0];
-      if (!pick) throw new ProviderError('The endpoint lists no models. Load a chat model on your device first.');
+      const pick = models.find((m) => m.loaded && canChat(m)) ?? models.find(canChat);
+      if (!pick) throw new ProviderError(models.length ? 'This endpoint has no chat models, only ones that make images, video or speech. Load a chat model on your device first.' : 'The endpoint lists no models. Load a chat model on your device first.');
       this.model = pick.id;
     }
     const info = models.find((m) => m.id === this.model);
@@ -303,7 +335,7 @@ export class Provider {
       if (!res.ok) {
         const text = await res.text().catch(() => '');
         const status = res.status;
-        if ((status === 400 || status === 422) && !this.dropExtras) {
+        if ((status === 400 || status === 422) && !this.dropExtras && !notChatError(text)) {
           this.dropExtras = true; // optional fields (stream_options, thinking switches) some servers refuse
           continue;
         }

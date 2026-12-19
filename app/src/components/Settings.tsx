@@ -179,7 +179,7 @@ function ProfileEditor({ name, existing, preset, onDone }: { name: string | null
       setModels(r.models);
       setStatus({ busy: false, error: '', baseUrl: r.baseUrl });
       if (!p.model && r.models.length) {
-        const chat = r.models.filter((m: ModelInfo) => m.type !== 'embedding');
+        const chat = r.models.filter((m: ModelInfo) => m.type !== 'embedding' && m.chat !== false);
         set('model', p.type === 'tiiny' ? 'auto' : (chat.find((m: ModelInfo) => m.loaded) ?? chat[0])?.id);
       }
     } else {
@@ -208,7 +208,7 @@ function ProfileEditor({ name, existing, preset, onDone }: { name: string | null
     onDone();
   };
 
-  const chat = (models ?? []).filter((m) => m.type !== 'embedding' && m.id.toLowerCase().includes(q.toLowerCase()));
+  const chat = (models ?? []).filter((m) => m.type !== 'embedding' && m.chat !== false && m.id.toLowerCase().includes(q.toLowerCase()));
   const needsKey = p.type !== 'ollama';
   return (
     <div>
@@ -275,7 +275,7 @@ function ProfileEditor({ name, existing, preset, onDone }: { name: string | null
             {chat.map((m) => (
               <ModelOption key={m.id} m={m} selected={p.model === m.id} onClick={() => set('model', m.id)} />
             ))}
-            {!chat.length && <div className="p-4 text-[13px] text-muted">{models.length ? 'No match.' : p.type === 'ollama' ? 'No models yet. Pull one, e.g. `ollama pull qwen3:14b`, then reconnect.' : 'The server lists no models.'}</div>}
+            {!chat.length && <div className="p-4 text-[13px] text-muted">{q && models.length ? 'No match.' : models.length ? `No chat models here: this server only offers models that make images, video or speech (${models.filter((m) => m.chat === false).length}). Load a chat model on it, and Auto will use your other connections until then.` : p.type === 'ollama' ? 'No models yet. Pull one, e.g. `ollama pull qwen3:14b`, then reconnect.' : 'The server lists no models.'}</div>}
           </div>
         </div>
       )}
@@ -589,7 +589,7 @@ function Coding() {
 /** Team mode: several agents split a task in Project mode. */
 function TeamSettings({ team, onChange }: { team: { mode: string; maxAgents: number; worker: string }; onChange: (t: { mode: string; maxAgents: number; worker: string }) => void }) {
   const server = useStore((s) => s.server);
-  const models = Object.entries(server?.conn ?? {}).flatMap(([profile, c]: [string, any]) => (c?.ok ? (c.models ?? []).filter((m: any) => m.type !== 'embedding').map((m: any) => ({ key: `${profile}/${m.id}`, label: `${m.id} · ${profile}` })) : []));
+  const models = Object.entries(server?.conn ?? {}).flatMap(([profile, c]: [string, any]) => (c?.ok ? (c.models ?? []).filter((m: any) => m.type !== 'embedding' && m.chat !== false).map((m: any) => ({ key: `${profile}/${m.id}`, label: `${m.id} · ${profile}` })) : []));
   const on = team.mode !== 'off';
   return (
     <div className="space-y-3 rounded-xl border border-line p-4">
@@ -627,7 +627,7 @@ function TeamSettings({ team, onChange }: { team: { mode: string; maxAgents: num
 /** Repairs, tuning and a lean context for smaller models, and the optional planner model. */
 function SmallModelHelp({ assist, onChange }: { assist: { enabled: boolean; planner: string }; onChange: (a: { enabled: boolean; planner: string }) => void }) {
   const server = useStore((s) => s.server);
-  const models = Object.entries(server?.conn ?? {}).flatMap(([profile, c]: [string, any]) => (c?.ok ? (c.models ?? []).filter((m: any) => m.type !== 'embedding').map((m: any) => ({ key: `${profile}/${m.id}`, label: `${m.id} · ${profile}` })) : []));
+  const models = Object.entries(server?.conn ?? {}).flatMap(([profile, c]: [string, any]) => (c?.ok ? (c.models ?? []).filter((m: any) => m.type !== 'embedding' && m.chat !== false).map((m: any) => ({ key: `${profile}/${m.id}`, label: `${m.id} · ${profile}` })) : []));
   return (
     <div className="space-y-3 rounded-xl border border-line p-4">
       <Toggle on={assist.enabled} onChange={(v) => onChange({ ...assist, enabled: v })} label="Help smaller models" />

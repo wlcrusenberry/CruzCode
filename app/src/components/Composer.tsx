@@ -294,7 +294,7 @@ export function ModelPicker({ conv, up = true }: { conv: Conversation | null; up
             )}
             {server.profiles.map((p) => {
               const c = server.conn[p.name];
-              const models = (c?.models ?? []).filter((m) => m.type !== 'embedding' && m.id.toLowerCase().includes(q.toLowerCase()));
+              const models = (c?.models ?? []).filter((m) => m.type !== 'embedding' && m.chat !== false && m.id.toLowerCase().includes(q.toLowerCase()));
               return (
                 <div key={p.name} className="mb-1">
                   <div className="flex items-center gap-2 px-2.5 pt-2 pb-1 text-[11px] font-semibold tracking-wide text-muted uppercase">

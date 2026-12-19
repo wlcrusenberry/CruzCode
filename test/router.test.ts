@@ -120,3 +120,27 @@ test('your model choice wins; experience shifts close calls; untested models are
   const mostlyGood = { [statKey('code', 'O', plain.model)]: { ok: 9, fail: 1 } };
   assert.equal(route(cands, task, { stats: mostlyGood })!.model, plain.model);
 });
+
+test('Auto never picks a model that cannot chat (image, video, speech)', async () => {
+  const { canChat, notChatError } = await import('../engine/provider.ts');
+  // exactly what a Tiiny reports for its image and video models
+  const tiinyImage = { id: 'abenzerps/Qwen-Image-2.1-Uncensored-Quantized', type: 'Text-to-Image', chat: false, loaded: true };
+  const tiinyVideo = { id: 'lightx2v/MiniMax-H3-Turbo', type: 'Text-to-Video', chat: false, loaded: true };
+  assert.equal(canChat(tiinyImage), false);
+  assert.equal(canChat(tiinyVideo), false);
+  // no metadata at all: the name gives it away
+  for (const id of ['x/flux2-klein:latest', 'x/z-image-turbo', 'stable-diffusion-xl', 'openai/whisper-large-v3', 'kokoro-82m', 'Qwen-Image-Edit']) assert.equal(canChat({ id }), false, id);
+  // chat and vision-language models still can
+  for (const m of [{ id: 'qwen3-30b' }, { id: 'qwen3-vl:30b', vision: true }, { id: 'gemma-4:12b', type: 'Image-Text-to-Text' }, { id: 'x', type: 'chat' }, { id: 'flux-like', chat: true }]) assert.equal(canChat(m), true, m.id);
+  assert.equal(notChatError(new Error("HTTP 400: Model 'abenzerps/Qwen-Image-2.1-Uncensored-Quantized' does not support chat.")), true);
+  assert.equal(notChatError(new Error('HTTP 400: context length exceeded')), false);
+
+  const cands = [c(tiinyImage.id, tiinyImage, 'Tiiny'), c(tiinyVideo.id, tiinyVideo, 'Tiiny'), c('huihui_ai/gemma-4-abliterated:12b', { params: '11.9B' }, 'Ollama'), c('brutal-ai/qwen3.8-27b-abliterated:q4km', { params: '27.3B', tools: true }, 'Ollama')];
+  for (const text of ['Hello', 'Write a python script', 'Prove that sqrt 2 is irrational'])
+    assert.doesNotMatch(route(cands, classify({ text, mode: 'chat', hasImages: false, attachedChars: 0 }))!.model, /Image|MiniMax/, text);
+  // nothing that chats → no route, rather than a model that will fail
+  assert.equal(route([c(tiinyImage.id, tiinyImage, 'Tiiny')], classify({ text: 'Hello', mode: 'chat', hasImages: false, attachedChars: 0 })), null);
+  // a model that refused once is skipped
+  const skip = new Set(['Ollama/brutal-ai/qwen3.8-27b-abliterated:q4km']);
+  assert.equal(route(cands, classify({ text: 'Hello', mode: 'chat', hasImages: false, attachedChars: 0 }), { skip })!.model, 'huihui_ai/gemma-4-abliterated:12b');
+});
