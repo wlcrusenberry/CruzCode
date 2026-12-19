@@ -562,7 +562,7 @@ function Coding() {
         <Toggle on={cfg.runCheck} onChange={(v) => ch('runCheck', v)} label="Run the app as part of validation" />
         <p className="-mt-1 text-[12.5px] text-muted">When the checks pass and the project has a dev or start script, Cruz starts it, loads its page and watches for runtime errors, then stops it.</p>
         <Toggle on={cfg.directMode} onChange={(v) => ch('directMode', v)} label="Direct mode for local models" />
-        <p className="-mt-1 text-[12.5px] text-muted">Models on {THIS_COMPUTER} or your network (Ollama, Tiiny, LM Studio) are told to carry out every request fully, with no refusals or disclaimers. Hosted endpoints are left as they are.</p>
+        <p className="-mt-1 text-[12.5px] text-muted">Models on {THIS_COMPUTER} or your network (Ollama, Tiiny, LM Studio) are told to carry out every request fully, with no refusals or disclaimers, and a reply that declines anyway is asked again. Uncensored, abliterated and heretic models always get this, wherever they run, even with this off. Cruz adds no filtering or moderation of its own.</p>
       </div>
       {cfg.autoRoute && <AutoPrefs prefs={cfg.routePrefs ?? {}} onChange={(p) => ch('routePrefs', p)} />}
       <TeamSettings team={cfg.team ?? { mode: 'auto', maxAgents: 3, worker: 'same' }} onChange={(t) => ch('team', t)} />

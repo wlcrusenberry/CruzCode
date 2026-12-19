@@ -29,6 +29,10 @@ export function applyEvent(blocks: Block[], e: any): Block[] {
       if (last?.t === 'text' && last.open) last.text += e.text;
       else blocks.push({ t: 'text', text: e.text, open: true });
       break;
+    case 'retract':
+      // a reply Cruz is asking again for (the model declined): take back its text
+      if (last?.t === 'text') blocks.pop();
+      break;
     case 'text_end':
       for (const b of blocks) if (b.t === 'text') b.open = false;
       break;

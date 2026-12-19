@@ -5,6 +5,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { spawnSync } from 'node:child_process';
 import { HOME, VERSION, loadConfig, activeProfile } from './config.ts';
+import { isLocalUrl } from './router.ts';
 import type { Config, PermissionMode } from './config.ts';
 import { Provider, friendly } from './provider.ts';
 import type { ContentPart } from './provider.ts';
@@ -210,6 +211,7 @@ async function main() {
       session,
       quiet: !interactive,
       team: {},
+      direct: isLocalUrl(provider.baseUrl) && cfg.directMode !== false,
     });
 
   // which conversation

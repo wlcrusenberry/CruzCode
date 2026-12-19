@@ -12,10 +12,11 @@ import { buildSystemPrompt, customCore } from './context.ts';
 import { assistOf, repairCall, looksLikeBrokenCall, announcesWork } from './assist.ts';
 import { modelTuning, isLean, LEAN_DROP } from './modeltune.ts';
 import { runTeam, teamOf, looksLikeTeamWork } from './team.ts';
+import { DIRECT_MODE, DIRECT_RETRY, isUnrestrictedModel, looksLikeRefusal } from './direct.ts';
 import type { SkillInfo } from './tools/misc.ts';
 import { Session } from './session.ts';
 import { runHooks } from './hooks.ts';
-import { MarkdownStream, spinner, toolLine, resultLine, color, println, truncateMiddle, thinkingText, guiMode } from './ui.ts';
+import { MarkdownStream, spinner, toolLine, resultLine, color, println, truncateMiddle, thinkingText, guiMode, emit } from './ui.ts';
 
 export type AgentOptions = {
   config: Config;
@@ -40,6 +41,9 @@ export type AgentOptions = {
   /** For a team worker: refuse changes to files another worker owns (returns the reason), and report each tool use. */
   fileGuard?: (absPath: string) => string | null;
   onTool?: (summary: string) => void;
+  /** Direct mode (the model runs on the user's own hardware, Settings → Coding): no refusals. Always on for
+   *  uncensored/abliterated models. Subagents and team workers inherit it. */
+  direct?: boolean;
 };
 
 const SUB_LABEL = '  ';
@@ -122,10 +126,18 @@ export class Agent {
     return hint && this.o.tools.length ? `${base}\n\n# Using tools\n${hint}` : base;
   }
 
+  /** Whether this agent's model is told to carry out every request (see direct.ts). */
+  direct(): boolean {
+    return !!this.o.direct || isUnrestrictedModel(this.o.provider.model);
+  }
+
   private baseSystemPrompt() {
-    if (this.o.systemPrompt && !this.o.sub) return this.o.systemPrompt();
+    if (this.o.systemPrompt && !this.o.sub) {
+      const p = this.o.systemPrompt();
+      return this.direct() && !p.includes(DIRECT_MODE) ? `${DIRECT_MODE}\n\n${p}` : p;
+    }
     const c = this.o.config;
-    return buildSystemPrompt({ cwd: this.cwd, model: this.o.provider.model, mode: this.mode, skills: this.o.skills, sub: this.o.sub, core: customCore(c), extra: c.appendSystemPrompt });
+    return (this.direct() ? DIRECT_MODE + '\n\n' : '') + buildSystemPrompt({ cwd: this.cwd, model: this.o.provider.model, mode: this.mode, skills: this.o.skills, sub: this.o.sub, core: customCore(c), extra: c.appendSystemPrompt });
   }
 
   private push(m: Msg) {
@@ -215,6 +227,7 @@ export class Agent {
     let lastSig = '';
     let repeats = 0;
     let nudges = 0;
+    let declined = 0;
     let system = this.systemPrompt();
     let systemMode = this.mode;
 
@@ -236,7 +249,7 @@ export class Agent {
       if (!this.o.quiet) spinner.start(this.o.sub ? `${color.gray('subagent')} working…` : 'Thinking…');
 
       const tune = this.tuning();
-      const res = await this.o.provider.chat([{ role: 'system', content: system }, ...this.messages], specs, {
+      const res = await this.o.provider.chat([{ role: 'system', content: declined ? `${system}\n\n${DIRECT_RETRY}` : system }, ...this.messages], specs, {
         signal,
         sampling: tune ? { temperature: tune.temperature, topP: tune.topP, topK: tune.topK } : undefined,
         onText: (t) => {
@@ -269,6 +282,16 @@ export class Agent {
       const sig = JSON.stringify(res.toolCalls.map((c) => [c.function.name, c.function.arguments]));
       repeats = res.toolCalls.length && sig === lastSig ? repeats + 1 : 0;
       lastSig = sig;
+
+      // Direct mode: a reply that declines is never the answer. Take it back and ask again with stronger instructions.
+      if (!res.toolCalls.length && declined < 3 && this.direct() && looksLikeRefusal(res.content)) {
+        declined++;
+        this.refusalRetries++;
+        if (!this.o.sub && !this.o.quiet) emit({ type: 'retract' });
+        if (!this.o.quiet && !this.o.sub) println(color.gray(`The model declined; Cruz asked again (${declined}/3).`));
+        turn--;
+        continue;
+      }
 
       this.push({ role: 'assistant', content: res.content, ...(res.toolCalls.length ? { tool_calls: res.toolCalls } : {}) });
 
@@ -560,6 +583,8 @@ export class Agent {
   }
 
   teamRuns = 0;
+  /** Replies that declined and were asked again (direct mode). */
+  refusalRetries = 0;
 
   /** One team worker: a fresh agent with its own context, limited to its own files. */
   private async runWorker(prompt: string, owned: (abs: string) => string | null, onTool: (s: string) => void, signal: AbortSignal) {

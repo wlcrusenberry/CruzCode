@@ -456,6 +456,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     agent = new Agent({
       config: cfg,
       provider,
+      direct: isLocalUrl(globalCfg().profiles[profileName]?.url ?? '') && globalCfg().directMode !== false,
       tools,
       cwd: root,
       projectRoot: root,
