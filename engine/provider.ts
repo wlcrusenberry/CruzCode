@@ -5,6 +5,7 @@
 //   prompt  - tools described in the system prompt, calls written as <tool_call>{json}</tool_call> in the text
 // In "auto" it starts native, falls back to prompt if the server rejects `tools`, and always parses tool calls
 // a model writes into its text (a common failure of local chat templates).
+import { longFetch } from './longfetch.ts';
 import { endpointOf } from './config.ts';
 import { ollamaModels, ollamaShow, ollamaBody } from './ollama.ts';
 import type { Profile, ToolCallMode } from './config.ts';
@@ -334,7 +335,7 @@ export class Provider {
     const maxTokens = opts.maxTokens ?? 2000;
     const plain = messages.map((m) => (m.role === 'tool' ? { role: 'user' as const, content: `Result of ${m.name}:\n${m.content}` } : m.role === 'assistant' ? { role: 'assistant' as const, content: [m.content, ...(m.tool_calls ?? []).map((c) => `${c.function.name}(${c.function.arguments})`)].filter(Boolean).join('\n') || '(no reply)' } : m));
     const send = async (body: any) => {
-      const res = await fetch(this.isOllama ? `${this.baseUrl}/api/chat` : `${this.baseUrl}/chat/completions`, { method: 'POST', headers: this.headers(), body: JSON.stringify(body), signal: opts.signal ?? AbortSignal.timeout(300_000) });
+      const res = await longFetch(this.isOllama ? `${this.baseUrl}/api/chat` : `${this.baseUrl}/chat/completions`, { method: 'POST', headers: this.headers(), body: JSON.stringify(body), signal: opts.signal ?? AbortSignal.timeout(300_000) });
       return res;
     };
     if (this.isOllama) {
@@ -366,7 +367,7 @@ export class Provider {
   }
 
   private post(body: any, signal?: AbortSignal) {
-    return fetch(this.isOllama ? `${this.baseUrl}/api/chat` : `${this.baseUrl}/chat/completions`, {
+    return longFetch(this.isOllama ? `${this.baseUrl}/api/chat` : `${this.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: this.headers(),
       body: JSON.stringify(body),
