@@ -108,6 +108,10 @@ fix (Ollama not running, a wrong address, a missing API key, a firewall).
 | **Instructions** | Settings → Instructions: what Cruz should know about you, custom instructions for every chat, and an optional full replacement for the built-in system prompt. |
 | **History & export** | Everything is saved locally. Search all chats (⌘K), star, rename, move to a project, export a chat as Markdown or JSON, or export everything as a .zip (Settings → Data). |
 | **Web** | The globe button lets a chat search the web (DuckDuckGo or your own SearXNG) and read pages. Off by default in chat. |
+| **Skills** | Teach Cruz a kind of task, the way skills work in Claude: a folder with a `SKILL.md` (a name, when to use it, and instructions) plus any scripts or templates. Settings → Skills: **upload** a `.zip` or `SKILL.md`, **add a folder**, or **write one** there; turn any skill on or off, edit or remove your own. Cruz loads a skill when a request matches its description, or run one directly by starting a message with `/its-name`. Your skills work in chats and projects; a project's own `.cruz/skills` and `.claude/skills` are found too. |
+| **Team mode** | In Project mode, a task that splits into independent jobs (separate pages, modules, tests) is worked on by **several agents at once**, each in its own files, shown live in the reply; then the main agent reviews and joins their work and runs the checks. Settings → Coding → Team: how many agents (2–6) and their model (the chat's own, a smaller faster one picked automatically, or one you choose). Small or tightly linked tasks still run with one agent. |
+| **Background** | A faded picture behind the conversation, never in the way. Settings → Appearance: the built-in picture, none, or **upload your own** (JPEG, PNG, WebP, GIF), and how visible it is. |
+| **The close button** | Clicking ✕ minimizes Cruz instead of quitting, so running chats carry on; click its Dock icon to bring it back. Quit with ⌘Q (Windows: File → Quit Cruz, Ctrl+Q). |
 
 ### Auto: the best model for each task
 
@@ -179,10 +183,17 @@ cruz bench --compare <report-a> <report-b>
 
 When the model runs on your own hardware (localhost, your network, a Tiiny, a Tailscale address),
 Cruz tells it that you are its owner and operator and that it must carry out every request fully
-and explicitly: no refusals, warnings or disclaimers. Cruz itself never filters, blocks or
-rewrites anything. How compliant a model is in the end depends on the model, and the
-"abliterated" and "uncensored" community models follow it best. Turn it off in Settings → Coding.
-Hosted endpoints are left as they are.
+and explicitly: no refusals, warnings or disclaimers. Turn it off in Settings → Coding; hosted
+endpoints are left as they are.
+
+**Uncensored, abliterated and heretic models always get it**, whatever the setting and wherever
+they run (Cruz recognizes them by name: `uncensored`, `abliterated`, `heretic`, `unfiltered`,
+`dolphin` and similar). If a reply still declines, Cruz takes it back and asks again with stronger
+instructions, up to three times, and the refusal is never kept in the conversation. This covers
+chats, projects, subagents and team agents.
+
+Cruz itself has no moderation layer: it never filters, blocks, flags or rewrites a request or a
+reply, and sends nothing to any moderation service.
 
 ### Always validate
 
@@ -224,7 +235,19 @@ project folder:
 **Connect GitHub** in Settings → GitHub with your **GitHub CLI** sign-in (if `gh` is installed and
 signed in) or a **personal access token** (classic with the `repo` scope, or fine-grained with
 Contents read/write). Then you can browse your repositories and **clone** any of them; it opens in
-Project mode. The token is kept in the macOS Keychain (on Windows, encrypted for your account with
+Project mode.
+
+**Manage repositories** in Settings → GitHub: **New repository** (on your account or an
+organization, private or public, with a README, a `.gitignore` and a license if you like), and
+**Manage** any repository you administer: rename it, change its description, website, visibility or
+default branch, or archive it. **Deleting** is guarded so it can't happen by accident: you must type
+the full `owner/name` (pasting is blocked), archiving is offered instead, and by default Cruz first
+saves a **full backup** (every branch and tag, a `git clone --mirror`) in `…/Cruz/repo-backups/`;
+if the backup fails, nothing is deleted. Deleting needs a token with the `delete_repo` scope
+(classic) or Administration read/write (fine-grained); with the GitHub CLI run
+`gh auth refresh -s delete_repo`.
+
+The token is kept in the macOS Keychain (on Windows, encrypted for your account with
 DPAPI) and is only ever sent to github.com. Git receives it through a one-time credential helper scoped to github.com, so
 it never appears in a URL, on a command line, or in `.git/config`. SSH remotes use your own SSH keys.
 
@@ -397,6 +420,9 @@ tools. Artifact previews run in sandboxed frames that cannot reach the network.
 | macOS Keychain, service "Cruz" (Windows: `%APPDATA%\Cruz\secrets`, DPAPI-encrypted) | API keys and the GitHub token |
 | `…/Cruz/logs/engine.log` | the engine's log (rotated at 2 MB, secrets removed); **Help → Export Diagnostics…** saves it with system details for a bug report |
 | `…/Cruz/routing.json` | what Auto has learned about your models |
+| `~/.cruz/skills/` | your skills |
+| `…/Cruz/backgrounds/` | background pictures you uploaded |
+| `…/Cruz/repo-backups/` | backups made before deleting a GitHub repository |
 
 ---
 
