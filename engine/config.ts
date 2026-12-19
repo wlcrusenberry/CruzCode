@@ -108,6 +108,8 @@ export type Config = {
   directMode?: boolean;
   /** Keep a local record of what requests are about, to recommend skills (Settings → Skills). Default on. */
   learnActivity?: boolean;
+  /** The guided tour was finished or skipped. */
+  tourDone?: boolean;
   /** Run the project's checks after each task and send failures back to the model. Default true. */
   autoValidate?: boolean;
   /** Validation also starts the app (dev/start script) and loads its page. Default true. */

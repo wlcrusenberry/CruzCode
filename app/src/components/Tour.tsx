@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { useStore } from '../store';
+import { api } from '../api';
 import { Button } from './ui';
 
 type Step = { title: string; body: string; target?: () => Element | null };
@@ -56,7 +57,8 @@ export const TOUR_STEPS: Step[] = [
   { title: 'You’re all set', body: 'That’s the tour. Replay it any time from Settings → Help, or Help → Take the Tour in the menu bar.' },
 ];
 
-export const tourDone = () => localStorage.getItem('cruz.tourDone') === '1';
+/** Remembered by the engine too: the window's own storage belongs to its address, which can change. */
+export const tourDone = () => localStorage.getItem('cruz.tourDone') === '1' || !!useStore.getState().server?.tourDone;
 
 export function Tour() {
   const open = useStore((s) => s.tour);
@@ -66,6 +68,7 @@ export function Tour() {
   const last = i === TOUR_STEPS.length - 1;
   const close = () => {
     localStorage.setItem('cruz.tourDone', '1');
+    if (!useStore.getState().server?.tourDone) void api('/api/config', { tourDone: true }).catch(() => {});
     useStore.setState({ tour: false });
     setI(0);
     // nothing connected yet: the next thing to do is connect a model

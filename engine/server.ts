@@ -137,6 +137,9 @@ export function deviceHostOk(host: string | undefined, port: number): boolean {
   return h === `${localHostName().toLowerCase()}.local`;
 }
 
+/** The app's own port, the same at every launch. */
+const APP_PORT = 47317;
+
 const BG_TYPES: Record<string, string> = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif' };
 const bgDir = () => path.join(store.DATA_DIR, 'backgrounds');
 /** The stored picture for an id, or null (ids are only ever ours: no paths). */
@@ -382,6 +385,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     return {
       type: 'state',
       version: VERSION,
+      tourDone: !!g.tourDone,
       dataDir: store.DATA_DIR,
       projectsDir: store.PROJECTS_DIR,
       configFile: path.join(HOME, 'config.json'),
@@ -1357,7 +1361,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
               else delete (g as any)[k];
             }
           if (typeof b.webFetch === 'boolean') g.webFetch = b.webFetch;
-          for (const k of ['autoRoute', 'directMode', 'autoValidate', 'runCheck', 'learnActivity'] as const) if (typeof b[k] === 'boolean') g[k] = b[k];
+          for (const k of ['autoRoute', 'directMode', 'autoValidate', 'runCheck', 'learnActivity', 'tourDone'] as const) if (typeof b[k] === 'boolean') g[k] = b[k];
           if (b.routePrefs && typeof b.routePrefs === 'object') {
             const prefs: Record<string, string> = {};
             for (const k of ['code', 'vision', 'reasoning', 'long', 'chat']) if (typeof b.routePrefs[k] === 'string' && b.routePrefs[k]) prefs[k] = b.routePrefs[k];
@@ -1877,11 +1881,22 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
   process.stdout.on('error', () => {}); // the app went away mid-write; stdin's close handles the exit
 
   await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(opts.port ?? Number(process.env.CRUZ_GUI_PORT ?? 0), '127.0.0.1', () => {
-      server.off('error', reject);
-      resolve();
-    });
+    const listen = (p: number) =>
+      server.listen(p, '127.0.0.1', () => {
+        server.off('error', retry);
+        resolve();
+      });
+    // The app keeps one address from launch to launch, so the window's saved settings (sidebar, tour, panels)
+    // stay with it; if another program has that port, any free one will do.
+    const preferred = opts.port ?? Number(process.env.CRUZ_GUI_PORT ?? (process.env.CRUZ_GUI_APP ? APP_PORT : 0));
+    const retry = (e: any) => {
+      if (e?.code === 'EADDRINUSE' && preferred !== 0 && !opts.port && !process.env.CRUZ_GUI_PORT) {
+        server.once('error', reject);
+        listen(0);
+      } else reject(e);
+    };
+    server.once('error', retry);
+    listen(preferred);
   });
   server.on('error', (e) => console.error(`[cruz] server: ${e.message}`));
   port = (server.address() as any).port;

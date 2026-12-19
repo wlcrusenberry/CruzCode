@@ -84,6 +84,7 @@ export type Project = { id: string; name: string; description: string; instructi
 
 export type ServerState = {
   version: string;
+  tourDone?: boolean;
   dataDir: string;
   projectsDir: string;
   configFile: string;

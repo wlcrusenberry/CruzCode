@@ -237,3 +237,25 @@ test('phones and tablets: off by default; their own key; IP or .local host only;
     srv.close();
   }
 });
+
+test('the app keeps the same port each launch, and moves aside when it is taken', async () => {
+  const { startGuiServer } = await import('../engine/server.ts');
+  const out = process.stdout.write;
+  process.stdout.write = (() => true) as any;
+  const prevPort = process.env.CRUZ_GUI_PORT;
+  delete process.env.CRUZ_GUI_PORT;
+  process.env.CRUZ_GUI_APP = '1';
+  try {
+    const a = await startGuiServer({});
+    const b = await startGuiServer({}); // a second one finds the port taken
+    assert.equal(a.port, 47317);
+    assert.notEqual(b.port, 47317);
+    assert.ok(b.port > 0);
+    a.close();
+    b.close();
+  } finally {
+    delete process.env.CRUZ_GUI_APP;
+    if (prevPort !== undefined) process.env.CRUZ_GUI_PORT = prevPort;
+    process.stdout.write = out;
+  }
+});
