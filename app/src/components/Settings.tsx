@@ -3,13 +3,13 @@
 import { exportDiagnostics } from '../lib/diagnostics';
 import { checkForUpdates, installUpdate } from '../lib/updates';
 import type { UpdateCheck } from '../lib/updates';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
 import { Plug, ScrollText, Palette, Code2, Database, Keyboard, Info, Plus, Trash2, RefreshCw, Check, Server, Cpu, Laptop, Globe2, ChevronLeft, Search, Loader2, Github, GitBranch, Lock, Gauge, Sparkles } from 'lucide-react';
 import { Skills } from './Skills';
 import { Benchmark } from './Benchmark';
 import { useStore } from '../store';
-import { api, reveal, openUrl } from '../api';
+import { api, reveal, openUrl, token } from '../api';
 import { Modal, Button, Field, inputCls, Toggle, Dot, Kbd, fmtBytes, fmtCtx, Spinner } from './ui';
 import { ModelBadges } from './Composer';
 import type { ModelInfo, Profile, ProfileType } from '../types';
@@ -394,6 +394,18 @@ export function applyAppearance() {
   document.documentElement.classList.toggle('dark', dark);
   document.documentElement.style.setProperty('--ui-size', `${localStorage.getItem('cruz.fontSize') ?? '14.5'}px`);
   document.documentElement.style.setProperty('--chat-width', `${localStorage.getItem('cruz.chatWidth') ?? '768'}px`);
+  const url = backgroundUrl(localStorage.getItem('cruz.bg') ?? 'default');
+  const root = document.documentElement;
+  root.classList.toggle('has-bg', !!url);
+  root.style.setProperty('--app-bg-image', url ? `url("${url}")` : 'none');
+  root.style.setProperty('--app-bg-opacity', url ? String(Number(localStorage.getItem('cruz.bgOpacity') ?? '0.16')) : '0');
+}
+
+/** "default" (the built-in picture), "none", or "custom:<id>" (a picture you uploaded). */
+export function backgroundUrl(choice: string): string | null {
+  if (choice === 'none') return null;
+  if (choice.startsWith('custom:')) return `/api/backgrounds/file?id=${encodeURIComponent(choice.slice(7))}&token=${encodeURIComponent(token)}`;
+  return '/backgrounds/hammock.jpg';
 }
 
 function Appearance() {
@@ -424,7 +436,89 @@ function Appearance() {
       <Field label={`Conversation width: ${width}px`}>
         <input type="range" min="640" max="1100" step="20" value={width} onChange={(e) => setWidth(e.target.value)} className="w-64 accent-[var(--accent)]" />
       </Field>
+      <Backgrounds />
     </div>
+  );
+}
+
+/** The background picture: none, the built-in one, or your own uploads; and how visible it is. */
+function Backgrounds() {
+  const [choice, setChoice] = useState(localStorage.getItem('cruz.bg') ?? 'default');
+  const [opacity, setOpacity] = useState(localStorage.getItem('cruz.bgOpacity') ?? '0.16');
+  const [mine, setMine] = useState<{ id: string; name: string }[]>([]);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const load = () => api('/api/backgrounds').then((r) => setMine(r.backgrounds ?? []), () => {});
+  useEffect(() => {
+    void load();
+  }, []);
+  useEffect(() => {
+    localStorage.setItem('cruz.bg', choice);
+    localStorage.setItem('cruz.bgOpacity', opacity);
+    applyAppearance();
+  }, [choice, opacity]);
+  const upload = async (f: File) => {
+    const buf = new Uint8Array(await f.arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+    try {
+      const r = await api('/api/backgrounds', { fileName: f.name, data: btoa(bin) });
+      await load();
+      setChoice(`custom:${r.id}`);
+    } catch (e: any) {
+      useStore.getState().toast(e.message, 'err');
+    }
+  };
+  const remove = async (id: string) => {
+    await api('/api/backgrounds/delete', { id }).catch((e) => useStore.getState().toast(e.message, 'err'));
+    if (choice === `custom:${id}`) setChoice('default');
+    await load();
+  };
+  const tile = (key: string, label: string, url: string | null, onRemove?: () => void) => (
+    <div key={key} className="group relative">
+      <button
+        onClick={() => setChoice(key)}
+        title={label}
+        className={clsx('flex h-[72px] w-[120px] items-center justify-center overflow-hidden rounded-lg border-2 bg-bg-2 bg-cover bg-center text-[12px] text-muted', choice === key ? 'border-accent' : 'border-line hover:border-line-2')}
+        style={url ? { backgroundImage: `url("${url}")` } : undefined}
+      >
+        {!url && label}
+      </button>
+      {onRemove && (
+        <button onClick={onRemove} title="Remove this picture" className="absolute -top-1.5 -right-1.5 hidden h-5 w-5 items-center justify-center rounded-full border border-line bg-card text-muted hover:text-err group-hover:flex">
+          <Trash2 size={11} />
+        </button>
+      )}
+    </div>
+  );
+  return (
+    <>
+      <Field label="Background picture" hint="Shown faded behind the conversation and sidebar. Upload your own (JPEG, PNG, WebP or GIF, up to 15 MB).">
+        <div className="flex flex-wrap gap-2.5">
+          {tile('none', 'None', null)}
+          {tile('default', 'Hammock', backgroundUrl('default'))}
+          {mine.map((b) => tile(`custom:${b.id}`, b.name, backgroundUrl(`custom:${b.id}`), () => remove(b.id)))}
+          <button onClick={() => fileRef.current?.click()} className="flex h-[72px] w-[120px] flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed border-line text-[12px] text-muted hover:border-line-2 hover:text-fg">
+            <Plus size={15} /> Upload…
+          </button>
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp,image/gif"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = '';
+              if (f) void upload(f);
+            }}
+          />
+        </div>
+      </Field>
+      {choice !== 'none' && (
+        <Field label={`Visibility: ${Math.round(Number(opacity) * 100)}%`}>
+          <input type="range" min="0.05" max="0.4" step="0.01" value={opacity} onChange={(e) => setOpacity(e.target.value)} className="w-64 accent-[var(--accent)]" />
+        </Field>
+      )}
+    </>
   );
 }
 

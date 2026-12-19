@@ -95,6 +95,26 @@ body {
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
 }
+/* the background picture (Settings → Appearance): faded behind everything, never in the way */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background-image: var(--app-bg-image, none);
+  background-size: cover;
+  background-position: center;
+  opacity: var(--app-bg-opacity, 0);
+  filter: saturate(0.85);
+  pointer-events: none;
+  z-index: 0;
+}
+#root {
+  position: relative;
+  z-index: 1;
+}
+html.has-bg .bg-sidebar {
+  background-color: color-mix(in srgb, var(--sidebar) 80%, transparent);
+}
 ::selection {
   background: color-mix(in srgb, var(--accent) 35%, transparent);
 }

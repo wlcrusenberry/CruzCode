@@ -100,6 +100,43 @@ async function pickSavePath(defaultName: string): Promise<string | null> {
 
 // ---------- the server ----------
 
+const BG_TYPES: Record<string, string> = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif' };
+const bgDir = () => path.join(store.DATA_DIR, 'backgrounds');
+/** The stored picture for an id, or null (ids are only ever ours: no paths). */
+function bgFile(id: string): string | null {
+  if (!/^[a-z0-9]+-[0-9a-f]{6}$/.test(id)) return null;
+  for (const ext of Object.keys(BG_TYPES)) {
+    const f = path.join(bgDir(), id + ext);
+    if (fs.existsSync(f)) return f;
+  }
+  return null;
+}
+function listBackgrounds() {
+  let names: string[] = [];
+  try {
+    names = fs.readdirSync(bgDir());
+  } catch {
+    return [];
+  }
+  return names
+    .filter((n) => BG_TYPES[path.extname(n).toLowerCase()])
+    .sort()
+    .map((n) => {
+      const id = n.replace(/\.\w+$/, '');
+      let name = id;
+      try {
+        name = JSON.parse(fs.readFileSync(path.join(bgDir(), id + '.json'), 'utf8')).name || id;
+      } catch {}
+      return { id, name };
+    });
+}
+function looksLikeImage(b: Buffer, ext: string) {
+  if (ext === '.png') return b.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+  if (ext === '.gif') return b.subarray(0, 3).toString() === 'GIF';
+  if (ext === '.webp') return b.subarray(0, 4).toString() === 'RIFF' && b.subarray(8, 12).toString() === 'WEBP';
+  return b[0] === 0xff && b[1] === 0xd8;
+}
+
 export async function startGuiServer(opts: { port?: number; openBrowser?: boolean; project?: string; app?: boolean }) {
   startLog(path.join(store.DATA_DIR, 'logs'));
   log('info', `Cruz ${VERSION} engine starting · ${process.platform} ${os.release()} ${process.arch} · Node ${process.version} · ${opts.app ? 'app' : 'browser'} mode`);
@@ -1102,6 +1139,38 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           if (!fs.existsSync(store.attachmentPath(a))) return json(res, 404, { error: 'not found' });
           res.writeHead(200, { 'content-type': a.mime || mimeOf(a.name), 'cache-control': 'private, max-age=86400' });
           return pipeFile(store.attachmentPath(a), res);
+        }
+        // Background pictures you uploaded (Settings → Appearance), kept in DATA_DIR/backgrounds.
+        case 'GET /api/backgrounds':
+          return json(res, 200, { backgrounds: listBackgrounds() });
+        case 'POST /api/backgrounds': {
+          const b = await readBody(req, 22 * 1024 * 1024);
+          const ext = path.extname(String(b.fileName ?? '')).toLowerCase();
+          if (!BG_TYPES[ext]) return json(res, 400, { error: 'Choose a JPEG, PNG, WebP or GIF picture.' });
+          const data = Buffer.from(String(b.data ?? ''), 'base64');
+          if (!data.length) return json(res, 400, { error: 'The picture is empty.' });
+          if (data.length > 15 * 1024 * 1024) return json(res, 400, { error: 'That picture is over 15 MB.' });
+          if (!looksLikeImage(data, ext)) return json(res, 400, { error: "That file isn't a picture." });
+          fs.mkdirSync(bgDir(), { recursive: true });
+          const id = `${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
+          fs.writeFileSync(path.join(bgDir(), id + ext), data);
+          const name = path.basename(String(b.fileName), ext).replace(/[^\w .()-]/g, '').slice(0, 60) || 'Picture';
+          fs.writeFileSync(path.join(bgDir(), id + '.json'), JSON.stringify({ name }));
+          return json(res, 200, { id, name });
+        }
+        case 'GET /api/backgrounds/file': {
+          const f = bgFile(url.searchParams.get('id') ?? '');
+          if (!f) return json(res, 404, { error: 'not found' });
+          res.writeHead(200, { 'content-type': BG_TYPES[path.extname(f)], 'cache-control': 'private, max-age=86400' });
+          return pipeFile(f, res);
+        }
+        case 'POST /api/backgrounds/delete': {
+          const b = await readBody(req);
+          const f = bgFile(String(b.id ?? ''));
+          if (!f) return json(res, 404, { error: 'not found' });
+          fs.rmSync(f, { force: true });
+          fs.rmSync(f.replace(/\.\w+$/, '.json'), { force: true });
+          return json(res, 200, { ok: true });
         }
         case 'GET /api/config': {
           const g = globalCfg();

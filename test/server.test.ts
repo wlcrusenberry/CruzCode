@@ -143,3 +143,51 @@ test('benchmark API: run a task against a connection, follow it, read the report
     mock.close();
   }
 });
+
+test('skills, backgrounds and team settings over the API', async () => {
+  const { startGuiServer } = await import('../engine/server.ts');
+  const out = process.stdout.write;
+  process.stdout.write = (() => true) as any;
+  const srv = await startGuiServer({});
+  process.stdout.write = out;
+  const base = `http://127.0.0.1:${srv.port}`;
+  const call = async (p: string, body?: any) => {
+    const r = await fetch(base + p, { method: body ? 'POST' : 'GET', headers: { 'x-cruz-token': 'test-token', 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+    return { status: r.status, json: (await r.json()) as any };
+  };
+  try {
+    // skills
+    assert.equal((await call('/api/skills/create', { name: 'api-skill', description: 'Test skill', body: 'Do the thing' })).status, 200);
+    const sk = (await call('/api/skills')).json.skills.find((s: any) => s.name === 'api-skill');
+    assert.equal(sk.source, 'yours');
+    assert.equal(sk.enabled, true);
+    await call('/api/skills/toggle', { name: 'api-skill', enabled: false });
+    assert.equal((await call('/api/skills')).json.skills.find((s: any) => s.name === 'api-skill').enabled, false);
+    const md = Buffer.from('---\nname: uploaded\ndescription: From an upload\n---\nhi').toString('base64');
+    assert.equal((await call('/api/skills/install', { fileName: 'u.md', data: md })).json.skill.name, 'uploaded');
+    assert.equal((await call('/api/skills/delete', { name: 'build-app' })).status, 400, "built-in skills can't be deleted");
+    assert.equal((await call('/api/skills/delete', { name: 'api-skill' })).status, 200);
+
+    // backgrounds: only real pictures, served back with the token, deletable
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32)]);
+    assert.equal((await call('/api/backgrounds', { fileName: 'fake.png', data: Buffer.from('not a png').toString('base64') })).status, 400);
+    assert.equal((await call('/api/backgrounds', { fileName: 'x.exe', data: png.toString('base64') })).status, 400);
+    const up = await call('/api/backgrounds', { fileName: 'My beach.png', data: png.toString('base64') });
+    assert.equal(up.status, 200);
+    assert.deepEqual((await call('/api/backgrounds')).json.backgrounds, [{ id: up.json.id, name: 'My beach' }]);
+    const got = await fetch(`${base}/api/backgrounds/file?id=${up.json.id}&token=test-token`);
+    assert.equal(got.headers.get('content-type'), 'image/png');
+    assert.deepEqual(Buffer.from(await got.arrayBuffer()), png);
+    assert.equal((await fetch(`${base}/api/backgrounds/file?id=${up.json.id}`)).status, 401);
+    assert.equal((await fetch(`${base}/api/backgrounds/file?id=../config&token=test-token`)).status, 404);
+    await call('/api/backgrounds/delete', { id: up.json.id });
+    assert.deepEqual((await call('/api/backgrounds')).json.backgrounds, []);
+
+    // team settings
+    assert.equal((await call('/api/config', { team: { mode: 'off', maxAgents: 9, worker: 'auto' } })).status, 200);
+    assert.deepEqual((await call('/api/config')).json.team, { mode: 'off', maxAgents: 6, worker: 'auto' });
+    assert.equal((await call('/api/config', { team: { worker: 'bad model' } })).status, 400);
+  } finally {
+    await srv.close();
+  }
+});
