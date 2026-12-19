@@ -19,7 +19,8 @@ import { Agent } from './agent.ts';
 import { Permissions } from './permissions.ts';
 import { builtinTools } from './tools/index.ts';
 import { WebFetch, WebSearch } from './tools/web.ts';
-import { discoverSkills } from './tools/misc.ts';
+import { discoverSkills, makeSkillTool } from './tools/misc.ts';
+import { listSkills, createSkill, installSkillFile, installSkillFolder, readSkill, updateSkill, deleteSkill, expandSkillCommand } from './skillstore.ts';
 import { killAllShells } from './tools/shell.ts';
 import { startMcpServers } from './mcp.ts';
 import type { McpClient } from './mcp.ts';
@@ -376,16 +377,17 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     const folder = c.mode === 'project' ? c.folder : null;
     if (c.mode === 'project' && (!folder || !fs.existsSync(folder))) throw new Error('Choose a folder for this project first: Project mode works in a folder on disk.');
     const hasKnowledge = !!store.getProject(c.projectId)?.knowledge.length;
-    const key = `${c.mode}|${folder}|${profileName}|${provider.model}|${c.webSearch ? 1 : 0}|${hasKnowledge ? 1 : 0}|${JSON.stringify(g.profiles[profileName])}`;
+    const skillKey = discoverSkills(c.mode === "project" ? (folder ?? null) : null).map((s) => s.name).join(',');
+    const key = `${c.mode}|${folder}|${profileName}|${provider.model}|${c.webSearch ? 1 : 0}|${hasKnowledge ? 1 : 0}|${skillKey}|${JSON.stringify(g.profiles[profileName])}`;
     const cached = agents.get(c.id);
     if (cached?.key === key) return cached.agent;
 
     const root = folder ?? os.homedir();
     const cfg = loadConfig(root);
-    const skills = c.mode === 'project' ? discoverSkills(root) : [];
+    const skills = discoverSkills(c.mode === 'project' ? root : null);
     let mcp: McpClient[] = cached?.mcp ?? [];
     if (c.mode === 'project' && !cached && Object.keys(cfg.mcpServers ?? {}).length) mcp = await startMcpServers(cfg.mcpServers, root);
-    const tools = c.mode === 'project' ? [...builtinTools(cfg, skills), ...mcp.flatMap((m) => m.tools)] : c.webSearch ? [WebSearch, WebFetch] : [];
+    const tools = c.mode === 'project' ? [...builtinTools(cfg, skills), ...mcp.flatMap((m) => m.tools)] : [...(c.webSearch ? [WebSearch, WebFetch] : []), ...(skills.length ? [makeSkillTool(skills)] : [])];
     if (hasKnowledge && c.projectId) {
       const pid = c.projectId;
       tools.push(knowledgeTool(pid, (q) => queryVector(profileName, pid, q)));
@@ -679,7 +681,10 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       if (!text && !atts.length) throw new Error('Empty message');
       const parent = b.editOf ? (c.nodes[String(b.editOf)]?.parent ?? null) : c.current;
       userNode = { id: store.newId('n'), parent, role: 'user', createdAt: Date.now(), content: text, attachments: atts.length ? atts : undefined };
-      userNode.sent = userContent(c, text, atts, provider, agent.cwd);
+      // "/skill-name …" runs one of your skills on the rest of the message
+      const viaSkill = expandSkillCommand(text, discoverSkills(c.mode === 'project' ? agent.cwd : null));
+      userNode.sent = userContent(c, viaSkill?.text ?? text, atts, provider, agent.cwd);
+      if (viaSkill) userNode.skill = viaSkill.name;
       c.nodes[userNode.id] = userNode;
       if (!Object.values(c.nodes).some((n) => n.role === 'assistant')) c.title = titleFrom(text || atts[0]?.name || 'New chat');
     }
@@ -799,6 +804,15 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     const f = c?.folder ?? store.getProject(projectId ?? c?.projectId)?.folder;
     if (!f || !fs.existsSync(f)) throw new Error('This conversation has no project folder');
     return f;
+  };
+  /** The project folder a skills request is about, if any. */
+  const skillRoot = (url: URL): string | null => {
+    if (!url.searchParams.get('conv') && !url.searchParams.get('project')) return null;
+    try {
+      return folderOf(url.searchParams.get('conv'), url.searchParams.get('project'));
+    } catch {
+      return null;
+    }
   };
   const inside = (root: string, rel: string) => {
     const abs = path.resolve(root, rel);
@@ -1333,6 +1347,52 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           if (r?.error) return json(res, 500, { error: r.error });
           broadcast({ type: 'update_installed', update: r?.update ?? null });
           return json(res, 200, { installed: !!r?.installed, update: r?.update ?? null });
+        }
+        case 'GET /api/skills': {
+          const root = skillRoot(url);
+          return json(res, 200, { skills: listSkills(root, globalCfg().disabledSkills ?? []).map(({ file, dir, ...s }) => ({ ...s, dir })) });
+        }
+        case 'GET /api/skills/get': {
+          try {
+            const root = skillRoot(url);
+            const r = readSkill(String(url.searchParams.get('name') ?? ''), root);
+            return json(res, 200, { text: r.text, source: r.entry.source, dir: r.entry.dir });
+          } catch (e: any) {
+            return json(res, 404, { error: e.message });
+          }
+        }
+        case 'POST /api/skills/create':
+        case 'POST /api/skills/install':
+        case 'POST /api/skills/update':
+        case 'POST /api/skills/delete':
+        case 'POST /api/skills/toggle': {
+          const b = await readBody(req);
+          try {
+            let skill: any = null;
+            if (route === 'POST /api/skills/create') skill = createSkill(String(b.name ?? ''), String(b.description ?? ''), String(b.body ?? ''));
+            else if (route === 'POST /api/skills/install') {
+              if (typeof b.data === 'string') skill = installSkillFile(String(b.fileName ?? 'skill.zip'), Buffer.from(b.data, 'base64'));
+              else if (typeof b.folder === 'string') skill = installSkillFolder(b.folder);
+              else {
+                const dir = await pickFolder('Choose a skill folder (it has a SKILL.md)');
+                if (!dir) return json(res, 200, { cancelled: true });
+                skill = installSkillFolder(dir);
+              }
+            } else if (route === 'POST /api/skills/update') skill = updateSkill(String(b.name ?? ''), String(b.text ?? ''));
+            else if (route === 'POST /api/skills/delete') deleteSkill(String(b.name ?? ''));
+            else {
+              const g = globalCfg();
+              const off = new Set(g.disabledSkills ?? []);
+              if (b.enabled) off.delete(String(b.name));
+              else off.add(String(b.name));
+              g.disabledSkills = [...off];
+              saveGlobalConfig(g);
+            }
+            for (const [id, a] of agents) if (!runs.has(id)) a.key = '';
+            return json(res, 200, { ok: true, skill: skill && { name: skill.name, description: skill.description, source: skill.source } });
+          } catch (e: any) {
+            return json(res, 400, { error: e?.message ?? String(e) });
+          }
         }
         case 'GET /api/bench':
           return json(res, 200, { tasks: listTasks(), reports: listReports(), running: bench.state });

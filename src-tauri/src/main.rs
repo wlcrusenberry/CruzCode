@@ -241,6 +241,10 @@ fn open_window(app: &AppHandle, url: &str) {
 }
 
 fn command(app: &AppHandle, cmd: &str) {
+    if cmd == "quit" {
+        app.exit(0);
+        return;
+    }
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.eval(&format!("window.cruzCommand && window.cruzCommand({:?})", cmd));
         let _ = w.set_focus();
@@ -294,6 +298,10 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             &item("package", if cfg!(windows) { "Package as App…" } else { "Package as Mac App (DMG)…" }, None)?,
             &sep()?,
             &PredefinedMenuItem::close_window(app, None)?,
+            #[cfg(not(target_os = "macos"))]
+            &sep()?,
+            #[cfg(not(target_os = "macos"))]
+            &item("quit", "Quit Cruz", Some("CmdOrCtrl+Q"))?,
         ],
     )?;
     let edit = Submenu::with_items(
@@ -385,9 +393,17 @@ fn main() {
                 }
             }
         }
-        #[cfg(target_os = "macos")]
-        RunEvent::Reopen { has_visible_windows: false, .. } => {
+        // the close button (and Close Window) minimizes; Quit (⌘Q / Ctrl+Q, the app or File menu) really quits
+        RunEvent::WindowEvent { label, event: tauri::WindowEvent::CloseRequested { api, .. }, .. } if label == "main" => {
+            api.prevent_close();
             if let Some(w) = app.get_webview_window("main") {
+                let _ = w.minimize();
+            }
+        }
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen { .. } => {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
                 let _ = w.show();
                 let _ = w.set_focus();
             }

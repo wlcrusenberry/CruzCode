@@ -98,6 +98,8 @@ export type Config = {
   updateFeed?: string;
   /** How many chats may use one model server at once (default: Tiiny 1, others 2). */
   parallelPerServer?: number;
+  /** Skills turned off in Settings → Skills (by name). */
+  disabledSkills?: string[];
   /** Help for smaller local models: tool-call repair, per-model tuning, a lean context, a planner. */
   assist?: AssistConfig;
   /** GitHub sign-in for the Git panel: the user's own token. Only ever sent to github.com. */

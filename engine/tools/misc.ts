@@ -1,11 +1,11 @@
 // TodoWrite, Task (subagents), AskUserQuestion, ExitPlanMode, Skill.
-import { skillsDir } from '../paths.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { obj, ToolError } from './types.ts';
 import type { Tool, Todo } from './types.ts';
 import { color, println, choose, canAsk, ask, renderMarkdown, emit, guiMode } from '../ui.ts';
-import { HOME } from '../config.ts';
+import { loadGlobalConfig } from '../config.ts';
+import { listSkills } from '../skillstore.ts';
 
 export function renderTodos(todos: Todo[]) {
   if (guiMode()) return emit({ type: 'todos', todos });
@@ -113,26 +113,13 @@ export const ExitPlanMode: Tool = {
 
 export type SkillInfo = { name: string; description: string; file: string };
 
-export function discoverSkills(cwd: string): SkillInfo[] {
-  const roots = [skillsDir(), path.join(HOME, 'skills'), path.join(cwd, '.cruz', 'skills'), path.join(cwd, '.claude', 'skills')];
-  const found = new Map<string, SkillInfo>();
-  for (const r of roots) {
-    let dirs: string[] = [];
-    try {
-      dirs = fs.readdirSync(r);
-    } catch {
-      continue;
-    }
-    for (const d of dirs) {
-      const file = path.join(r, d, 'SKILL.md');
-      if (!fs.existsSync(file)) continue;
-      const text = fs.readFileSync(file, 'utf8');
-      const fm = text.match(/^---\n([\s\S]*?)\n---/);
-      const get = (k: string) => fm?.[1].match(new RegExp(`^${k}:\\s*(.*)$`, 'm'))?.[1].trim().replace(/^["']|["']$/g, '');
-      found.set(get('name') || d, { name: get('name') || d, description: get('description') || '', file });
-    }
-  }
-  return [...found.values()];
+/** Skills Cruz can use from this folder (built-in, yours, the project's), minus the ones turned off in Settings.
+ *  With no folder (Chat mode), only yours: built-in skills are about projects on disk. */
+export function discoverSkills(cwd: string | null, o: { includeBuiltIn?: boolean } = {}): SkillInfo[] {
+  const disabled = loadGlobalConfig()?.disabledSkills ?? [];
+  return listSkills(cwd, disabled)
+    .filter((s) => s.enabled && (cwd || o.includeBuiltIn || s.source !== 'built-in'))
+    .map((s) => ({ name: s.name, description: s.description, file: s.file }));
 }
 
 export function makeSkillTool(skills: SkillInfo[]): Tool {

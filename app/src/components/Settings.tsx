@@ -5,7 +5,8 @@ import { checkForUpdates, installUpdate } from '../lib/updates';
 import type { UpdateCheck } from '../lib/updates';
 import { useEffect, useState } from 'react';
 import clsx from 'clsx';
-import { Plug, ScrollText, Palette, Code2, Database, Keyboard, Info, Plus, Trash2, RefreshCw, Check, Server, Cpu, Laptop, Globe2, ChevronLeft, Search, Loader2, Github, GitBranch, Lock, Gauge } from 'lucide-react';
+import { Plug, ScrollText, Palette, Code2, Database, Keyboard, Info, Plus, Trash2, RefreshCw, Check, Server, Cpu, Laptop, Globe2, ChevronLeft, Search, Loader2, Github, GitBranch, Lock, Gauge, Sparkles } from 'lucide-react';
+import { Skills } from './Skills';
 import { Benchmark } from './Benchmark';
 import { useStore } from '../store';
 import { api, reveal, openUrl } from '../api';
@@ -19,6 +20,7 @@ const TABS = [
   { id: 'instructions', label: 'Instructions', icon: ScrollText },
   { id: 'appearance', label: 'Appearance', icon: Palette },
   { id: 'coding', label: 'Coding', icon: Code2 },
+  { id: 'skills', label: 'Skills', icon: Sparkles },
   { id: 'benchmark', label: 'Benchmark', icon: Gauge },
   { id: 'github', label: 'GitHub', icon: Github },
   { id: 'data', label: 'Data', icon: Database },
@@ -44,6 +46,7 @@ export function SettingsModal({ tab: initial }: { tab?: string }) {
           {tab === 'instructions' && <Instructions />}
           {tab === 'appearance' && <Appearance />}
           {tab === 'coding' && <Coding />}
+          {tab === 'skills' && <Skills />}
           {tab === 'benchmark' && <Benchmark />}
           {tab === 'github' && <GitHubTab />}
           {tab === 'data' && <DataTab />}

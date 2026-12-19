@@ -88,6 +88,11 @@ function UserMessage({ node, conv, onEdit }: { node: Node; conv: Conversation; o
           <ShieldAlert size={12} className="text-warn" /> Sent automatically by Cruz's validation
         </div>
       )}
+      {node.skill && (
+        <div className="flex items-center gap-1.5 text-[11.5px] text-muted">
+          <Sparkles size={12} className="text-accent" /> Skill: {node.skill}
+        </div>
+      )}
       {node.content && (
         <div className={clsx('relative max-w-[85%] rounded-2xl rounded-br-md px-4 py-2.5 leading-relaxed', node.auto ? 'border border-line bg-bg-2 text-[13px] text-fg-2' : 'bg-user text-[15px]')}>
           <div className={clsx('whitespace-pre-wrap break-words', long && !expanded && 'max-h-80 overflow-hidden [mask-image:linear-gradient(to_bottom,black_75%,transparent)]')}>{node.content}</div>

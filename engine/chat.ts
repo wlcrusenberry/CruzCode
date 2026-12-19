@@ -127,6 +127,7 @@ export function systemPromptFor(o: PromptInput): string {
 
   const parts = [customCore(cfg) ?? CHAT_CORE, ...(o.local && o.directMode !== false ? [DIRECT_MODE] : []), ARTIFACTS, VALIDATE_CHAT];
   parts.push(`# Environment\nDate: ${new Date().toISOString().slice(0, 10)}\nThe user is on ${osName()}. Model: ${o.model}.${conv.webSearch ? '\nYou have WebSearch and WebFetch tools: use them for current events, facts you are unsure of, and documentation.' : '\nYou have no internet access in this chat.'}\nThis is a chat: you cannot run commands or touch the user's files here. For building and running a project on disk, the user can switch this chat to Project mode (Code button).`);
+  if (o.skills.length) parts.push(`# Skills\nThe user added these skills. When a request matches one, load it with the Skill tool first and follow its instructions:\n${o.skills.map((s) => `- ${s.name}: ${s.description}`).join('\n')}`);
   if (cfg.appendSystemPrompt) parts.push(cfg.appendSystemPrompt);
   parts.push(...extra);
   if (guide) parts.push(guide + `\n\nIn this chat you can't run the scripts: deliver a type="project" artifact that includes packaging/build-dmg.sh and the helper scripts it needs (write them in full), and tell the user to save the project and run packaging/build-dmg.sh, or open it in Project mode so Cruz can run it.`);

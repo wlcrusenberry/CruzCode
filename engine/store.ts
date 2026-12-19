@@ -56,6 +56,8 @@ export type Node = {
   routeKind?: string;
   routeProfile?: string;
   auto?: boolean;
+  /** user: the skill this message ran with /name. */
+  skill?: string;
   error?: string;
   stopped?: boolean;
   /** assistant: still being written, or cut off because Cruz closed mid-reply (saved progress shows). */

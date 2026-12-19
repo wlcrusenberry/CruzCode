@@ -49,6 +49,8 @@ export type Node = {
   model?: string;
   route?: string;
   auto?: boolean;
+  /** user: the skill this message ran with /name. */
+  skill?: string;
   error?: string;
   stopped?: boolean;
   interrupted?: boolean;
