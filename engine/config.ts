@@ -63,6 +63,15 @@ export type AssistConfig = {
   planner?: string;
 };
 
+export type TeamConfig = {
+  /** "auto" (default): split a task in Project mode when the coordinator finds independent jobs; "off": one agent. */
+  mode?: 'auto' | 'off';
+  /** Most agents at once (2-6, default 3). */
+  maxAgents?: number;
+  /** The workers' model: "same" (default), "auto" (a smaller, faster model), or "profile/model". */
+  worker?: string;
+};
+
 export type Config = {
   activeProfile: string;
   profiles: Record<string, Profile>;
@@ -98,6 +107,8 @@ export type Config = {
   updateFeed?: string;
   /** How many chats may use one model server at once (default: Tiiny 1, others 2). */
   parallelPerServer?: number;
+  /** Team mode: several agents split a task in Project mode. */
+  team?: TeamConfig;
   /** Skills turned off in Settings → Skills (by name). */
   disabledSkills?: string[];
   /** Help for smaller local models: tool-call repair, per-model tuning, a lean context, a planner. */

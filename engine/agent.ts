@@ -11,6 +11,7 @@ import { Permissions } from './permissions.ts';
 import { buildSystemPrompt, customCore } from './context.ts';
 import { assistOf, repairCall, looksLikeBrokenCall, announcesWork } from './assist.ts';
 import { modelTuning, isLean, LEAN_DROP } from './modeltune.ts';
+import { runTeam, teamOf, looksLikeTeamWork } from './team.ts';
 import type { SkillInfo } from './tools/misc.ts';
 import { Session } from './session.ts';
 import { runHooks } from './hooks.ts';
@@ -34,6 +35,11 @@ export type AgentOptions = {
   systemPrompt?: () => string;
   /** A stronger model that writes a plan before each task (assist.planner); null when there is none. */
   planner?: () => Provider | null | Promise<Provider | null>;
+  /** Team mode for this agent's tasks (Project mode): present to allow it; `worker` gives the workers' model. */
+  team?: { worker?: () => Provider | null };
+  /** For a team worker: refuse changes to files another worker owns (returns the reason), and report each tool use. */
+  fileGuard?: (absPath: string) => string | null;
+  onTool?: (summary: string) => void;
 };
 
 const SUB_LABEL = '  ';
@@ -172,6 +178,22 @@ export class Agent {
           return null;
         });
         if (plan) input = `${input}\n\n<plan>\n${plan}\n</plan>\nA planning model read the request and the file list and wrote this plan. Follow it, checking each step against what you find in the files.`;
+      }
+      if (typeof input === 'string' && !this.o.sub && this.o.team && teamOf(this.o.config).mode !== 'off' && this.mode !== 'plan' && looksLikeTeamWork(input)) {
+        const request = input;
+        const report = await runTeam({
+          coordinator: this.o.provider,
+          cwd: this.cwd,
+          request,
+          maxAgents: teamOf(this.o.config).maxAgents,
+          signal,
+          track: (u) => this.track(u),
+          work: (job, prompt, owned, onTool) => this.runWorker(prompt, owned, onTool, signal),
+        });
+        if (report) {
+          this.teamRuns++;
+          input = `${request}\n\n<team-report>\n${report}\n</team-report>\nA team of agents just worked on this request in parallel; their reports are above. Review what they did (read the changed files), fix anything missing, inconsistent or broken between their parts, run the project's checks, then give the final answer.`;
+        }
       }
       this.push({ role: 'user', content: input });
       return await this.loop(signal);
@@ -409,7 +431,15 @@ export class Agent {
     if (missing.length) return { text: `Error: ${tool.name} is missing required parameter(s): ${missing.join(', ')}. Parameters: ${JSON.stringify(tool.parameters.properties)}` };
     call.function.arguments = JSON.stringify(input);
 
+    if (this.o.fileGuard && !tool.readOnly && typeof input.file_path === 'string') {
+      const why = this.o.fileGuard(path.resolve(this.cwd, input.file_path));
+      if (why) {
+        this.miss('not-my-file');
+        return { text: `Error: ${why}` };
+      }
+    }
     if (!this.o.quiet) toolLine(tool.name, tool.summarize?.(input) ?? '', sub);
+    this.o.onTool?.(`${tool.name} ${tool.summarize?.(input) ?? ''}`.trim());
     this.toolUses++;
 
     const decision = await this.o.permissions.check(tool, input, this.mode, (m) => (this.mode = m));
@@ -526,6 +556,25 @@ export class Agent {
       return v.value && typeof v.value === 'object' && !Array.isArray(v.value) ? v.value : null;
     } catch {
       return null;
+    }
+  }
+
+  teamRuns = 0;
+
+  /** One team worker: a fresh agent with its own context, limited to its own files. */
+  private async runWorker(prompt: string, owned: (abs: string) => string | null, onTool: (s: string) => void, signal: AbortSignal) {
+    const provider = this.o.team?.worker?.() ?? this.o.provider;
+    const w = new Agent({ ...this.o, provider, sub: 'general-purpose', session: undefined, quiet: true, planner: undefined, team: undefined, fileGuard: owned, onTool, state: { readFiles: new Map(), todos: [], shells: this.state.shells } });
+    w.cwd = this.cwd;
+    const onAbort = () => w.abort();
+    signal.addEventListener('abort', onAbort, { once: true });
+    try {
+      const report = await w.send(prompt);
+      this.usage.prompt += w.usage.prompt;
+      this.usage.completion += w.usage.completion;
+      return { report: report || '(no report)', tools: w.toolUses, model: provider.model };
+    } finally {
+      signal.removeEventListener('abort', onAbort);
     }
   }
 

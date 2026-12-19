@@ -15,7 +15,11 @@ export type Block =
   /** Auto picked the model for this task. */
   | { t: 'route'; text: string }
   | { t: 'error'; text: string }
-  | { t: 'ask'; id: string; req: AskReq; answer?: string };
+  | { t: 'ask'; id: string; req: AskReq; answer?: string }
+  /** Team mode: the agents working on parts of the task at the same time. */
+  | { t: 'team'; workers: TeamWorker[]; note?: string };
+
+export type TeamWorker = { id: string; title: string; status: 'waiting' | 'working' | 'done' | 'failed'; tools: number; activity?: string; report?: string; model?: string };
 
 export function applyEvent(blocks: Block[], e: any): Block[] {
   const last = blocks[blocks.length - 1];
@@ -57,6 +61,17 @@ export function applyEvent(blocks: Block[], e: any): Block[] {
       else blocks.push({ t: 'todos', todos: e.todos });
       break;
     }
+    case 'team': {
+      const b = [...blocks].reverse().find((x) => x.t === 'team') as Extract<Block, { t: 'team' }> | undefined;
+      if (b && !b.workers.every((w) => w.status === 'done' || w.status === 'failed')) {
+        b.workers = e.workers;
+        if (e.note) b.note = e.note;
+      } else {
+        closeAll(blocks);
+        blocks.push({ t: 'team', workers: e.workers, note: e.note });
+      }
+      break;
+    }
     case 'plan':
       blocks.push({ t: 'plan', text: e.text });
       break;
@@ -95,6 +110,7 @@ export function finishBlocks(blocks: Block[]) {
   for (const b of blocks) {
     if (b.t === 'tool' && !b.done) b.done = true;
     if (b.t === 'text' || b.t === 'thinking') b.open = false;
+    if (b.t === 'team') for (const w of b.workers) if (w.status === 'working' || w.status === 'waiting') w.status = 'failed';
   }
   return blocks;
 }

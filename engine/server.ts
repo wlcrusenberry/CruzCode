@@ -34,6 +34,7 @@ import type { Conversation, Node, Attachment } from './store.ts';
 import { systemPromptFor } from './chat.ts';
 import { classify as classifyTask, route as routeTask, isLocalUrl, paramsB } from './router.ts';
 import { assistOf } from './assist.ts';
+import { teamOf } from './team.ts';
 import { runBench, listTasks, listReports, loadReport } from './bench.ts';
 import type { Candidate } from './router.ts';
 import { detectChecks, staticChecks, runCheck, failureReport, artifactProblems, appRunCommand, runApp } from './validate.ts';
@@ -344,6 +345,25 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     }
   };
 
+  /** Team workers' model (Settings → Coding → Team): the chat's own, a set model, or with "auto" a smaller, faster
+   *  connected model that can use tools. */
+  const workerFor = (main: Provider): Provider | null => {
+    const g = globalCfg();
+    const w = g.team?.worker ?? 'same';
+    if (w === 'same' || !w) return null;
+    if (w !== 'auto') {
+      const at = w.indexOf('/');
+      return at > 0 && g.profiles[w.slice(0, at)] ? providerFor(w.slice(0, at), w.slice(at + 1)) : null;
+    }
+    const mainB = paramsB(main.info ?? ({ id: main.model } as any));
+    const cands: Candidate[] = [];
+    for (const [name, st] of conn)
+      if (st.ok && g.profiles[name])
+        for (const m of st.models) if (m.id !== main.model && m.tools !== false && paramsB(m) > 0 && paramsB(m) < mainB) cands.push({ profile: name, profileType: g.profiles[name].type, model: m });
+    const r = routeTask(cands, { kind: 'code', label: 'team work', needsTools: true });
+    return r ? providerFor(r.profile, r.model) : null;
+  };
+
   /** The benchmark run in progress, if any (one at a time). */
   const bench: { state: null | { profile: string; model: string; planner: string | null; index: number; of: number; task: string; results: any[] }; abort: AbortController | null } = { state: null, abort: null };
 
@@ -407,6 +427,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       skills,
       state: cached?.agent.state,
       planner: c.mode === 'project' ? () => plannerFor(provider) : undefined,
+      team: c.mode === 'project' ? { worker: () => workerFor(provider) } : undefined,
       systemPrompt: () =>
         systemPromptFor({
           conv: store.getConversation(c.id) ?? c,
@@ -1103,6 +1124,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
             routePrefs: g.routePrefs ?? {},
             parallelPerServer: g.parallelPerServer ?? null,
             assist: { enabled: assistOf(g).enabled, planner: assistOf(g).planner },
+            team: teamOf(g),
             updateFeed: g.updateFeed ?? '',
             configFile: path.join(HOME, 'config.json'),
           });
@@ -1145,6 +1167,17 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
             if (f && !/^https?:\/\/\S+$/i.test(f)) return json(res, 400, { error: 'The update feed must be an http(s) address of a latest.json' });
             if (f) g.updateFeed = f;
             else delete g.updateFeed;
+          }
+          if (b.team && typeof b.team === 'object') {
+            const t = { ...(g.team ?? {}) };
+            if (b.team.mode === 'auto' || b.team.mode === 'off') t.mode = b.team.mode;
+            if (b.team.maxAgents !== undefined) t.maxAgents = Math.min(6, Math.max(2, Math.round(Number(b.team.maxAgents)) || 3));
+            if (typeof b.team.worker === 'string') {
+              const w = b.team.worker.trim();
+              if (w === 'same' || w === 'auto' || /^[^/\s]+\/\S+$/.test(w)) t.worker = w;
+              else return json(res, 400, { error: 'Team workers must be same, auto, or connection/model' });
+            }
+            g.team = t;
           }
           if (b.assist && typeof b.assist === 'object') {
             const a = { ...(g.assist ?? {}) };

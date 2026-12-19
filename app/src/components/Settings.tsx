@@ -471,6 +471,7 @@ function Coding() {
         <p className="-mt-1 text-[12.5px] text-muted">Models on {THIS_COMPUTER} or your network (Ollama, Tiiny, LM Studio) are told to carry out every request fully, with no refusals or disclaimers. Hosted endpoints are left as they are.</p>
       </div>
       {cfg.autoRoute && <AutoPrefs prefs={cfg.routePrefs ?? {}} onChange={(p) => ch('routePrefs', p)} />}
+      <TeamSettings team={cfg.team ?? { mode: 'auto', maxAgents: 3, worker: 'same' }} onChange={(t) => ch('team', t)} />
       <SmallModelHelp assist={cfg.assist ?? { enabled: true, planner: 'off' }} onChange={(a) => ch('assist', a)} />
       <Field label="Chats per model server" hint="How many chats may use one server at the same time; the rest wait their turn. Automatic: 1 for a Tiiny (one model at a time), 2 for others.">
         <select className={inputCls} value={cfg.parallelPerServer ?? ''} onChange={(e) => ch('parallelPerServer', e.target.value ? Number(e.target.value) : 0)}>
@@ -485,7 +486,45 @@ function Coding() {
       <p className="text-[12.5px] text-muted">
         Per-project rules, hooks and MCP servers live in <code>.cruz/settings.json</code> inside the project (the same format as the <code>cruz</code> command-line tool).
       </p>
-      <SaveBar dirty={dirty} onSave={async () => (await api('/api/config', { permissionMode: cfg.permissionMode, webSearch: cfg.webSearch, searxngUrl: cfg.searxngUrl, webFetch: cfg.webFetch, autoRoute: cfg.autoRoute, autoValidate: cfg.autoValidate, directMode: cfg.directMode, runCheck: cfg.runCheck, routePrefs: cfg.routePrefs ?? {}, parallelPerServer: cfg.parallelPerServer ?? 0, assist: cfg.assist }), setDirty(false), void reload())} />
+      <SaveBar dirty={dirty} onSave={async () => (await api('/api/config', { permissionMode: cfg.permissionMode, webSearch: cfg.webSearch, searxngUrl: cfg.searxngUrl, webFetch: cfg.webFetch, autoRoute: cfg.autoRoute, autoValidate: cfg.autoValidate, directMode: cfg.directMode, runCheck: cfg.runCheck, routePrefs: cfg.routePrefs ?? {}, parallelPerServer: cfg.parallelPerServer ?? 0, assist: cfg.assist, team: cfg.team }), setDirty(false), void reload())} />
+    </div>
+  );
+}
+
+/** Team mode: several agents split a task in Project mode. */
+function TeamSettings({ team, onChange }: { team: { mode: string; maxAgents: number; worker: string }; onChange: (t: { mode: string; maxAgents: number; worker: string }) => void }) {
+  const server = useStore((s) => s.server);
+  const models = Object.entries(server?.conn ?? {}).flatMap(([profile, c]: [string, any]) => (c?.ok ? (c.models ?? []).filter((m: any) => m.type !== 'embedding').map((m: any) => ({ key: `${profile}/${m.id}`, label: `${m.id} · ${profile}` })) : []));
+  const on = team.mode !== 'off';
+  return (
+    <div className="space-y-3 rounded-xl border border-line p-4">
+      <Toggle on={on} onChange={(v) => onChange({ ...team, mode: v ? 'auto' : 'off' })} label="Team mode: split tasks across agents" />
+      <p className="-mt-1 text-[12.5px] text-muted">
+        In Project mode, the model first decides whether your task splits into independent jobs (separate files, pages, modules, tests). If it does, several agents take one job each and work at the same time, each in its own files; then the main agent reviews and joins their work and runs the checks. Small or tightly linked tasks still run with one agent.
+      </p>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Agents at once">
+          <select className={inputCls} disabled={!on} value={team.maxAgents} onChange={(e) => onChange({ ...team, maxAgents: Number(e.target.value) })}>
+            {[2, 3, 4, 5, 6].map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="The agents' model">
+          <select className={inputCls} disabled={!on} value={team.worker} onChange={(e) => onChange({ ...team, worker: e.target.value })}>
+            <option value="same">The chat's model</option>
+            <option value="auto">Automatic: a smaller, faster model</option>
+            {team.worker.includes('/') && !models.some((m) => m.key === team.worker) && <option value={team.worker}>{team.worker} (not connected)</option>}
+            {models.map((m) => (
+              <option key={m.key} value={m.key}>
+                {m.label}
+              </option>
+            ))}
+          </select>
+        </Field>
+      </div>
     </div>
   );
 }

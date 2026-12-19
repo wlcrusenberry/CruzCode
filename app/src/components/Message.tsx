@@ -2,10 +2,7 @@
 // cards, diffs, to-dos, permission questions), with copy / edit / regenerate and ‹ 1/2 › version switching.
 import { memo, useMemo, useState } from 'react';
 import clsx from 'clsx';
-import {
-  Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, Pencil, RefreshCw, Brain, Terminal, FileText, FilePen, Search, Globe,
-  ListTodo, Bot, AlertTriangle, FolderTree, Wrench, ShieldQuestion, Code2, FileCode2, Image as ImageIcon, Boxes, Network, Paperclip, CircleStop, Info, Sparkles, ShieldCheck, ShieldAlert,
-} from 'lucide-react';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, Pencil, RefreshCw, Brain, Terminal, FileText, FilePen, Search, Globe, ListTodo, Bot, AlertTriangle, FolderTree, Wrench, ShieldQuestion, Code2, FileCode2, Image as ImageIcon, Boxes, Network, Paperclip, CircleStop, Info, Sparkles, ShieldCheck, ShieldAlert, Users, Loader2, X, Circle } from 'lucide-react';
 import { Markdown } from './Markdown';
 import { Button, copyText, Spinner, fmtBytes } from './ui';
 import { api, attachmentUrl } from '../api';
@@ -200,6 +197,8 @@ function AssistantMessage({ node, conv, live, isLast, versionOf }: { node: Node;
               );
             case 'ask':
               return <AskCard key={i} b={b} />;
+            case 'team':
+              return <TeamCard key={i} b={b} />;
           }
         })}
         {streaming && (
@@ -310,6 +309,34 @@ function DiffView({ diff }: { diff: NonNullable<Extract<Block, { t: 'tool' }>['d
         </div>
       ))}
       {diff.more > 0 && <div className="px-4 py-1 text-muted">… {diff.more} more lines</div>}
+    </div>
+  );
+}
+
+/** Team mode: each agent working on part of the task, live. */
+function TeamCard({ b }: { b: Extract<Block, { t: 'team' }> }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const done = b.workers.filter((w) => w.status === 'done').length;
+  return (
+    <div className="rounded-xl border border-line bg-bg-2/70 p-3">
+      <div className="mb-2 flex items-center gap-2 text-[13px] font-semibold">
+        <Users size={14} className="text-accent" /> Team of {b.workers.length} agents
+        <span className="font-normal text-muted">
+          · {done}/{b.workers.length} done
+        </span>
+      </div>
+      <ul className="space-y-1">
+        {b.workers.map((w) => (
+          <li key={w.id} className="text-[12.5px]">
+            <button className="flex w-full items-center gap-2 text-left" onClick={() => setOpen(open === w.id ? null : w.id)} disabled={!w.report}>
+              {w.status === 'working' ? <Loader2 size={13} className="shrink-0 animate-spin text-accent" /> : w.status === 'done' ? <Check size={13} className="shrink-0 text-ok" /> : w.status === 'failed' ? <X size={13} className="shrink-0 text-err" /> : <Circle size={13} className="shrink-0 text-muted" />}
+              <span className="shrink-0 font-medium">{w.title}</span>
+              <span className="min-w-0 flex-1 truncate text-muted">{w.status === 'working' ? w.activity ?? 'starting…' : w.status === 'waiting' ? 'waiting for another agent' : `${w.tools} tool uses${w.model ? ` · ${w.model}` : ''}`}</span>
+            </button>
+            {open === w.id && w.report && <div className="mt-1 ml-5 rounded-lg bg-bg px-3 py-2 text-[12.5px]"><Markdown text={w.report} /></div>}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

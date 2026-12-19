@@ -209,6 +209,7 @@ async function main() {
       skills,
       session,
       quiet: !interactive,
+      team: {},
     });
 
   // which conversation
