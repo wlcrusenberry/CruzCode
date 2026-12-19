@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-export const VERSION = '2.3.1';
+export const VERSION = '0.0.5';
 export const HOME = process.env.CRUZ_HOME || path.join(os.homedir(), '.cruz');
 
 export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'yolo';
