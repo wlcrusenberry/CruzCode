@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
 import { Plug, ScrollText, Palette, Code2, Database, Keyboard, Info, Plus, Trash2, RefreshCw, Check, Server, Cpu, Laptop, Globe2, ChevronLeft, Search, Loader2, Github, GitBranch, Lock, Gauge, Sparkles } from 'lucide-react';
 import { Skills } from './Skills';
+import { GitHubRepos } from './GitHubRepos';
 import { Benchmark } from './Benchmark';
 import { useStore } from '../store';
 import { api, reveal, openUrl, token } from '../api';
@@ -849,21 +850,15 @@ function Updates() {
   );
 }
 
-type Repo = { fullName: string; private: boolean; description: string; url: string; html: string; updated: string };
 
 function GitHubTab() {
   const toast = useStore((s) => s.toast);
   const [info, setInfo] = useState<{ github: { login: string; name?: string; avatar?: string } | null; ghCli: boolean; git: boolean } | null>(null);
   const [token, setToken] = useState('');
   const [busy, setBusy] = useState('');
-  const [repos, setRepos] = useState<Repo[] | null>(null);
-  const [q, setQ] = useState('');
   const [cloneUrl, setCloneUrl] = useState('');
   const load = () => api('/api/github').then(setInfo).catch((e) => toast(e.message, 'err'));
   useEffect(() => void load(), []);
-  useEffect(() => {
-    if (info?.github) void api<{ repos: Repo[] }>('/api/github/repos').then((r) => setRepos(r.repos)).catch((e) => toast(e.message, 'err'));
-  }, [info?.github?.login]);
   const connect = async (body: any) => {
     setBusy('connect');
     try {
@@ -908,7 +903,7 @@ function GitHubTab() {
             <div className="font-medium">{info.github.name}</div>
             <div className="text-[12.5px] text-muted">@{info.github.login}</div>
           </div>
-          <Button size="sm" variant="outline" onClick={async () => (await api('/api/github/disconnect', {}), setRepos(null), void load())}>
+          <Button size="sm" variant="outline" onClick={async () => (await api('/api/github/disconnect', {}), void load())}>
             Disconnect
           </Button>
         </div>
@@ -926,8 +921,8 @@ function GitHubTab() {
             label="Personal access token"
             hint={
               <>
-                Needs the <b>repo</b> scope (classic token) or Contents read/write (fine-grained).{' '}
-                <button className="text-accent hover:underline" onClick={() => openUrl('https://github.com/settings/tokens/new?scopes=repo,workflow&description=Cruz')}>
+                Needs the <b>repo</b> scope (classic token) or Contents read/write (fine-grained). To delete repositories from Cruz, also <b>delete_repo</b> (classic) or Administration read/write (fine-grained).{' '}
+                <button className="text-accent hover:underline" onClick={() => openUrl('https://github.com/settings/tokens/new?scopes=repo,workflow,delete_repo,read:org&description=Cruz')}>
                   Create a token on GitHub
                 </button>
               </>
@@ -950,33 +945,7 @@ function GitHubTab() {
           </Button>
         </div>
       </Field>
-      {info.github && (
-        <div>
-          <div className="mb-2 flex items-center gap-2">
-            <div className="flex-1 text-[13px] font-medium">Your repositories</div>
-            <input className={clsx(inputCls, 'max-w-[220px] py-1')} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter…" />
-          </div>
-          <div className="max-h-[300px] overflow-y-auto rounded-xl border border-line">
-            {!repos && <div className="p-4"><Spinner /></div>}
-            {repos
-              ?.filter((r) => r.fullName.toLowerCase().includes(q.toLowerCase()))
-              .map((r) => (
-                <div key={r.fullName} className="flex items-center gap-3 border-b border-line/60 px-3 py-2 last:border-0">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5 truncate text-[13px]">
-                      {r.fullName} {r.private && <Lock size={11} className="text-muted" />}
-                    </div>
-                    {r.description && <div className="truncate text-[11.5px] text-muted">{r.description}</div>}
-                  </div>
-                  <Button size="sm" variant="ghost" onClick={() => openUrl(r.html)}>Open</Button>
-                  <Button size="sm" disabled={!!busy} onClick={() => clone(r.url)}>
-                    {busy === r.url ? <Spinner size={12} /> : null} Clone
-                  </Button>
-                </div>
-              ))}
-          </div>
-        </div>
-      )}
+      {info.github && <GitHubRepos login={info.github.login} busy={busy} onClone={clone} />}
     </div>
   );
 }

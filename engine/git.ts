@@ -320,16 +320,115 @@ export async function githubUser(token: string): Promise<GitHubAuth> {
   return { token, login: u.login, name: u.name ?? u.login, avatar: u.avatar_url };
 }
 
+const REPO_RE = /^[\w.-]+\/[\w.-]+$/;
+const repoPath = (fullName: string) => {
+  const f = String(fullName ?? '').trim();
+  if (!REPO_RE.test(f)) throw new Error('Give the repository as owner/name.');
+  return '/repos/' + f.split('/').map(encodeURIComponent).join('/');
+};
+const repoOut = (r: any) => ({
+  fullName: r.full_name,
+  name: r.name,
+  owner: r.owner?.login ?? String(r.full_name).split('/')[0],
+  private: !!r.private,
+  description: r.description ?? '',
+  homepage: r.homepage ?? '',
+  url: r.clone_url,
+  html: r.html_url,
+  updated: r.updated_at,
+  defaultBranch: r.default_branch,
+  archived: !!r.archived,
+  fork: !!r.fork,
+  admin: r.permissions ? !!r.permissions.admin : true,
+});
+
 export async function githubRepos(token: string, q = '') {
-  const list: any[] = await gh(token, '/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator,organization_member');
-  return list
-    .filter((r) => !q || r.full_name.toLowerCase().includes(q.toLowerCase()))
-    .map((r) => ({ fullName: r.full_name, private: r.private, description: r.description ?? '', url: r.clone_url, html: r.html_url, updated: r.updated_at, defaultBranch: r.default_branch }));
+  const list: any[] = [];
+  for (let page = 1; page <= 5; page++) {
+    const batch: any[] = await gh(token, `/user/repos?per_page=100&page=${page}&sort=updated&affiliation=owner,collaborator,organization_member`);
+    list.push(...batch);
+    if (batch.length < 100) break;
+  }
+  return list.filter((r) => !q || r.full_name.toLowerCase().includes(q.toLowerCase())).map(repoOut);
 }
 
-export async function githubCreateRepo(token: string, o: { name: string; private: boolean; description?: string }) {
+/** Where you can create repositories: your account and the organizations you belong to. */
+export async function githubOwners(token: string, login: string) {
+  const orgs: any[] = await gh(token, '/user/orgs?per_page=100').catch(() => []);
+  return [login, ...orgs.map((o) => o.login)];
+}
+
+export type NewRepo = { name: string; private: boolean; description?: string; owner?: string; login?: string; readme?: boolean; gitignore?: string; license?: string };
+
+export async function githubCreateRepo(token: string, o: NewRepo) {
   const name = String(o.name ?? '').trim().replace(/\s+/g, '-');
-  if (!/^[\w.-]+$/.test(name)) throw new Error('Repository names can use letters, numbers, - _ and .');
-  const r = await gh(token, '/user/repos', { method: 'POST', body: JSON.stringify({ name, private: o.private !== false, description: o.description ?? '' }) });
-  return { fullName: r.full_name, url: r.clone_url, html: r.html_url };
+  if (!/^[\w.-]+$/.test(name) || name === '.' || name === '..') throw new Error('Repository names can use letters, numbers, - _ and .');
+  const body: any = { name, private: o.private !== false, description: o.description ?? '' };
+  if (o.readme) body.auto_init = true;
+  if (o.gitignore) body.gitignore_template = o.gitignore;
+  if (o.license) body.license_template = o.license;
+  if ((o.gitignore || o.license) && !body.auto_init) body.auto_init = true;
+  const org = o.owner && o.owner !== o.login ? o.owner : null;
+  if (org && !/^[\w-]+$/.test(org)) throw new Error('Unknown owner.');
+  const r = await gh(token, org ? `/orgs/${encodeURIComponent(org)}/repos` : '/user/repos', { method: 'POST', body: JSON.stringify(body) });
+  return repoOut(r);
+}
+
+/** Rename, describe, change visibility, homepage, default branch, or archive / unarchive. */
+export async function githubUpdateRepo(token: string, fullName: string, ch: { name?: string; description?: string; private?: boolean; homepage?: string; archived?: boolean; defaultBranch?: string }) {
+  const body: any = {};
+  if (ch.name !== undefined) {
+    const n = String(ch.name).trim().replace(/\s+/g, '-');
+    if (!/^[\w.-]+$/.test(n) || n === '.' || n === '..') throw new Error('Repository names can use letters, numbers, - _ and .');
+    body.name = n;
+  }
+  if (ch.description !== undefined) body.description = String(ch.description);
+  if (ch.homepage !== undefined) body.homepage = String(ch.homepage);
+  if (ch.private !== undefined) body.private = !!ch.private;
+  if (ch.archived !== undefined) body.archived = !!ch.archived;
+  if (ch.defaultBranch) body.default_branch = String(ch.defaultBranch);
+  if (!Object.keys(body).length) throw new Error('Nothing to change.');
+  return repoOut(await gh(token, repoPath(fullName), { method: 'PATCH', body: JSON.stringify(body) }));
+}
+
+export async function githubBranches(token: string, fullName: string): Promise<string[]> {
+  const list: any[] = await gh(token, `${repoPath(fullName)}/branches?per_page=100`);
+  return list.map((b) => b.name);
+}
+
+/**
+ * Delete a repository. Safeguards: `confirm` must be the exact owner/name (the UI makes you type it), and unless
+ * `backup` is false a full mirror (every branch and tag) is cloned to `backupDir` first; if the backup fails,
+ * nothing is deleted.
+ */
+export async function githubDeleteRepo(token: string, fullName: string, confirm: string, backupDir: string | null) {
+  const p = repoPath(fullName);
+  if (String(confirm ?? '').trim() !== fullName) throw new Error(`To delete it, type ${fullName} exactly.`);
+  const r = await gh(token, p);
+  if (r.permissions && !r.permissions.admin) throw new Error(`You aren't an admin of ${fullName}, so GitHub won't let you delete it.`);
+  let backup: string | null = null;
+  if (backupDir) {
+    const dest = path.join(backupDir, `${fullName.replace('/', '__')}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.git`);
+    fs.mkdirSync(backupDir, { recursive: true });
+    try {
+      await must(backupDir, ['clone', '--mirror', r.clone_url, dest], { token, timeoutMs: 900_000 });
+    } catch (e: any) {
+      if (!/empty repository/i.test(e.message ?? '')) throw new Error(`Couldn't back up ${fullName}, so it was not deleted: ${e.message}`);
+    }
+    backup = fs.existsSync(dest) ? dest : null;
+  }
+  const res = await fetch(GH_API + p, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'Cruz' },
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (res.status === 403 || res.status === 404) {
+    const b: any = await res.json().catch(() => ({}));
+    throw new Error(
+      `GitHub didn't allow the deletion${b.message ? ` (${b.message})` : ''}. Deleting needs a token with the delete_repo scope (classic) or Administration: read and write (fine-grained); with the GitHub CLI run: gh auth refresh -s delete_repo.` +
+        (backup ? ` The backup made first is at ${backup}.` : ''),
+    );
+  }
+  if (!res.ok && res.status !== 204) throw new Error(`GitHub: ${res.statusText}`);
+  return { deleted: fullName, backup };
 }

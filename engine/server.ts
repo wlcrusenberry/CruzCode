@@ -1397,6 +1397,41 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           if (!t) throw new Error('Connect GitHub first.');
           return json(res, 200, { repos: await G.githubRepos(t, url.searchParams.get('q') ?? '') });
         }
+        // Managing repositories on GitHub (Settings → GitHub)
+        case 'GET /api/github/owners': {
+          const gh = globalCfg().github;
+          if (!gh?.token) throw new Error('Connect GitHub first.');
+          return json(res, 200, { owners: await G.githubOwners(gh.token, gh.login ?? '') });
+        }
+        case 'GET /api/github/branches': {
+          const t = globalCfg().github?.token;
+          if (!t) throw new Error('Connect GitHub first.');
+          return json(res, 200, { branches: await G.githubBranches(t, url.searchParams.get('repo') ?? '') });
+        }
+        case 'POST /api/github/repos/create': {
+          const gh = globalCfg().github;
+          if (!gh?.token) throw new Error('Connect GitHub first.');
+          const b = await readBody(req);
+          const repo = await G.githubCreateRepo(gh.token, { name: String(b.name ?? ''), private: b.private !== false, description: b.description ? String(b.description) : '', owner: b.owner ? String(b.owner) : undefined, login: gh.login, readme: !!b.readme, gitignore: b.gitignore ? String(b.gitignore) : undefined, license: b.license ? String(b.license) : undefined });
+          return json(res, 200, { repo });
+        }
+        case 'POST /api/github/repos/update': {
+          const t = globalCfg().github?.token;
+          if (!t) throw new Error('Connect GitHub first.');
+          const b = await readBody(req);
+          const ch: any = {};
+          for (const k of ['name', 'description', 'homepage', 'defaultBranch'] as const) if (typeof b[k] === 'string') ch[k] = b[k];
+          for (const k of ['private', 'archived'] as const) if (typeof b[k] === 'boolean') ch[k] = b[k];
+          return json(res, 200, { repo: await G.githubUpdateRepo(t, String(b.repo ?? ''), ch) });
+        }
+        case 'POST /api/github/repos/delete': {
+          const t = globalCfg().github?.token;
+          if (!t) throw new Error('Connect GitHub first.');
+          const b = await readBody(req);
+          const r = await G.githubDeleteRepo(t, String(b.repo ?? ''), String(b.confirm ?? ''), b.backup === false ? null : path.join(store.DATA_DIR, 'repo-backups'));
+          log('info', `deleted GitHub repository ${r.deleted}${r.backup ? ` (backup: ${r.backup})` : ' (no backup)'}`);
+          return json(res, 200, r);
+        }
         case 'POST /api/github/create-repo': {
           // create a GitHub repository and connect the project folder to it (origin), then push
           const b = await readBody(req);
