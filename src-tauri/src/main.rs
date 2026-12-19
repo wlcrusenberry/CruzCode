@@ -214,6 +214,8 @@ fn open_window(app: &AppHandle, url: &str) {
     let builder = builder.title_bar_style(tauri::TitleBarStyle::Visible);
     let w = builder
         .title("Cruz")
+        .theme(Some(tauri::Theme::Dark)) // dark only: title bar and native controls too
+        .background_color(tauri::window::Color(38, 38, 36, 255))
         .inner_size(1320.0, 860.0)
         .min_inner_size(760.0, 520.0)
         .disable_drag_drop_handler() // let the page take dropped files

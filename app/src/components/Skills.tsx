@@ -1,7 +1,7 @@
 // Settings → Skills: add skills (a .zip or SKILL.md, a folder, or written here), turn them on and off, edit and
 // remove your own. A skill is a folder with a SKILL.md: a name, when to use it, and instructions.
 import { useEffect, useRef, useState } from 'react';
-import { Upload, FolderOpen, Plus, Trash2, Pencil, Sparkles } from 'lucide-react';
+import { Upload, FolderOpen, Plus, Trash2, Pencil, Sparkles, Github, Download } from 'lucide-react';
 import { useStore } from '../store';
 import { api } from '../api';
 import { Button, Field, inputCls, Toggle, Spinner, Modal } from './ui';
@@ -58,6 +58,7 @@ export function Skills() {
           A skill teaches Cruz how to do one kind of task: a folder with a <code>SKILL.md</code> (a name, when to use it, and instructions) plus any scripts or templates it needs. Cruz loads a skill when a request matches its description, and you can run one directly by starting a message with <code>/its-name</code>. Your skills work in every chat and project.
         </p>
       </div>
+      <FromGitHub onInstalled={load} />
       <div className="flex flex-wrap gap-2">
         <Button onClick={() => fileRef.current?.click()}>
           <Upload size={13} /> Upload .zip or SKILL.md
@@ -130,6 +131,105 @@ export function Skills() {
             </Button>
           </div>
         </Modal>
+      )}
+    </div>
+  );
+}
+
+/** Paste a GitHub link: one skill installs right away; a repository with several asks which ones. */
+function FromGitHub({ onInstalled }: { onInstalled: () => void }) {
+  const [url, setUrl] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [choices, setChoices] = useState<{ repo: string; list: { path: string; name: string; description: string }[] } | null>(null);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const toast = (t: string, k?: 'ok' | 'err') => useStore.getState().toast(t, k);
+  const looksLikeGitHub = (t: string) => /^(https?:\/\/)?(www\.)?(github\.com|raw\.githubusercontent\.com)\/\S+/i.test(t.trim()) || /^[\w.-]+\/[\w.-]+$/.test(t.trim());
+  const install = async (u: string, pick?: string[]) => {
+    setBusy(true);
+    try {
+      const r = await api('/api/skills/install-url', { url: u, pick });
+      if (r.choices) {
+        setChoices({ repo: r.repo, list: r.choices });
+        setPicked(new Set());
+      } else {
+        const names = r.installed.map((x: any) => `“${x.name}”`).join(', ');
+        toast(`Installed ${names} from ${r.repo}`, 'ok');
+        setUrl('');
+        setChoices(null);
+        onInstalled();
+      }
+    } catch (e: any) {
+      toast(e.message, 'err');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="rounded-xl border border-line p-3">
+      <div className="mb-1.5 flex items-center gap-1.5 text-[13px] font-medium">
+        <Github size={14} /> Install from GitHub
+      </div>
+      <div className="flex gap-2">
+        <input
+          className={inputCls}
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          onPaste={(e) => {
+            const t = e.clipboardData.getData('text');
+            if (looksLikeGitHub(t) && !url.trim()) {
+              e.preventDefault();
+              setUrl(t.trim());
+              void install(t.trim()); // pasting a link installs it straight away
+            }
+          }}
+          onKeyDown={(e) => e.key === 'Enter' && url.trim() && !busy && install(url.trim())}
+          placeholder="Paste a link: https://github.com/owner/repo/tree/main/skills/my-skill"
+          aria-label="GitHub link to a skill"
+        />
+        <Button variant="primary" disabled={!url.trim() || busy} onClick={() => install(url.trim())}>
+          {busy ? <Spinner size={12} /> : <Download size={13} />} Install
+        </Button>
+      </div>
+      <p className="mt-1.5 text-[11.5px] text-muted">A repository, a folder in one, or a SKILL.md link. Private repositories work once GitHub is connected.</p>
+      {choices && (
+        <div className="mt-3 rounded-lg border border-line">
+          <div className="flex items-center gap-2 border-b border-line px-3 py-2 text-[12.5px]">
+            <span className="flex-1">
+              {choices.repo} has {choices.list.length} skills. Choose which to install:
+            </span>
+            <button className="text-accent hover:underline" onClick={() => setPicked(picked.size === choices.list.length ? new Set() : new Set(choices.list.map((c) => c.path)))}>
+              {picked.size === choices.list.length ? 'None' : 'All'}
+            </button>
+          </div>
+          <div className="max-h-60 overflow-y-auto">
+            {choices.list.map((c) => (
+              <label key={c.path} className="flex cursor-pointer items-start gap-2.5 px-3 py-2 hover:bg-hover">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 accent-[var(--accent)]"
+                  checked={picked.has(c.path)}
+                  onChange={(e) => {
+                    const n = new Set(picked);
+                    e.target.checked ? n.add(c.path) : n.delete(c.path);
+                    setPicked(n);
+                  }}
+                />
+                <span className="min-w-0">
+                  <span className="block text-[13px] font-medium">{c.name}</span>
+                  <span className="line-clamp-2 block text-[11.5px] text-muted">{c.description || c.path}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+          <div className="flex justify-end gap-2 border-t border-line px-3 py-2">
+            <Button size="sm" onClick={() => setChoices(null)}>
+              Cancel
+            </Button>
+            <Button size="sm" variant="primary" disabled={!picked.size || busy} onClick={() => install(url.trim(), [...picked])}>
+              Install {picked.size || ''}
+            </Button>
+          </div>
+        </div>
       )}
     </div>
   );

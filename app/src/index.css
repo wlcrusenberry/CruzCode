@@ -3,7 +3,7 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* Warm neutrals, dark by default. Every color is a variable so the light theme is one block. */
+/* Warm neutrals. Cruz is dark only: index.html sets class="dark" on <html> and nothing removes it. */
 :root {
   --bg: #faf9f5;
   --bg-2: #f3f1ea;

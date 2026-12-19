@@ -6,10 +6,7 @@
     <meta name="referrer" content="no-referrer" />
     <link rel="icon" href="/cruz.svg" />
     <title>Cruz</title>
-    <script>
-      // apply the saved theme before first paint (dark by default)
-      try { var t = localStorage.getItem('cruz.theme') || 'dark'; var d = t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches); document.documentElement.classList.toggle('dark', d); } catch (e) {}
-    </script>
+    <meta name="color-scheme" content="dark" />
   </head>
   <body>
     <div id="root"></div>

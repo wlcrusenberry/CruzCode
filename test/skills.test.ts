@@ -95,3 +95,49 @@ test('"/skill-name task" expands to the skill and the task', () => {
   assert.equal(S.expandSkillCommand('/unknown thing', skills), null);
   assert.equal(S.expandSkillCommand('no slash', skills), null);
 });
+
+test('GitHub links: every link shape is understood; others are refused', () => {
+  const p = S.parseGitHubSkillUrl;
+  assert.deepEqual(p('https://github.com/acme/skills'), { owner: 'acme', repo: 'skills', path: '' });
+  assert.deepEqual(p('github.com/acme/skills.git/'), { owner: 'acme', repo: 'skills', path: '' });
+  assert.deepEqual(p('acme/skills'), { owner: 'acme', repo: 'skills', path: '' });
+  assert.deepEqual(p('https://github.com/acme/skills/tree/main/skills/pdf'), { owner: 'acme', repo: 'skills', ref: 'main', path: 'skills/pdf' });
+  assert.deepEqual(p('https://github.com/acme/skills/blob/v2/skills/pdf/SKILL.md?plain=1'), { owner: 'acme', repo: 'skills', ref: 'v2', path: 'skills/pdf' });
+  assert.deepEqual(p('https://raw.githubusercontent.com/acme/skills/main/pdf/SKILL.md'), { owner: 'acme', repo: 'skills', ref: 'main', path: 'pdf' });
+  assert.throws(() => p('https://gitlab.com/acme/skills'), /Only GitHub/);
+  assert.throws(() => p('https://github.com/acme/skills/tree/main/a/%2F..%2F..%2Fx'), /unsafe/);
+  assert.throws(() => p('not a link'), /Paste a GitHub link/);
+});
+
+test('GitHub install: one skill installs; a repository with several asks, then installs the picks', async () => {
+  const zip = await zipOf({
+    'acme-skills-abc123/README.md': 'repo',
+    'acme-skills-abc123/skills/csv-tools/SKILL.md': '---\nname: csv-tools\ndescription: Work with CSV files\n---\nUse pandas.',
+    'acme-skills-abc123/skills/csv-tools/scripts/clean.py': 'print(2)\n',
+    'acme-skills-abc123/skills/slides/SKILL.md': '---\nname: slides\ndescription: Make slides\n---\nx',
+  });
+  const urls: string[] = [];
+  const auth: (string | undefined)[] = [];
+  const fetchImpl = (async (u: string, init: any) => {
+    urls.push(u);
+    auth.push(init?.headers?.Authorization);
+    if (u.includes('/missing/')) return new Response('{}', { status: 404 });
+    return new Response(zip, { status: 200, headers: { 'content-length': String(zip.length) } });
+  }) as any;
+
+  const one = (await S.installSkillFromGitHub('https://github.com/acme/skills/tree/main/skills/csv-tools', { fetchImpl, token: 'tok' })) as any;
+  assert.equal(one.installed[0].name, 'csv-tools');
+  assert.equal(fs.readFileSync(path.join(one.installed[0].dir, 'scripts', 'clean.py'), 'utf8'), 'print(2)\n');
+  assert.equal(urls[0], 'https://api.github.com/repos/acme/skills/zipball/main');
+  assert.equal(auth[0], 'Bearer tok');
+
+  const many = (await S.installSkillFromGitHub('acme/skills', { fetchImpl })) as any;
+  assert.equal(urls[1], 'https://api.github.com/repos/acme/skills/zipball');
+  assert.deepEqual(many.choices.map((c: any) => c.path).sort(), ['skills/csv-tools', 'skills/slides']);
+  assert.ok(!S.listSkills(null).some((s) => s.name === 'slides'), 'nothing installed before choosing');
+  const picked = (await S.installSkillFromGitHub('acme/skills', { fetchImpl, pick: ['skills/slides'] })) as any;
+  assert.deepEqual(picked.installed.map((s: any) => s.name), ['slides']);
+
+  await assert.rejects(S.installSkillFromGitHub('https://github.com/acme/missing', { fetchImpl }), /couldn't find acme\/missing/);
+  await assert.rejects(S.installSkillFromGitHub('https://github.com/acme/skills/tree/main/nope', { fetchImpl }), /no SKILL\.md in nope/);
+});

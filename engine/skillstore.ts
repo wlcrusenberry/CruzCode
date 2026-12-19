@@ -111,20 +111,28 @@ export function installSkillFile(fileName: string, data: Buffer): SkillEntry {
   } catch {
     throw new Error('Choose a .zip that contains a SKILL.md, or a SKILL.md file itself.');
   }
-  const names = [...zip.keys()].filter((n) => !n.endsWith('/') && !/(^|\/)(__MACOSX|\.DS_Store)/.test(n));
+  const names = zipNames(zip);
   const skillMd = names.filter((n) => /(^|\/)SKILL\.md$/i.test(n)).sort((a, b) => a.split('/').length - b.split('/').length)[0];
   if (!skillMd) throw new Error('The .zip has no SKILL.md.');
   if (names.length > MAX_FILES) throw new Error(`The .zip has more than ${MAX_FILES} files.`);
-  const prefix = skillMd.slice(0, skillMd.length - 'SKILL.md'.length);
-  const s = parseSkill(zip.get(skillMd)!().toString('utf8'), prefix.replace(/\/$/, '').split('/').pop() || fileName.replace(/\.zip$/i, ''));
+  return installFromZip(zip, names, skillMd.slice(0, skillMd.length - 'SKILL.md'.length), fileName.replace(/\.zip$/i, ''));
+}
+
+const zipNames = (zip: Map<string, () => Buffer>) => [...zip.keys()].filter((n) => !n.endsWith('/') && !/(^|\/)(__MACOSX|\.DS_Store)/.test(n));
+
+/** Install the skill whose SKILL.md is at `prefix` in the zip, with every file under it. Staged, so a failure leaves nothing. */
+function installFromZip(zip: Map<string, () => Buffer>, names: string[], prefix: string, fallbackName: string): SkillEntry {
+  const md = names.find((n) => n.toLowerCase() === (prefix + 'SKILL.md').toLowerCase())!;
+  const s = parseSkill(zip.get(md)!().toString('utf8'), prefix.replace(/\/$/, '').split('/').pop() || fallbackName);
+  const mine = names.filter((n) => n.startsWith(prefix));
+  if (mine.length > MAX_FILES) throw new Error(`The skill has more than ${MAX_FILES} files.`);
   const prev = existingNamed(s.name);
   const dir = freeDir(s.name);
   const tmp = `${dir}.part`;
   fs.rmSync(tmp, { recursive: true, force: true });
   let total = 0;
   try {
-    for (const n of names) {
-      if (!n.startsWith(prefix)) continue;
+    for (const n of mine) {
       const rel = n.slice(prefix.length);
       const dest = path.resolve(tmp, rel);
       if (!dest.startsWith(path.resolve(tmp) + path.sep)) throw new Error(`The .zip has an unsafe path: ${n}`);
@@ -141,6 +149,96 @@ export function installSkillFile(fileName: string, data: Buffer): SkillEntry {
     throw e;
   }
   return listSkills(null).find((x) => x.dir === (prev ? prev.dir : dir))!;
+}
+
+// ---------- from GitHub ----------
+
+export type GitHubSkillRef = { owner: string; repo: string; ref?: string; path: string };
+
+/**
+ * Read a GitHub link to a skill: a repository, a folder in it (…/tree/<branch>/<path>), its SKILL.md
+ * (…/blob/<branch>/<path>/SKILL.md, or raw.githubusercontent.com), or plain owner/repo.
+ */
+export function parseGitHubSkillUrl(input: string): GitHubSkillRef {
+  let t = String(input ?? '').trim().replace(/[?#].*$/, '').replace(/\/+$/, '');
+  if (/^[\w.-]+\/[\w.-]+$/.test(t)) t = `https://github.com/${t}`;
+  if (/^(github\.com|raw\.githubusercontent\.com)\//i.test(t)) t = `https://${t}`;
+  let u: URL;
+  try {
+    u = new URL(t);
+  } catch {
+    throw new Error('Paste a GitHub link, like https://github.com/owner/repo or a folder in it.');
+  }
+  const seg = u.pathname.split('/').filter(Boolean).map(decodeURIComponent);
+  const host = u.hostname.toLowerCase().replace(/^www\./, '');
+  const clean = (p: string[]) => {
+    if (p.some((x) => x === '..' || x === '.' || /[\\/\0]/.test(x))) throw new Error('That link has an unsafe path.');
+    if (p.length && /^SKILL\.md$/i.test(p[p.length - 1])) p = p.slice(0, -1);
+    return p.join('/');
+  };
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new Error('Paste a GitHub link.');
+  if (host === 'raw.githubusercontent.com') {
+    if (seg.length < 3) throw new Error('That raw GitHub link is incomplete.');
+    return { owner: seg[0], repo: seg[1], ref: seg[2], path: clean(seg.slice(3)) };
+  }
+  if (host !== 'github.com') throw new Error('Only GitHub links can be installed this way. For other places, download the skill and upload it.');
+  if (seg.length < 2) throw new Error('Link to a repository, like https://github.com/owner/repo.');
+  const [owner, repoRaw, kind, ref, ...rest] = seg;
+  const repo = repoRaw.replace(/\.git$/, '');
+  if (!/^[\w.-]+$/.test(owner) || !/^[\w.-]+$/.test(repo)) throw new Error('That isn\'t a GitHub repository link.');
+  if (!kind) return { owner, repo, path: '' };
+  if ((kind === 'tree' || kind === 'blob') && ref) return { owner, repo, ref, path: clean(rest) };
+  throw new Error('Link to the repository, or to a folder or SKILL.md in it.');
+}
+
+export type SkillChoice = { path: string; name: string; description: string };
+
+/**
+ * Install skills from a GitHub link. The repository is downloaded once (as a zip, through the GitHub API, with your
+ * GitHub token when connected so private repositories work). A link to one skill installs it. A link that holds
+ * several returns `choices`; call again with `pick` (their paths) to install those.
+ */
+export async function installSkillFromGitHub(
+  url: string,
+  o: { token?: string; pick?: string[]; fetchImpl?: typeof fetch } = {},
+): Promise<{ installed: SkillEntry[]; repo: string } | { choices: SkillChoice[]; repo: string }> {
+  const r = parseGitHubSkillUrl(url);
+  const f = o.fetchImpl ?? fetch;
+  const api = `https://api.github.com/repos/${encodeURIComponent(r.owner)}/${encodeURIComponent(r.repo)}/zipball${r.ref ? '/' + r.ref.split('/').map(encodeURIComponent).join('/') : ''}`;
+  const res = await f(api, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Cruz', ...(o.token ? { Authorization: `Bearer ${o.token}` } : {}) }, signal: AbortSignal.timeout(120_000) });
+  if (res.status === 404) throw new Error(`GitHub couldn't find ${r.owner}/${r.repo}${r.ref ? ` at ${r.ref}` : ''}. Check the link${o.token ? '' : ', or connect GitHub in Settings → GitHub if the repository is private'}.`);
+  if (res.status === 403 || res.status === 429) throw new Error('GitHub is limiting downloads right now. Try again in a while, or connect GitHub in Settings → GitHub.');
+  if (!res.ok) throw new Error(`GitHub: ${res.status} ${res.statusText}`);
+  const len = Number(res.headers.get('content-length') ?? 0);
+  if (len > 80 * 1024 * 1024) throw new Error('That repository is too large to install as a skill (over 80 MB). Link to the skill\'s folder in a smaller repository, or download it.');
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.length > 80 * 1024 * 1024) throw new Error('That repository is too large to install as a skill (over 80 MB).');
+  let zip: Map<string, () => Buffer>;
+  try {
+    zip = readZip(buf);
+  } catch {
+    throw new Error('GitHub sent something that isn\'t a zip.');
+  }
+  const names = zipNames(zip);
+  const top = names[0]?.split('/')[0] + '/'; // GitHub puts everything in one owner-repo-sha/ folder
+  const base = top + (r.path ? r.path + '/' : '');
+  const repoName = `${r.owner}/${r.repo}`;
+  if (zip.has(base + 'SKILL.md')) return { installed: [installFromZip(zip, names, base, r.path.split('/').pop() || r.repo)], repo: repoName };
+  const found = names
+    .filter((n) => n.startsWith(base) && /\/SKILL\.md$/.test('/' + n.slice(base.length)) && !/(^|\/)(node_modules|\.git)\//.test(n))
+    .map((n) => n.slice(0, -'SKILL.md'.length));
+  if (!found.length) throw new Error(`There's no SKILL.md ${r.path ? `in ${r.path}` : 'in that repository'}.`);
+  const choice = (prefix: string): SkillChoice => {
+    const rel = prefix.slice(top.length).replace(/\/$/, '');
+    const s = parseSkill(zip.get(prefix + 'SKILL.md')!().toString('utf8'), rel.split('/').pop() || r.repo);
+    return { path: rel, name: s.name, description: s.description };
+  };
+  if (found.length === 1) return { installed: [installFromZip(zip, names, found[0], r.repo)], repo: repoName };
+  if (!o.pick?.length) return { choices: found.slice(0, 200).map(choice), repo: repoName };
+  const want = new Set(o.pick.map((p) => String(p).replace(/^\/+|\/+$/g, '')));
+  const chosen = found.filter((pre) => want.has(pre.slice(top.length).replace(/\/$/, '')));
+  if (!chosen.length) throw new Error('None of the chosen skills are in that repository.');
+  return { installed: chosen.map((pre) => installFromZip(zip, names, pre, r.repo)), repo: repoName };
 }
 
 /** Install by copying a folder that has a SKILL.md. */

@@ -20,7 +20,7 @@ import { Permissions } from './permissions.ts';
 import { builtinTools } from './tools/index.ts';
 import { WebFetch, WebSearch } from './tools/web.ts';
 import { discoverSkills, makeSkillTool } from './tools/misc.ts';
-import { listSkills, createSkill, installSkillFile, installSkillFolder, readSkill, updateSkill, deleteSkill, expandSkillCommand } from './skillstore.ts';
+import { listSkills, createSkill, installSkillFile, installSkillFromGitHub, installSkillFolder, readSkill, updateSkill, deleteSkill, expandSkillCommand } from './skillstore.ts';
 import { killAllShells } from './tools/shell.ts';
 import { startMcpServers } from './mcp.ts';
 import type { McpClient } from './mcp.ts';
@@ -1497,6 +1497,16 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
             return json(res, 200, { text: r.text, source: r.entry.source, dir: r.entry.dir });
           } catch (e: any) {
             return json(res, 404, { error: e.message });
+          }
+        }
+        case 'POST /api/skills/install-url': {
+          // a GitHub link: one skill installs; several come back as choices, and the app sends the picks
+          const b = await readBody(req);
+          try {
+            const r = await installSkillFromGitHub(String(b.url ?? ''), { token: globalCfg().github?.token, pick: Array.isArray(b.pick) ? b.pick.map(String) : undefined });
+            return json(res, 200, r);
+          } catch (e: any) {
+            return json(res, 400, { error: e.message });
           }
         }
         case 'POST /api/skills/create':

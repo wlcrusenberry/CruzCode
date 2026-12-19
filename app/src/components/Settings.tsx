@@ -390,9 +390,9 @@ function Instructions() {
 }
 
 export function applyAppearance() {
-  const t = localStorage.getItem('cruz.theme') ?? 'dark';
-  const dark = t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
-  document.documentElement.classList.toggle('dark', dark);
+  // Cruz is dark only
+  document.documentElement.classList.add('dark');
+  localStorage.removeItem('cruz.theme');
   document.documentElement.style.setProperty('--ui-size', `${localStorage.getItem('cruz.fontSize') ?? '14.5'}px`);
   document.documentElement.style.setProperty('--chat-width', `${localStorage.getItem('cruz.chatWidth') ?? '768'}px`);
   const url = backgroundUrl(localStorage.getItem('cruz.bg') ?? 'default');
@@ -410,27 +410,16 @@ export function backgroundUrl(choice: string): string | null {
 }
 
 function Appearance() {
-  const [theme, setTheme] = useState(localStorage.getItem('cruz.theme') ?? 'dark');
   const [size, setSize] = useState(localStorage.getItem('cruz.fontSize') ?? '14.5');
   const [width, setWidth] = useState(localStorage.getItem('cruz.chatWidth') ?? '768');
   useEffect(() => {
-    localStorage.setItem('cruz.theme', theme);
     localStorage.setItem('cruz.fontSize', size);
     localStorage.setItem('cruz.chatWidth', width);
     applyAppearance();
-  }, [theme, size, width]);
+  }, [size, width]);
   return (
     <div className="space-y-6">
       <h2 className="text-[17px] font-semibold">Appearance</h2>
-      <Field label="Theme">
-        <div className="flex gap-2">
-          {['dark', 'light', 'system'].map((t) => (
-            <Button key={t} variant={theme === t ? 'primary' : 'outline'} onClick={() => setTheme(t)} className="capitalize">
-              {t}
-            </Button>
-          ))}
-        </div>
-      </Field>
       <Field label={`Text size: ${size}px`}>
         <input type="range" min="13" max="17" step="0.5" value={size} onChange={(e) => setSize(e.target.value)} className="w-64 accent-[var(--accent)]" />
       </Field>

@@ -26,8 +26,6 @@ export function App() {
   useEffect(() => {
     applyAppearance();
     useStore.getState().init();
-    const mq = matchMedia('(prefers-color-scheme: dark)');
-    mq.addEventListener('change', applyAppearance);
     // the native app's menu calls window.cruzCommand(...)
     (window as any).cruzCommand = (cmd: string) => runCommand(cmd);
     window.addEventListener('keydown', onKey);
