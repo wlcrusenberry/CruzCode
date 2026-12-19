@@ -179,6 +179,9 @@ export function handleEvent(e: any) {
         return l;
       });
       break;
+    case 'skill_suggestion':
+      st.toast(`Cruz has a skill suggestion for you: ${e.title}`, 'info', { label: 'See it', run: () => useStore.getState().setModal({ kind: 'settings', tab: 'skills' }) });
+      break;
     case 'bench':
       set({ bench: e.running ?? null });
       if (e.finished) st.toast(`Benchmark: ${e.finished.model} passed ${e.finished.passed} of ${e.finished.total}`, 'ok');

@@ -35,6 +35,8 @@ import { systemPromptFor } from './chat.ts';
 import { classify as classifyTask, route as routeTask, isLocalUrl, paramsB } from './router.ts';
 import { assistOf } from './assist.ts';
 import { teamOf } from './team.ts';
+import { recordActivity, recommendSkills, learnedSuggestions, dismissSuggestion, forgetActivity, activityCount, newSuggestionToAnnounce, draftFromExamples } from './activity.ts';
+import { SKILL_CATALOG } from './skill-catalog.ts';
 import { runBench, listTasks, listReports, loadReport } from './bench.ts';
 import type { Candidate } from './router.ts';
 import { detectChecks, staticChecks, runCheck, failureReport, artifactProblems, appRunCommand, runApp } from './validate.ts';
@@ -559,6 +561,27 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     return gh?.token ? { login: gh.login, name: gh.name, avatar: gh.avatar } : null;
   };
   /** A commit message for the current changes, written by a fast connected model. */
+  /** Remember what a request was about (locally) and, at most once a day, mention a new skill suggestion. */
+  const noteActivity = (text: string, mode: 'chat' | 'project', conv: string) => {
+    try {
+      recordActivity({ text, mode, conv });
+      const mine = listSkills(null).map((x) => ({ name: x.name, description: x.description }));
+      const n = newSuggestionToAnnounce(mine);
+      if (n) broadcast({ type: 'skill_suggestion', id: n.id, title: n.title });
+    } catch (e: any) {
+      log('warn', 'activity', e?.message ?? e);
+    }
+  };
+
+  /** Any connected model that can write: the active one, or Auto's pick for a chat task. */
+  const anyChatModel = (): Provider | null => {
+    const g = globalCfg();
+    const cands: Candidate[] = [];
+    for (const [name, st] of conn) if (st.ok && g.profiles[name]) for (const m of st.models) cands.push({ profile: name, profileType: g.profiles[name].type, model: m });
+    const r = routeTask(cands, { kind: 'chat', label: 'skill draft', needsTools: false });
+    return r ? providerFor(r.profile, r.model) : null;
+  };
+
   const suggestCommit = async (root: string, convId: string | null): Promise<string> => {
     const st = await G.status(root);
     if (!st.files.length) throw new Error('Nothing to commit.');
@@ -745,6 +768,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       userNode.sent = userContent(c, viaSkill?.text ?? text, atts, provider, agent.cwd);
       if (viaSkill) userNode.skill = viaSkill.name;
       c.nodes[userNode.id] = userNode;
+      if (!b.auto && globalCfg().learnActivity !== false) noteActivity(text, c.mode === 'project' ? 'project' : 'chat', c.id);
       if (!Object.values(c.nodes).some((n) => n.role === 'assistant')) c.title = titleFrom(text || atts[0]?.name || 'New chat');
     }
     if (b.auto) userNode.auto = true;
@@ -1189,6 +1213,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
             permissionMode: g.permissionMode ?? 'default',
             autoRoute: g.autoRoute !== false,
             directMode: g.directMode !== false,
+            learnActivity: g.learnActivity !== false,
             autoValidate: g.autoValidate !== false,
             runCheck: g.runCheck !== false,
             routePrefs: g.routePrefs ?? {},
@@ -1226,7 +1251,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
               else delete (g as any)[k];
             }
           if (typeof b.webFetch === 'boolean') g.webFetch = b.webFetch;
-          for (const k of ['autoRoute', 'directMode', 'autoValidate', 'runCheck'] as const) if (typeof b[k] === 'boolean') g[k] = b[k];
+          for (const k of ['autoRoute', 'directMode', 'autoValidate', 'runCheck', 'learnActivity'] as const) if (typeof b[k] === 'boolean') g[k] = b[k];
           if (b.routePrefs && typeof b.routePrefs === 'object') {
             const prefs: Record<string, string> = {};
             for (const k of ['code', 'vision', 'reasoning', 'long', 'chat']) if (typeof b.routePrefs[k] === 'string' && b.routePrefs[k]) prefs[k] = b.routePrefs[k];
@@ -1499,6 +1524,58 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
             return json(res, 404, { error: e.message });
           }
         }
+        // Skill recommendations, learned from your activity (kept on this computer)
+        case 'GET /api/skills/suggestions': {
+          const g = globalCfg();
+          const enabled = g.learnActivity !== false;
+          const mine = listSkills(null);
+          const all = listSkills(null).map((x) => ({ name: x.name, description: x.description }));
+          return json(res, 200, {
+            enabled,
+            requests: activityCount(),
+            recommended: enabled ? recommendSkills(mine.map((x) => x.name)).map(({ skill, ...r }) => r) : [],
+            learned: enabled ? learnedSuggestions(all) : [],
+          });
+        }
+        case 'POST /api/skills/suggestions/accept': {
+          const b = await readBody(req);
+          const id = String(b.id ?? '');
+          if (id.startsWith('catalog:')) {
+            const s = SKILL_CATALOG.find((x) => `catalog:${x.name}` === id);
+            if (!s) return json(res, 404, { error: 'That suggestion is gone.' });
+            return json(res, 200, { skill: createSkill(s.name, s.description, s.body) });
+          }
+          const l = learnedSuggestions(listSkills(null).map((x) => ({ name: x.name, description: x.description })), { limit: 50 }).find((x) => x.id === id);
+          if (!l) return json(res, 404, { error: 'That suggestion is gone.' });
+          // a first draft for you to edit: written by a connected model when there is one
+          let draft = draftFromExamples(l);
+          const prov = anyChatModel();
+          if (prov) {
+            try {
+              const r = await prov.structured(
+                [
+                  { role: 'system', content: 'You write skills for an AI assistant. A skill has a short kebab-case name, a description that says exactly when to use it (the assistant reads it to decide), and numbered, concrete instructions (5-8 steps) for doing that kind of task well. Reply with JSON only.' },
+                  { role: 'user', content: `The user keeps making requests like these:\n${l.examples.map((e) => `- ${e}`).join('\n')}\n\nWrite a skill that captures how to handle this kind of request.` },
+                ],
+                { type: 'object', properties: { name: { type: 'string' }, description: { type: 'string' }, body: { type: 'string' } }, required: ['name', 'description', 'body'] },
+                { maxTokens: 1500, signal: AbortSignal.timeout(180_000) },
+              );
+              const v = r.value;
+              if (v && typeof v.name === 'string' && typeof v.description === 'string' && typeof v.body === 'string' && v.body.trim()) draft = { name: v.name.trim().slice(0, 60), description: v.description.trim(), body: v.body.trim() };
+            } catch (e: any) {
+              log('warn', 'skill draft', e?.message ?? e);
+            }
+          }
+          return json(res, 200, { draft, written: draft.body !== draftFromExamples(l).body });
+        }
+        case 'POST /api/skills/suggestions/dismiss': {
+          const b = await readBody(req);
+          dismissSuggestion(String(b.id ?? ''));
+          return json(res, 200, { ok: true });
+        }
+        case 'POST /api/skills/suggestions/forget':
+          forgetActivity();
+          return json(res, 200, { ok: true });
         case 'POST /api/skills/install-url': {
           // a GitHub link: one skill installs; several come back as choices, and the app sends the picks
           const b = await readBody(req);

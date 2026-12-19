@@ -97,6 +97,8 @@ export type Config = {
   autoRoute?: boolean;
   /** Models on this machine or the private network are told to carry out every request. Default true. */
   directMode?: boolean;
+  /** Keep a local record of what requests are about, to recommend skills (Settings → Skills). Default on. */
+  learnActivity?: boolean;
   /** Run the project's checks after each task and send failures back to the model. Default true. */
   autoValidate?: boolean;
   /** Validation also starts the app (dev/start script) and loads its page. Default true. */

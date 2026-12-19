@@ -1,7 +1,7 @@
 // Settings → Skills: add skills (a .zip or SKILL.md, a folder, or written here), turn them on and off, edit and
 // remove your own. A skill is a folder with a SKILL.md: a name, when to use it, and instructions.
 import { useEffect, useRef, useState } from 'react';
-import { Upload, FolderOpen, Plus, Trash2, Pencil, Sparkles, Github, Download } from 'lucide-react';
+import { Upload, FolderOpen, Plus, Trash2, Pencil, Sparkles, Github, Download, Lightbulb, Repeat } from 'lucide-react';
 import { useStore } from '../store';
 import { api } from '../api';
 import { Button, Field, inputCls, Toggle, Spinner, Modal } from './ui';
@@ -12,7 +12,7 @@ const SOURCE: Record<Skill['source'], string> = { 'built-in': 'Built in', yours:
 
 export function Skills() {
   const [skills, setSkills] = useState<Skill[] | null>(null);
-  const [editing, setEditing] = useState<null | { name?: string; text?: string }>(null);
+  const [editing, setEditing] = useState<null | { name?: string; text?: string; draft?: { name: string; description: string; body: string } }>(null);
   const [confirm, setConfirm] = useState<Skill | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const toast = (t: string, k?: 'ok' | 'err') => useStore.getState().toast(t, k);
@@ -58,6 +58,7 @@ export function Skills() {
           A skill teaches Cruz how to do one kind of task: a folder with a <code>SKILL.md</code> (a name, when to use it, and instructions) plus any scripts or templates it needs. Cruz loads a skill when a request matches its description, and you can run one directly by starting a message with <code>/its-name</code>. Your skills work in every chat and project.
         </p>
       </div>
+      <Recommended onInstalled={load} onDraft={(draft) => setEditing({ draft })} />
       <FromGitHub onInstalled={load} />
       <div className="flex flex-wrap gap-2">
         <Button onClick={() => fileRef.current?.click()}>
@@ -131,6 +132,125 @@ export function Skills() {
             </Button>
           </div>
         </Modal>
+      )}
+    </div>
+  );
+}
+
+type Suggestions = {
+  enabled: boolean;
+  requests: number;
+  recommended: { id: string; name: string; description: string; reason: string }[];
+  learned: { id: string; title: string; examples: string[]; reason: string }[];
+};
+
+/** Skills Cruz suggests from what you do (learned on this computer), and requests you repeat that could become a skill. */
+function Recommended({ onInstalled, onDraft }: { onInstalled: () => void; onDraft: (d: { name: string; description: string; body: string }) => void }) {
+  const [s, setS] = useState<Suggestions | null>(null);
+  const [busy, setBusy] = useState('');
+  const toast = (t: string, k?: 'ok' | 'err') => useStore.getState().toast(t, k);
+  const load = () =>
+    api<Partial<Suggestions>>('/api/skills/suggestions').then(
+      (r) => setS({ enabled: r?.enabled !== false, requests: Number(r?.requests) || 0, recommended: Array.isArray(r?.recommended) ? r.recommended : [], learned: Array.isArray(r?.learned) ? r.learned : [] }),
+      () => {},
+    );
+  useEffect(() => {
+    void load();
+  }, []);
+  if (!s) return null;
+  const accept = async (id: string) => {
+    setBusy(id);
+    try {
+      const r = await api('/api/skills/suggestions/accept', { id });
+      if (r.skill) {
+        toast(`Added the skill “${r.skill.name}”`, 'ok');
+        onInstalled();
+      } else if (r.draft) onDraft(r.draft);
+      await load();
+    } catch (e: any) {
+      toast(e.message, 'err');
+    } finally {
+      setBusy('');
+    }
+  };
+  const dismiss = async (id: string) => {
+    await api('/api/skills/suggestions/dismiss', { id }).catch(() => {});
+    await load();
+  };
+  const setLearning = async (on: boolean) => {
+    await api('/api/config', { learnActivity: on }).catch((e) => toast(e.message, 'err'));
+    await load();
+  };
+  const forget = async () => {
+    await api('/api/skills/suggestions/forget', {});
+    toast('Forgot your activity', 'ok');
+    await load();
+  };
+  const none = !s.recommended.length && !s.learned.length;
+  return (
+    <div className="rounded-xl border border-accent/30 bg-accent-soft/20 p-3">
+      <div className="flex items-center gap-2">
+        <Lightbulb size={14} className="text-accent" />
+        <div className="flex-1 text-[13px] font-medium">Recommended for you</div>
+        <Toggle on={s.enabled} onChange={setLearning} label="Learn from what I do" />
+      </div>
+      {!s.enabled ? (
+        <p className="mt-1.5 text-[12px] text-muted">Turned off. Cruz isn't noting anything about your requests.</p>
+      ) : none ? (
+        <p className="mt-1.5 text-[12px] text-muted">
+          Nothing yet. As you use Cruz it notes what your requests are about, on this computer only, and suggests skills that fit how you work.
+          {s.requests > 0 && ` (${s.requests} request${s.requests === 1 ? '' : 's'} so far.)`}
+        </p>
+      ) : (
+        <div className="mt-2 space-y-2">
+          {s.recommended.map((r) => (
+            <div key={r.id} className="flex items-start gap-3 rounded-lg border border-line bg-bg/60 px-3 py-2">
+              <Sparkles size={14} className="mt-0.5 shrink-0 text-accent" />
+              <div className="min-w-0 flex-1">
+                <div className="text-[13px] font-medium">{r.name}</div>
+                <div className="text-[12px] text-fg-2">{r.reason}</div>
+                <div className="mt-0.5 line-clamp-2 text-[11.5px] text-muted">{r.description}</div>
+              </div>
+              <div className="flex shrink-0 flex-col gap-1">
+                <Button size="sm" variant="primary" disabled={!!busy} onClick={() => accept(r.id)}>
+                  {busy === r.id ? <Spinner size={12} /> : <Plus size={12} />} Add
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => dismiss(r.id)}>
+                  Not interested
+                </Button>
+              </div>
+            </div>
+          ))}
+          {s.learned.map((l) => (
+            <div key={l.id} className="flex items-start gap-3 rounded-lg border border-line bg-bg/60 px-3 py-2">
+              <Repeat size={14} className="mt-0.5 shrink-0 text-accent" />
+              <div className="min-w-0 flex-1">
+                <div className="text-[13px] font-medium">Make a skill for “{l.title}”</div>
+                <div className="text-[12px] text-fg-2">{l.reason}</div>
+                <ul className="mt-1 space-y-0.5">
+                  {l.examples.slice(0, 3).map((e, i) => (
+                    <li key={i} className="truncate text-[11.5px] text-muted">
+                      “{e}”
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <div className="flex shrink-0 flex-col gap-1">
+                <Button size="sm" variant="primary" disabled={!!busy} onClick={() => accept(l.id)}>
+                  {busy === l.id ? <Spinner size={12} /> : <Pencil size={12} />} {busy === l.id ? 'Drafting…' : 'Create'}
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => dismiss(l.id)}>
+                  Not interested
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      {s.enabled && s.requests > 0 && (
+        <button onClick={forget} className="mt-2 text-[11.5px] text-muted hover:text-fg hover:underline">
+          Forget my activity
+        </button>
       )}
     </div>
   );
@@ -235,11 +355,11 @@ function FromGitHub({ onInstalled }: { onInstalled: () => void }) {
   );
 }
 
-function SkillEditor({ initial, readOnly, onClose, onSaved }: { initial: { name?: string; text?: string }; readOnly: boolean; onClose: () => void; onSaved: () => void }) {
+function SkillEditor({ initial, readOnly, onClose, onSaved }: { initial: { name?: string; text?: string; draft?: { name: string; description: string; body: string } }; readOnly: boolean; onClose: () => void; onSaved: () => void }) {
   const isNew = !initial.name;
-  const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
-  const [body, setBody] = useState('');
+  const [name, setName] = useState(initial.draft?.name ?? '');
+  const [description, setDescription] = useState(initial.draft?.description ?? '');
+  const [body, setBody] = useState(initial.draft?.body ?? '');
   const [text, setText] = useState(initial.text ?? '');
   const [busy, setBusy] = useState(false);
   const save = async () => {
