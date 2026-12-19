@@ -70,7 +70,6 @@ function projectContext(c: Conversation, budgetChars: number, userText: string, 
   return parts.join('\n\n');
 }
 
-export { DIRECT_MODE } from './direct.ts';
 
 const VALIDATE_PROJECT = `# Always validate
 Work on one task at a time, and check every change before moving on:

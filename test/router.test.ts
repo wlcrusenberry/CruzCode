@@ -6,7 +6,8 @@ import path from 'node:path';
 import { classify, route, paramsB, isLocalUrl } from '../engine/router.ts';
 import type { Candidate } from '../engine/router.ts';
 import { detectChecks, staticChecks, jsSyntaxError, htmlProblems, artifactProblems, runCheck } from '../engine/validate.ts';
-import { systemPromptFor, DIRECT_MODE } from '../engine/chat.ts';
+import { systemPromptFor } from '../engine/chat.ts';
+import { DIRECT_MODE } from '../engine/direct.ts';
 
 const c = (id: string, extra: any = {}, profile = 'ollama'): Candidate => ({ profile, profileType: 'ollama', model: { id, ...extra } });
 const MODELS: Candidate[] = [
