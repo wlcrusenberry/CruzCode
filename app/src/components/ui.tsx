@@ -34,8 +34,14 @@ export function Modal({ title, onClose, children, width = 560, footer, bare }: {
     return () => window.removeEventListener('keydown', k, true);
   }, [onClose]);
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/45 backdrop-blur-[1px] pt-[8vh] px-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="fade-in flex max-h-[84vh] w-full flex-col overflow-hidden rounded-2xl border border-line bg-panel shadow-pop" style={{ maxWidth: width }}>
+    <div
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/45 px-4 pt-[8vh] backdrop-blur-[1px] [html[data-device=phone]_&]:p-0"
+      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+    >
+      <div
+        className="fade-in flex max-h-[84vh] w-full flex-col overflow-hidden rounded-2xl border border-line bg-panel shadow-pop [html[data-device=phone]_&]:h-full [html[data-device=phone]_&]:max-h-none [html[data-device=phone]_&]:!max-w-none [html[data-device=phone]_&]:rounded-none [html[data-device=phone]_&]:border-0 [html[data-device=phone]_&]:pt-[env(safe-area-inset-top)] [html[data-device=phone]_&]:pb-[env(safe-area-inset-bottom)]"
+        style={{ maxWidth: width }}
+      >
         {!bare && (
           <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
             <div className="text-[15px] font-semibold">{title}</div>
@@ -75,7 +81,7 @@ export function Menu({ trigger, items, align = 'left', up = false, className, wi
       {open && (
         <div
           className={clsx('fade-in absolute z-40 rounded-xl border border-line bg-card p-1 shadow-pop', align === 'right' ? 'right-0' : 'left-0', up ? 'bottom-full mb-1.5' : 'top-full mt-1.5')}
-          style={{ width }}
+          style={{ width, maxWidth: "calc(100vw - 1.5rem)" }}
         >
           {list.map((it, i) =>
             it.divider ? (

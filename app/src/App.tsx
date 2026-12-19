@@ -1,6 +1,7 @@
 // The window: sidebar, the main view (chat, projects), the right panel, dialogs, and keyboard shortcuts.
 import { useEffect } from 'react';
-import { PanelLeftOpen, WifiOff } from 'lucide-react';
+import { PanelLeftOpen, WifiOff, Menu } from 'lucide-react';
+import { watchDevice } from './lib/device';
 import { useStore, branchPath, stopConversation } from './store';
 import { api } from './api';
 import { checkForUpdates } from './lib/updates';
@@ -12,6 +13,7 @@ import { ProjectsList, ProjectPage, NewProjectModal } from './components/Project
 import { SearchModal, ShortcutsModal, PackageModal, Toasts } from './components/Dialogs';
 import { copyText } from './components/ui';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { Tour, startTour, tourDone } from './components/Tour';
 import { exportDiagnostics } from './lib/diagnostics';
 import { kbd } from './lib/platform';
 
@@ -22,17 +24,35 @@ export function App() {
   const modal = useStore((s) => s.modal);
   const connected = useStore((s) => s.connected);
   const server = useStore((s) => s.server);
+  const drawer = useStore((s) => s.drawer);
+  const drawerOpen = useStore((s) => s.drawerOpen);
 
   useEffect(() => {
     applyAppearance();
+    const unwatch = watchDevice();
     useStore.getState().init();
     // the native app's menu calls window.cruzCommand(...)
     (window as any).cruzCommand = (cmd: string) => runCommand(cmd);
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => (window.removeEventListener('keydown', onKey), unwatch());
   }, []);
 
-  // first run: no connection yet → open the connection settings
+  // in drawer layouts, moving somewhere closes the drawer
+  const convId = useStore((s) => s.convId);
+  useEffect(() => {
+    if (useStore.getState().drawerOpen) useStore.setState({ drawerOpen: false });
+  }, [convId, view.kind, (view as any).id, modal?.kind]);
+
+  // first run: the tour (which ends by opening the connection settings when nothing is connected yet)
+  useEffect(() => {
+    if (!server || tourDone() || sessionStorage.getItem('cruz.toured')) return;
+    sessionStorage.setItem('cruz.toured', '1');
+    sessionStorage.setItem('cruz.onboarded', '1');
+    const t = setTimeout(startTour, 700);
+    return () => clearTimeout(t);
+  }, [!!server]);
+
+  // no connection yet → open the connection settings
   useEffect(() => {
     if (server && !server.profiles.length && !sessionStorage.getItem('cruz.onboarded')) {
       sessionStorage.setItem('cruz.onboarded', '1');
@@ -40,16 +60,32 @@ export function App() {
     }
   }, [server?.profiles.length]);
 
+  const showSidebar = drawer ? drawerOpen : sidebarOpen;
   return (
     <div className="flex h-full">
-      {sidebarOpen && <Sidebar />}
+      {showSidebar &&
+        (drawer ? (
+          <div className="fixed inset-0 z-40 flex" role="dialog" aria-label="Sidebar">
+            <div className="slide-in-left h-full w-[min(86vw,320px)] shadow-pop" style={{ background: 'var(--sidebar)' }}>
+              <Sidebar />
+            </div>
+            <div className="flex-1 bg-black/50" onClick={() => useStore.setState({ drawerOpen: false })} />
+          </div>
+        ) : (
+          <Sidebar />
+        ))}
       <main className="relative flex min-w-0 flex-1">
-        {!sidebarOpen && (
-          <button onClick={() => (useStore.setState({ sidebarOpen: true }), localStorage.setItem('cruz.sidebar', '1'))} className="absolute top-2.5 left-3 z-20 rounded-md p-1.5 text-muted hover:bg-hover hover:text-fg" title={`Show sidebar (${kbd('⌘B')})`}>
-            <PanelLeftOpen size={16} />
+        {!showSidebar && (
+          <button
+            onClick={() => (drawer ? useStore.setState({ drawerOpen: true }) : (useStore.setState({ sidebarOpen: true }), localStorage.setItem('cruz.sidebar', '1')))}
+            className="absolute top-2.5 left-2 z-20 rounded-md p-1.5 text-muted hover:bg-hover hover:text-fg [html.touch_&]:p-2.5"
+            title={drawer ? 'Menu' : `Show sidebar (${kbd('⌘B')})`}
+            aria-label={drawer ? 'Menu' : 'Show sidebar'}
+          >
+            {drawer ? <Menu size={18} /> : <PanelLeftOpen size={16} />}
           </button>
         )}
-        <div className={`flex min-w-0 flex-1 flex-col ${!sidebarOpen ? 'pl-8' : ''}`}>
+        <div className={`flex min-w-0 flex-1 flex-col ${!showSidebar ? (drawer ? 'pl-10' : 'pl-8') : ''}`}>
           <ErrorBoundary label="This view" full resetKey={view.kind + ((view as any).id ?? '')}>
             {view.kind === 'chat' && <ChatView />}
             {view.kind === 'projects' && <ProjectsList />}
@@ -73,6 +109,7 @@ export function App() {
       {modal?.kind === 'package' && <PackageModal />}
       {modal?.kind === 'newProject' && <NewProjectModal />}
       <Toasts />
+      <Tour />
     </div>
   );
 }
@@ -90,6 +127,10 @@ function runCommand(cmd: string) {
       return st.setModal({ kind: 'newProject' });
     case 'shortcuts':
       return st.setModal({ kind: 'shortcuts' });
+    case 'tour':
+      return startTour();
+    case 'help':
+      return st.setModal({ kind: 'settings', tab: 'help' });
     case 'stop':
       return stopConversation();
     case 'diagnostics':
@@ -97,6 +138,7 @@ function runCommand(cmd: string) {
     case 'updates':
       return checkForUpdates();
     case 'toggleSidebar': {
+      if (st.drawer) return useStore.setState({ drawerOpen: !st.drawerOpen });
       const v = !st.sidebarOpen;
       localStorage.setItem('cruz.sidebar', v ? '1' : '0');
       return useStore.setState({ sidebarOpen: v });

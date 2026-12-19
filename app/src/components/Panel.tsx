@@ -18,6 +18,8 @@ import type { Artifact, ArtifactFile } from '../lib/artifacts';
 import { PACKAGE, IS_WIN, FILE_MANAGER } from '../lib/platform';
 
 export function Panel() {
+  const device = useStore((s) => s.device);
+  const drawer = useStore((s) => s.drawer);
   const panel = useStore((s) => s.panel);
   const conv = useStore((s) => s.conv);
   const setPanel = useStore((s) => s.setPanel);
@@ -45,7 +47,10 @@ export function Panel() {
   }, [setPanel]);
 
   return (
-    <div className="relative flex h-full shrink-0 flex-col border-l border-line bg-panel" style={{ width: panel.width }}>
+    <div
+      className={clsx('flex h-full shrink-0 flex-col border-l border-line bg-panel', drawer ? 'fixed inset-y-0 right-0 z-30 shadow-pop pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]' : 'relative')}
+      style={{ width: device === 'phone' ? '100%' : drawer ? 'min(760px, 92vw)' : panel.width }}
+    >
       <div
         className="absolute top-0 bottom-0 -left-1 z-10 w-2 cursor-col-resize hover:bg-accent/30"
         onMouseDown={(e) => {

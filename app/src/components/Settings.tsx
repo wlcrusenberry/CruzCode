@@ -5,7 +5,9 @@ import { checkForUpdates, installUpdate } from '../lib/updates';
 import type { UpdateCheck } from '../lib/updates';
 import { useEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
-import { Plug, ScrollText, Palette, Code2, Database, Keyboard, Info, Plus, Trash2, RefreshCw, Check, Server, Cpu, Laptop, Globe2, ChevronLeft, Search, Loader2, Github, GitBranch, Lock, Gauge, Sparkles } from 'lucide-react';
+import { Plug, ScrollText, Palette, Code2, Database, Keyboard, Info, Plus, Trash2, RefreshCw, Check, Server, Cpu, Laptop, Globe2, ChevronLeft, Search, Loader2, Github, GitBranch, Lock, Gauge, Sparkles, LifeBuoy, Smartphone } from 'lucide-react';
+import { Devices } from './Devices';
+import { Help } from './Help';
 import { Skills } from './Skills';
 import { GitHubRepos } from './GitHubRepos';
 import { Benchmark } from './Benchmark';
@@ -26,23 +28,30 @@ const TABS = [
   { id: 'github', label: 'GitHub', icon: Github },
   { id: 'data', label: 'Data', icon: Database },
   { id: 'shortcuts', label: 'Shortcuts', icon: Keyboard },
+  { id: 'devices', label: 'Phone & tablet', icon: Smartphone },
+  { id: 'help', label: 'Help', icon: LifeBuoy },
   { id: 'about', label: 'About', icon: Info },
 ];
 
 export function SettingsModal({ tab: initial }: { tab?: string }) {
   const [tab, setTab] = useState(initial ?? 'connections');
+  const remote = useStore((s) => s.remote);
   const close = () => useStore.getState().setModal(null);
   return (
     <Modal title="Settings" onClose={close} width={920}>
-      <div className="flex h-[min(640px,72vh)]">
-        <div className="w-48 shrink-0 space-y-0.5 border-r border-line p-2">
-          {TABS.map((t) => (
-            <button key={t.id} onClick={() => setTab(t.id)} className={clsx('flex w-full items-center gap-2.5 rounded-lg px-3 py-1.5 text-[13.5px]', tab === t.id ? 'bg-hover text-fg' : 'text-fg-2 hover:bg-hover/60')}>
+      <div className="flex h-[min(640px,72vh)] [html[data-device=phone]_&]:h-full [html[data-device=phone]_&]:flex-col">
+        <div className="w-48 shrink-0 space-y-0.5 border-r border-line p-2 [html[data-device=phone]_&]:flex [html[data-device=phone]_&]:w-full [html[data-device=phone]_&]:gap-1 [html[data-device=phone]_&]:space-y-0 [html[data-device=phone]_&]:overflow-x-auto [html[data-device=phone]_&]:border-r-0 [html[data-device=phone]_&]:border-b">
+          {TABS.filter((t) => !(remote && t.id === 'devices')).map((t) => (
+            <button
+              key={t.id}
+              onClick={() => setTab(t.id)}
+              className={clsx('flex w-full shrink-0 items-center gap-2.5 rounded-lg px-3 py-1.5 text-[13.5px] [html[data-device=phone]_&]:w-auto [html[data-device=phone]_&]:py-2', tab === t.id ? 'bg-hover text-fg' : 'text-fg-2 hover:bg-hover/60')}
+            >
               <t.icon size={15} /> {t.label}
             </button>
           ))}
         </div>
-        <div className="min-w-0 flex-1 overflow-y-auto p-6">
+        <div className="min-w-0 flex-1 overflow-y-auto p-6 [html[data-device=phone]_&]:p-4">
           {tab === 'connections' && <Connections />}
           {tab === 'instructions' && <Instructions />}
           {tab === 'appearance' && <Appearance />}
@@ -52,6 +61,8 @@ export function SettingsModal({ tab: initial }: { tab?: string }) {
           {tab === 'github' && <GitHubTab />}
           {tab === 'data' && <DataTab />}
           {tab === 'shortcuts' && <Shortcuts />}
+          {tab === 'devices' && <Devices />}
+          {tab === 'help' && <Help />}
           {tab === 'about' && <About />}
         </div>
       </div>

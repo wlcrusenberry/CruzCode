@@ -108,10 +108,14 @@ fix (Ollama not running, a wrong address, a missing API key, a firewall).
 | **Instructions** | Settings → Instructions: what Cruz should know about you, custom instructions for every chat, and an optional full replacement for the built-in system prompt. |
 | **History & export** | Everything is saved locally. Search all chats (⌘K), star, rename, move to a project, export a chat as Markdown or JSON, or export everything as a .zip (Settings → Data). |
 | **Web** | The globe button lets a chat search the web (DuckDuckGo or your own SearXNG) and read pages. Off by default in chat. |
-| **Skills** | Teach Cruz a kind of task, the way skills work in Claude: a folder with a `SKILL.md` (a name, when to use it, and instructions) plus any scripts or templates. Settings → Skills: **upload** a `.zip` or `SKILL.md`, **add a folder**, or **write one** there; turn any skill on or off, edit or remove your own. Cruz loads a skill when a request matches its description, or run one directly by starting a message with `/its-name`. Your skills work in chats and projects; a project's own `.cruz/skills` and `.claude/skills` are found too. |
+| **Skills** | Teach Cruz a kind of task, the way skills work in Claude: a folder with a `SKILL.md` (a name, when to use it, and instructions) plus any scripts or templates. Settings → Skills: **paste a GitHub link** (a repo, a folder in one, or `owner/repo`) and it installs by itself, choosing from a list when the repo holds several skills; or **upload** a `.zip` or `SKILL.md`, **add a folder**, or **write one** there; turn any skill on or off, edit or remove your own. Cruz loads a skill when a request matches its description, or run one directly by starting a message with `/its-name`. Your skills work in chats and projects; a project's own `.cruz/skills` and `.claude/skills` are found too. |
 | **Team mode** | In Project mode, a task that splits into independent jobs (separate pages, modules, tests) is worked on by **several agents at once**, each in its own files, shown live in the reply; then the main agent reviews and joins their work and runs the checks. Settings → Coding → Team: how many agents (2–6) and their model (the chat's own, a smaller faster one picked automatically, or one you choose). Small or tightly linked tasks still run with one agent. |
 | **Background** | A faded picture behind the conversation, never in the way. Settings → Appearance: the built-in picture, none, or **upload your own** (JPEG, PNG, WebP, GIF), and how visible it is. |
 | **The close button** | Clicking ✕ minimizes Cruz instead of quitting, so running chats carry on; click its Dock icon to bring it back. Quit with ⌘Q (Windows: File → Quit Cruz, Ctrl+Q). |
+| **Recommended skills** | Cruz learns what you ask it for, on this computer only, and suggests skills that fit: ready-made ones from its catalog (data analysis, tests, Git, SQL, Docker…) and new ones it drafts from requests you repeat. Settings → Skills → Recommended: add one, say **Not interested**, turn learning off, or **Forget my activity**. A suggestion shows at most once a day. |
+| **Tour and Help** | A short guided tour with tooltips runs the first time Cruz opens. Run it again from Settings → **Help** (or the Help menu → Take the Tour), which also has answers to common questions, the shortcuts and diagnostics. |
+| **Dark mode** | Cruz always uses its dark theme. |
+| **Computer, tablet or phone** | The layout adapts to the screen by itself: on a phone the sidebar becomes a slide-over menu, panels and Settings fill the screen, and controls are sized for fingers; on a tablet in portrait the sidebar slides over, too. Rotate or resize and it adjusts. To use Cruz from your phone or tablet, Settings → **Phone & tablet** → turn on, then scan the QR code (same Wi-Fi, or Tailscale). Devices get their own key, which **Replace key** changes to sign them all out; they can't change device access or reach the update feed. Off by default. |
 
 ### Auto: the best model for each task
 
@@ -423,6 +427,7 @@ tools. Artifact previews run in sandboxed frames that cannot reach the network.
 | `~/.cruz/skills/` | your skills |
 | `…/Cruz/backgrounds/` | background pictures you uploaded |
 | `…/Cruz/repo-backups/` | backups made before deleting a GitHub repository |
+| `…/Cruz/activity.json` | what you've asked for recently, for skill suggestions (Settings → Skills → Forget my activity clears it) |
 
 ---
 

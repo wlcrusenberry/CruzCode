@@ -64,9 +64,11 @@ export function Skills() {
         <Button onClick={() => fileRef.current?.click()}>
           <Upload size={13} /> Upload .zip or SKILL.md
         </Button>
-        <Button onClick={() => run('/api/skills/install', {}, 'Added the skill')}>
-          <FolderOpen size={13} /> Add a folder…
-        </Button>
+        {!useStore.getState().remote && (
+          <Button onClick={() => run('/api/skills/install', {}, 'Added the skill')}>
+            <FolderOpen size={13} /> Add a folder…
+          </Button>
+        )}
         <Button onClick={() => setEditing({})}>
           <Plus size={13} /> Write a skill
         </Button>

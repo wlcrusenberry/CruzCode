@@ -115,6 +115,38 @@ body::before {
 html.has-bg .bg-sidebar {
   background-color: color-mix(in srgb, var(--sidebar) 80%, transparent);
 }
+/* ---------- phones, tablets, touch (lib/device.ts sets these) ---------- */
+@keyframes slide-in-left {
+  from { transform: translateX(-100%); }
+  to { transform: none; }
+}
+.slide-in-left {
+  animation: slide-in-left 0.18s ease-out;
+}
+/* controls that appear on hover elsewhere are always there on a touch screen */
+html.touch .group-hover\:opacity-100 {
+  opacity: 1 !important;
+}
+html.touch .group-hover\:flex {
+  display: flex !important;
+}
+/* 16px text fields: iOS zooms the page into anything smaller */
+html.touch textarea,
+html.touch input,
+html.touch select {
+  font-size: max(16px, 1em);
+}
+html.touch {
+  -webkit-tap-highlight-color: transparent;
+}
+html[data-device='phone'] body {
+  /* room for the notch and the home indicator */
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+html[data-device='phone'] #root {
+  height: 100dvh;
+}
 ::selection {
   background: color-mix(in srgb, var(--accent) 35%, transparent);
 }

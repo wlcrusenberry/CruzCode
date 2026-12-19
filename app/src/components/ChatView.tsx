@@ -90,7 +90,7 @@ export function ChatView() {
     <div className="flex h-full min-w-0 flex-1 flex-col">
       <ChatHeader />
       <div ref={scroller} onScroll={onScroll} className="relative min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-[var(--chat-width,768px)] flex-col gap-7 px-6 pt-6 pb-10">
+        <div className="mx-auto flex max-w-[var(--chat-width,768px)] flex-col gap-7 px-6 pt-6 pb-10 [html[data-device=phone]_&]:gap-5 [html[data-device=phone]_&]:px-3 [html[data-device=phone]_&]:pt-4">
           {path.length === 0 && <EmptyConversation mode={conv.mode} folder={conv.folder} />}
           {path.map((n, i) => (
             <ErrorBoundary key={n.id} label="This message" resetKey={n.content.length + (n.blocks?.length ?? 0) + (liveHere?.node === n.id ? liveHere.blocks.length : 0)}>
@@ -148,10 +148,10 @@ function ChatHeader() {
   };
   const proj = conv.mode === 'project';
   return (
-    <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line/70 px-4">
+    <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line/70 px-4 [html[data-device=phone]_&]:gap-0.5 [html[data-device=phone]_&]:px-1.5">
       <div className="flex min-w-0 flex-1 items-center gap-2">
         {project && (
-          <button onClick={() => useStore.getState().setView({ kind: 'project', id: project.id })} className="max-w-[160px] truncate text-[13px] text-muted hover:text-fg">
+          <button onClick={() => useStore.getState().setView({ kind: 'project', id: project.id })} className="max-w-[160px] truncate text-[13px] text-muted hover:text-fg [html[data-device=phone]_&]:hidden">
             {project.name} /
           </button>
         )}
@@ -170,7 +170,7 @@ function ChatHeader() {
           </button>
         )}
         {proj && conv.folder && (
-          <button onClick={() => reveal(conv.folder!)} className="flex min-w-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] text-muted hover:bg-hover hover:text-fg" title={conv.folder}>
+          <button onClick={() => reveal(conv.folder!)} className="flex min-w-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] text-muted hover:bg-hover hover:text-fg [html[data-device=phone]_&]:hidden [html[data-device=tablet]_&]:hidden" title={conv.folder}>
             <FolderOpen size={13} /> <span className="max-w-[180px] truncate">{conv.folder.replace(server?.home ?? '', '~')}</span>
           </button>
         )}
@@ -183,7 +183,7 @@ function ChatHeader() {
             const m = MODES.find((x) => x.id === (conv.permissionMode ?? 'default')) ?? MODES[0];
             return (
               <button title={m.hint} className={clsx('flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[12px] whitespace-nowrap', m.id === 'yolo' ? 'border-err/50 text-err' : 'border-line text-fg-2 hover:text-fg')}>
-                <ShieldCheck size={13} /> {m.label} <ChevronDown size={12} className="opacity-60" />
+                <ShieldCheck size={13} /> <span className="[html[data-device=phone]_&]:hidden">{m.label}</span> <ChevronDown size={12} className="opacity-60" />
               </button>
             );
           }}
@@ -201,7 +201,7 @@ function ChatHeader() {
       {proj && (
         <>
           <Button variant="ghost" size="sm" onClick={() => useStore.getState().setModal({ kind: 'package' })} title={`Package this project as ${PACKAGE.short}`}>
-            <Package size={14} /> <span className={clsx(panel.open && 'hidden 2xl:inline')}>Package</span>
+            <Package size={14} /> <span className={clsx('[html[data-device=phone]_&]:hidden', panel.open && 'hidden 2xl:inline')}>Package</span>
           </Button>
           <Button variant="ghost" size="icon" title="Project files" onClick={() => setPanel({ open: !(panel.open && panel.tab === 'files'), tab: 'files' })} className={clsx(panel.open && panel.tab === 'files' && 'text-accent')}>
             <FolderTree size={16} />

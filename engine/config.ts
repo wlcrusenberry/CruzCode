@@ -72,6 +72,15 @@ export type TeamConfig = {
   worker?: string;
 };
 
+export type DevicesConfig = {
+  /** Let phones and tablets on your network use Cruz (off by default). */
+  enabled?: boolean;
+  /** The port they connect to (default 47830). */
+  port?: number;
+  /** Their own key, separate from the app's; a new one signs every device out. */
+  token?: string;
+};
+
 export type Config = {
   activeProfile: string;
   profiles: Record<string, Profile>;
@@ -109,6 +118,8 @@ export type Config = {
   updateFeed?: string;
   /** How many chats may use one model server at once (default: Tiiny 1, others 2). */
   parallelPerServer?: number;
+  /** Use Cruz from a phone or tablet on your network. */
+  devices?: DevicesConfig;
   /** Team mode: several agents split a task in Project mode. */
   team?: TeamConfig;
   /** Skills turned off in Settings → Skills (by name). */

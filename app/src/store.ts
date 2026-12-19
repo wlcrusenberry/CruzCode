@@ -29,6 +29,14 @@ type S = {
   sidebarOpen: boolean;
   modal: null | { kind: 'settings'; tab?: string } | { kind: 'search' } | { kind: 'shortcuts' } | { kind: 'package' } | { kind: 'newProject' };
   toasts: Toast[];
+  /** The guided tour is showing. */
+  tour: boolean;
+  /** What Cruz runs on (lib/device.ts), whether the sidebar is a slide-over drawer, and whether that drawer is open. */
+  device: 'phone' | 'tablet' | 'desktop';
+  drawer: boolean;
+  drawerOpen: boolean;
+  /** This window is a phone or tablet reaching Cruz over the network, not the app on the computer. */
+  remote: boolean;
   filesVersion: number;
   /** The benchmark run in progress (Settings → Benchmark), or null. */
   bench: any;
@@ -60,6 +68,11 @@ export const useStore = create<S>((set, get) => ({
   sidebarOpen: localStorage.getItem('cruz.sidebar') !== '0',
   modal: null,
   toasts: [],
+  tour: false,
+  device: 'desktop',
+  drawer: false,
+  drawerOpen: false,
+  remote: typeof location !== 'undefined' && !['127.0.0.1', 'localhost', ''].includes(location.hostname),
   bench: null,
   filesVersion: 0,
 

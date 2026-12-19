@@ -143,6 +143,7 @@ export function Composer({ conv, editing, onCancelEdit, onEditLast, autoFocus, p
         </div>
       )}
       <textarea
+        data-tour="composer"
         id="composer"
         ref={ta}
         rows={1}
@@ -176,7 +177,7 @@ export function Composer({ conv, editing, onCancelEdit, onEditLast, autoFocus, p
         <IconBtn title="Attach files or images" onClick={() => fileInput.current?.click()}>
           <Paperclip size={16} />
         </IconBtn>
-        <div className="ml-0.5 flex shrink-0 items-center rounded-lg border border-line p-0.5 text-[12.5px]">
+        <div data-tour="mode" className="ml-0.5 flex shrink-0 items-center rounded-lg border border-line p-0.5 text-[12.5px]">
           <button onClick={() => setOpt({ mode: 'chat' })} className={clsx('flex items-center gap-1 rounded-md px-2 py-1', mode === 'chat' ? 'bg-hover text-fg' : 'text-muted hover:text-fg')} title="Chat with artifacts">
             <MessageSquare size={13} /> <span className="@max-[540px]:hidden">Chat</span>
           </button>
@@ -262,20 +263,20 @@ export function ModelPicker({ conv, up = true }: { conv: Conversation | null; up
   };
   if (!server.profiles.length)
     return (
-      <button onClick={() => useStore.getState().setModal({ kind: 'settings', tab: 'connections' })} className="rounded-lg px-2.5 py-1.5 text-[12.5px] text-accent hover:bg-hover">
+      <button onClick={() => useStore.getState().setModal({ kind: 'settings', tab: 'connections' })} className="rounded-lg px-2.5 py-1.5 text-[12.5px] whitespace-nowrap text-accent hover:bg-hover">
         Connect a model…
       </button>
     );
   return (
     <div ref={ref} className="relative min-w-0">
-      <button onClick={() => setOpen(!open)} className="flex max-w-[260px] min-w-0 items-center gap-1.5 rounded-lg px-2.5 @max-[540px]:max-w-[170px] py-1.5 text-[12.5px] text-fg-2 hover:bg-hover hover:text-fg" title={status?.error || `${ac?.profile?.label}: ${model}`}>
+      <button data-tour="model" onClick={() => setOpen(!open)} className="flex max-w-[260px] min-w-0 items-center gap-1.5 rounded-lg px-2.5 @max-[540px]:max-w-[170px] py-1.5 text-[12.5px] text-fg-2 hover:bg-hover hover:text-fg" title={status?.error || `${ac?.profile?.label}: ${model}`}>
         {status?.checking ? <Loader2 size={12} className="spin" /> : <span className={clsx('h-1.5 w-1.5 shrink-0 rounded-full', status?.ok ? 'bg-ok' : status ? 'bg-err' : 'bg-muted')} />}
         {isAuto && <Sparkles size={12} className="shrink-0 text-accent" />}
         <span className="truncate">{isAuto ? 'Auto' : model === 'auto' || !model ? 'Auto (loaded model)' : model.replace(/:latest$/, '')}</span>
         <ChevronDown size={13} className="shrink-0" />
       </button>
       {open && (
-        <div className={clsx('fade-in absolute right-0 z-40 w-[380px] rounded-xl border border-line bg-card shadow-pop', up ? 'bottom-full mb-1.5' : 'top-full mt-1.5')}>
+        <div className={clsx('fade-in absolute right-0 z-40 w-[380px] max-w-[calc(100vw-1.5rem)] rounded-xl border border-line bg-card shadow-pop', up ? 'bottom-full mb-1.5' : 'top-full mt-1.5')}>
           <div className="border-b border-line p-2">
             <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search models…" className="w-full rounded-lg bg-bg-2 px-3 py-1.5 text-[13px] outline-none placeholder:text-muted" />
           </div>

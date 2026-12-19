@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import http from 'node:http';
 import { startMock } from './mock-server.ts';
 
 const tmp = (p: string) => fs.mkdtempSync(path.join(os.tmpdir(), p));
@@ -189,5 +190,50 @@ test('skills, backgrounds and team settings over the API', async () => {
     assert.equal((await call('/api/config', { team: { worker: 'bad model' } })).status, 400);
   } finally {
     await srv.close();
+  }
+});
+
+test('phones and tablets: off by default; their own key; IP or .local host only; desktop-only endpoints refused', async () => {
+  const { startGuiServer, deviceHostOk, localHostName } = await import('../engine/server.ts');
+  assert.ok(deviceHostOk('192.168.1.20:47830', 47830));
+  assert.ok(deviceHostOk(`${localHostName()}.local:47830`, 47830));
+  assert.ok(!deviceHostOk('evil.example.com:47830', 47830), 'DNS rebinding');
+  assert.ok(!deviceHostOk('192.168.1.20:9999', 47830));
+  assert.ok(!deviceHostOk(undefined, 47830));
+
+  const out = process.stdout.write;
+  process.stdout.write = (() => true) as any;
+  const srv = await startGuiServer({});
+  process.stdout.write = out;
+  const base = `http://127.0.0.1:${srv.port}`;
+  const call = async (p: string, body?: any) => {
+    const r = await fetch(base + p, { method: body ? 'POST' : 'GET', headers: { 'x-cruz-token': 'test-token', 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+    return { status: r.status, json: (await r.json()) as any };
+  };
+  try {
+    assert.equal((await call('/api/devices')).json.running, false);
+    const port = 47000 + Math.floor(Math.random() * 800);
+    const on = (await call('/api/devices', { enabled: true, port })).json;
+    assert.equal(on.running, true, on.error);
+    const key = new URL(on.urls.at(-1)).searchParams.get('token')!;
+    assert.ok(key && key !== 'test-token', 'its own key');
+    const dev = (p: string, k: string, host?: string) => {
+      return new Promise<number>((resolve) =>
+        http.get({ host: '127.0.0.1', port, path: p, headers: { 'x-cruz-token': k, host: host ?? `127.0.0.1:${port}` } }, (r: any) => (r.resume(), resolve(r.statusCode))),
+      );
+    };
+    assert.equal(await dev('/api/state', key), 200);
+    assert.equal(await dev('/api/state', 'test-token'), 401, "the app's key doesn't work from a phone");
+    assert.equal(await dev('/api/state', key, `rebind.example:${port}`), 403);
+    assert.equal(await dev('/api/devices', key), 403, 'a phone cannot change device access');
+    // a new key signs devices out
+    const rotated = (await call('/api/devices', { rotate: true })).json;
+    assert.equal(await dev('/api/state', key), 401);
+    assert.equal(await dev('/api/state', new URL(rotated.urls.at(-1)).searchParams.get('token')!), 200);
+    const off = (await call('/api/devices', { enabled: false })).json;
+    assert.equal(off.running, false);
+    assert.equal((await call('/api/devices', { port: 80 })).status, 400);
+  } finally {
+    srv.close();
   }
 });

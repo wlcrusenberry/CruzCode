@@ -35,12 +35,16 @@ export function Sidebar() {
   const ac = activeConn(server);
 
   return (
-    <div className="flex h-full w-[264px] shrink-0 flex-col border-r border-line bg-sidebar">
+    <div className="flex h-full w-[264px] shrink-0 flex-col border-r border-line bg-sidebar [[role=dialog]_&]:w-full pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
       <div className="flex h-12 items-center gap-2 px-3 pl-4" data-tauri-drag-region>
         <CruzMark size={22} />
         <span className="font-serif text-[19px] tracking-tight">Cruz</span>
         <div className="flex-1" />
-        <button onClick={() => (useStore.setState({ sidebarOpen: false }), localStorage.setItem('cruz.sidebar', '0'))} className="rounded-md p-1.5 text-muted hover:bg-hover hover:text-fg" title={`Hide sidebar (${kbd('⌘B')})`}>
+        <button
+          onClick={() => (useStore.getState().drawer ? useStore.setState({ drawerOpen: false }) : (useStore.setState({ sidebarOpen: false }), localStorage.setItem('cruz.sidebar', '0')))}
+          className="rounded-md p-1.5 text-muted hover:bg-hover hover:text-fg [html.touch_&]:p-2.5"
+          title={`Hide sidebar (${kbd('⌘B')})`}
+        >
           <PanelLeftClose size={16} />
         </button>
       </div>
@@ -66,13 +70,13 @@ export function Sidebar() {
         )}
       </div>
       <div className="border-t border-line p-2">
-        <button onClick={() => st.setModal({ kind: 'settings', tab: 'connections' })} className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-hover" title={ac?.conn?.error || ac?.conn?.baseUrl}>
+        <button data-tour="connection" onClick={() => st.setModal({ kind: 'settings', tab: 'connections' })} className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-hover" title={ac?.conn?.error || ac?.conn?.baseUrl}>
           <Dot state={!ac?.profile ? 'off' : ac.conn?.checking ? 'wait' : ac.conn?.ok ? 'ok' : 'err'} />
           <span className="min-w-0 flex-1">
             <span className="block truncate text-[13px] font-medium">{ac?.profile?.label ?? 'No model connected'}</span>
             <span className="block truncate text-[11.5px] text-muted">{ac?.profile ? (ac.conn?.ok ? `${ac.conn.models.length} models · ${ac.profile.model || 'auto'}` : ac.conn?.checking ? 'Connecting…' : ac.conn?.error || 'Not connected') : 'Click to connect'}</span>
           </span>
-          <span onClick={(e) => (e.stopPropagation(), st.setModal({ kind: 'settings' }))} className="rounded-md p-1 text-muted hover:bg-line hover:text-fg" title={`Settings (${kbd('⌘,')})`}>
+          <span data-tour="settings" onClick={(e) => (e.stopPropagation(), st.setModal({ kind: 'settings' }))} className="rounded-md p-1 text-muted hover:bg-line hover:text-fg" title={`Settings (${kbd('⌘,')})`}>
             <Settings size={15} />
           </span>
         </button>
@@ -86,7 +90,7 @@ function NavBtn({ icon, label, hint, onClick, active, strong }: { icon: any; lab
     <button onClick={onClick} className={clsx('group flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13.5px] hover:bg-hover', active ? 'bg-hover text-fg' : 'text-fg-2 hover:text-fg', strong && 'font-medium text-fg')}>
       {icon}
       <span className="flex-1 text-left">{label}</span>
-      {hint && <span className="text-[11px] text-muted opacity-0 group-hover:opacity-100">{hint}</span>}
+      {hint && <span className="text-[11px] text-muted opacity-0 group-hover:opacity-100 [html.touch_&]:hidden">{hint}</span>}
     </button>
   );
 }
