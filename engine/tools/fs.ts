@@ -7,6 +7,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { obj, ToolError } from './types.ts';
 import type { Tool, ToolContext } from './types.ts';
 import { showDiff, resultLine } from '../ui.ts';
+import { assistOf, looseFind, reindent, closestLines } from '../assist.ts';
 
 export function resolvePath(p: string, ctx: ToolContext): string {
   if (!p) throw new ToolError('A path is required.');
@@ -28,7 +29,10 @@ function isBinary(buf: Buffer) {
   return false;
 }
 
-function mustHaveRead(file: string, ctx: ToolContext) {
+/** Write needs a fresh Read so it never overwrites what the model hasn't seen. An assisted Edit does not: it only
+ *  replaces text that is in the file right now, which already proves the model knows what it is changing. */
+function mustHaveRead(file: string, ctx: ToolContext, exactEdit = false) {
+  if (exactEdit) return;
   const seen = ctx.state.readFiles.get(file);
   if (seen === undefined) throw new ToolError(`You must Read ${file} before changing it.`);
   const now = fs.statSync(file).mtimeMs;
@@ -135,7 +139,10 @@ export const Write: Tool = {
   },
 };
 
-function applyEdit(content: string, oldS: string, newS: string, replaceAll: boolean, file: string): string {
+/** Small-model help is on: edits may match ignoring whitespace, and need no prior Read (old_string proves what's there). */
+const assisted = (ctx: ToolContext) => assistOf(ctx.config).repair;
+
+function applyEdit(content: string, oldS: string, newS: string, replaceAll: boolean, file: string, loose = false, notes?: string[]): string {
   if (oldS === newS) throw new ToolError('old_string and new_string are the same; nothing to change.');
   const crlf = content.includes('\r\n');
   if (crlf && !oldS.includes('\r\n')) {
@@ -144,6 +151,15 @@ function applyEdit(content: string, oldS: string, newS: string, replaceAll: bool
   }
   const count = oldS ? content.split(oldS).length - 1 : 0;
   if (count === 0) {
+    if (loose && oldS.trim()) {
+      const hit = looseFind(content, oldS);
+      if (hit) {
+        notes?.push('matched ignoring whitespace differences');
+        return content.slice(0, hit.start) + reindent(hit.text, oldS, newS) + content.slice(hit.end);
+      }
+      const near = closestLines(content, oldS);
+      if (near) throw new ToolError(`old_string was not found in ${file}. The closest lines in the file are:\n${near}\nCopy old_string exactly from the file (without the line numbers) and try again.`);
+    }
     // help the model find what it meant: same text ignoring indentation / trailing spaces?
     const norm = (s: string) => s.split(/\r?\n/).map((l) => l.trim()).join('\n');
     const hint = norm(content).includes(norm(oldS))
@@ -182,13 +198,14 @@ export const Edit: Tool = {
       if (!ctx.quiet) resultLine(`Created ${rel(file, ctx)}`);
       return `Created ${file}.`;
     }
-    mustHaveRead(file, ctx);
+    mustHaveRead(file, ctx, assisted(ctx));
     const before = await fsp.readFile(file, 'utf8');
-    const after = applyEdit(before, i.old_string ?? '', i.new_string ?? '', !!i.replace_all, file);
+    const notes: string[] = [];
+    const after = applyEdit(before, i.old_string ?? '', i.new_string ?? '', !!i.replace_all, file, assisted(ctx), notes);
     await fsp.writeFile(file, after);
     markRead(file, ctx);
     if (!ctx.quiet) showDiff(rel(file, ctx), before, after);
-    return `Edited ${file}.`;
+    return `Edited ${file}${notes.length ? ` (${notes.join('; ')})` : ''}.`;
   },
 };
 
@@ -211,12 +228,12 @@ export const MultiEdit: Tool = {
   async run(i, ctx) {
     const file = resolvePath(i.file_path, ctx);
     if (!Array.isArray(i.edits) || !i.edits.length) throw new ToolError('edits must be a non-empty array.');
-    mustHaveRead(file, ctx);
+    mustHaveRead(file, ctx, assisted(ctx));
     const before = await fsp.readFile(file, 'utf8');
     let cur = before;
     i.edits.forEach((e: any, k: number) => {
       try {
-        cur = applyEdit(cur, e.old_string ?? '', e.new_string ?? '', !!e.replace_all, file);
+        cur = applyEdit(cur, e.old_string ?? '', e.new_string ?? '', !!e.replace_all, file, assisted(ctx));
       } catch (err: any) {
         throw new ToolError(`Edit ${k + 1} failed, nothing was changed: ${err.message}`);
       }

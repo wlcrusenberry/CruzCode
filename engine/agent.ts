@@ -1,4 +1,7 @@
 // The agent loop: ask the model, run the tools it calls, feed results back, repeat until it answers.
+import fs from 'node:fs';
+import path from 'node:path';
+import { SKIP_DIRS } from './tools/fs.ts';
 import { Provider, safeParse } from './provider.ts';
 import type { Msg, ToolCall, ContentPart, Usage } from './provider.ts';
 import type { Config, PermissionMode } from './config.ts';
@@ -6,6 +9,8 @@ import type { Tool, AgentState, ToolContext, ToolOutput } from './tools/types.ts
 import { ToolError } from './tools/types.ts';
 import { Permissions } from './permissions.ts';
 import { buildSystemPrompt, customCore } from './context.ts';
+import { assistOf, repairCall, looksLikeBrokenCall, announcesWork } from './assist.ts';
+import { modelTuning, isLean, LEAN_DROP } from './modeltune.ts';
 import type { SkillInfo } from './tools/misc.ts';
 import { Session } from './session.ts';
 import { runHooks } from './hooks.ts';
@@ -27,6 +32,8 @@ export type AgentOptions = {
   state?: AgentState;
   /** The app supplies its own system prompt (chat mode, projects, artifacts). */
   systemPrompt?: () => string;
+  /** A stronger model that writes a plan before each task (assist.planner); null when there is none. */
+  planner?: () => Provider | null | Promise<Provider | null>;
 };
 
 const SUB_LABEL = '  ';
@@ -39,6 +46,10 @@ export class Agent {
   usage = { prompt: 0, completion: 0, calls: 0 };
   lastPromptTokens = 0;
   toolUses = 0;
+  /** Failed tool calls by kind (unknown-tool, bad-json, missing-param, tool-error, …): what the benchmark measures. */
+  toolErrors: Record<string, number> = {};
+  /** Tool calls Cruz fixed before running them, by kind. */
+  repairs: Record<string, number> = {};
   private o: AgentOptions;
   private controller: AbortController | null = null;
   private toolMap = new Map<string, Tool>();
@@ -77,7 +88,9 @@ export class Agent {
 
   /** Tools offered this turn: plan mode adds ExitPlanMode; subagents get a reduced set. */
   private activeTools(): Tool[] {
+    const lean = this.lean();
     return this.o.tools.filter((t) => {
+      if (lean && LEAN_DROP.has(t.name)) return false;
       if (t.name === 'ExitPlanMode') return this.mode === 'plan' && !this.o.sub;
       if (this.o.sub) {
         if (['Task', 'AskUserQuestion', 'ExitPlanMode'].includes(t.name)) return false;
@@ -89,7 +102,21 @@ export class Agent {
 
   compactions = 0;
 
+  /** Settings for the model this turn runs on: its family's sampling and rules, and whether to keep the load light. */
+  private tuning() {
+    return assistOf(this.o.config).tune ? modelTuning(this.o.provider.model, this.o.provider.info) : null;
+  }
+  lean(): boolean {
+    return isLean(assistOf(this.o.config).lean, this.o.provider.model, this.o.provider.info, this.o.provider.contextWindow);
+  }
+
   private systemPrompt() {
+    const hint = this.tuning()?.hint;
+    const base = this.baseSystemPrompt();
+    return hint && this.o.tools.length ? `${base}\n\n# Using tools\n${hint}` : base;
+  }
+
+  private baseSystemPrompt() {
     if (this.o.systemPrompt && !this.o.sub) return this.o.systemPrompt();
     const c = this.o.config;
     return buildSystemPrompt({ cwd: this.cwd, model: this.o.provider.model, mode: this.mode, skills: this.o.skills, sub: this.o.sub, core: customCore(c), extra: c.appendSystemPrompt });
@@ -139,6 +166,13 @@ export class Agent {
         }
         if (h.context) input = `${input}\n\n<hook-context>\n${h.context}\n</hook-context>`;
       }
+      if (typeof input === 'string' && !this.o.sub && this.o.planner) {
+        const plan = await this.makePlan(input, signal).catch((e) => {
+          if (signal.aborted) throw e;
+          return null;
+        });
+        if (plan) input = `${input}\n\n<plan>\n${plan}\n</plan>\nA planning model read the request and the file list and wrote this plan. Follow it, checking each step against what you find in the files.`;
+      }
       this.push({ role: 'user', content: input });
       return await this.loop(signal);
     } catch (e: any) {
@@ -169,6 +203,7 @@ export class Agent {
         systemMode = this.mode;
       }
       await this.maybeCompact(system, signal);
+      if (this.lean()) this.trimOldResults();
 
       const tools = this.activeTools();
       const specs = tools.map((t) => ({ name: t.name, description: t.description, parameters: t.parameters }));
@@ -178,8 +213,10 @@ export class Agent {
       let thinkingOpen = false;
       if (!this.o.quiet) spinner.start(this.o.sub ? `${color.gray('subagent')} working…` : 'Thinking…');
 
+      const tune = this.tuning();
       const res = await this.o.provider.chat([{ role: 'system', content: system }, ...this.messages], specs, {
         signal,
+        sampling: tune ? { temperature: tune.temperature, topP: tune.topP, topK: tune.topK } : undefined,
         onText: (t) => {
           if (this.o.quiet || this.o.sub) return;
           if (thinkingOpen && !guiMode()) {
@@ -218,6 +255,21 @@ export class Agent {
           nudges++;
           this.push({ role: 'user', content: 'Your reply was cut off by the token limit. Continue exactly where you stopped.' });
           continue;
+        }
+        if (assistOf(this.o.config).repair && res.content && nudges < 2 && tools.length) {
+          const how = this.o.provider.toolMode === 'prompt' ? 'in a <tool_call> block exactly as the Tools section shows' : 'through function calling, not as text or a code block';
+          if (looksLikeBrokenCall(res.content, tools.map((t) => t.name))) {
+            nudges++;
+            this.repairs['re-asked tool call'] = (this.repairs['re-asked tool call'] ?? 0) + 1;
+            this.push({ role: 'user', content: `Your tool call could not be read, so nothing ran. Call the tool ${how}.` });
+            continue;
+          }
+          if (announcesWork(res.content)) {
+            nudges++;
+            this.repairs['nudged to continue'] = (this.repairs['nudged to continue'] ?? 0) + 1;
+            this.push({ role: 'user', content: `You said what you will do next but did not call a tool, so nothing happened. Call the tool now (${how}). If the task is already finished, give your final answer instead.` });
+            continue;
+          }
         }
         if (!res.content && nudges < 2) {
           nudges++;
@@ -290,26 +342,72 @@ export class Agent {
   }
 
   private resultBudget() {
-    // keep any one tool result to about a quarter of the context window
-    return Math.max(4000, Math.min(80000, Math.floor(this.o.provider.contextWindow * 3.5 * 0.25)));
+    // keep any one tool result to about a quarter of the context window (a sixth for small models)
+    return Math.max(4000, Math.min(80000, Math.floor(this.o.provider.contextWindow * 3.5 * (this.lean() ? 0.16 : 0.25))));
+  }
+
+  /** Small models lose track in long contexts: shorten tool results that are several steps old. The newest stay whole. */
+  private trimOldResults() {
+    let toolMsgs = 0;
+    for (let i = this.messages.length - 1; i >= 0; i--) {
+      const m = this.messages[i];
+      if (m.role === 'user' && typeof m.content === 'string' && !m.content.startsWith('[')) break; // only this turn's work
+      if (m.role !== 'tool') continue;
+      if (++toolMsgs <= 6) continue;
+      if (m.content.length > 1500 && !m.content.includes('[older output shortened')) m.content = `${m.content.slice(0, 700)}\n… [older output shortened to keep the context small; run the tool again if you need it] …\n${m.content.slice(-300)}`;
+    }
+  }
+
+  private miss(kind: string) {
+    this.toolErrors[kind] = (this.toolErrors[kind] ?? 0) + 1;
   }
 
   private async runTool(call: ToolCall, signal: AbortSignal): Promise<{ text: string; images?: string[] }> {
-    const name = call.function.name;
-    const tool = this.toolMap.get(name) ?? this.activeTools().find((t) => t.name.toLowerCase() === name.toLowerCase());
     const sub = !!this.o.sub;
-    if (!tool) {
-      this.print(`${sub ? SUB_LABEL : ''}${color.red('⏺')} ${name} ${color.gray('(unknown tool)')}`);
-      return { text: `Error: there is no tool named "${name}". Available tools: ${this.activeTools().map((t) => t.name).join(', ')}` };
+    let tool: Tool | undefined;
+    let input: any;
+    let repairNotes: string[] = [];
+    if (assistOf(this.o.config).repair) {
+      const fixed = repairCall(call, this.activeTools());
+      if ('error' in fixed) {
+        this.print(`${sub ? SUB_LABEL : ''}${color.red('⏺')} ${call.function.name} ${color.gray(`(${fixed.kind})`)}`);
+        this.miss(fixed.kind);
+        return { text: `Error: ${fixed.error}` };
+      }
+      tool = this.toolMap.get(fixed.name)!;
+      input = coerce(fixed.input, tool.parameters);
+      repairNotes = fixed.notes;
+      for (const n of repairNotes) this.repairs[repairKind(n)] = (this.repairs[repairKind(n)] ?? 0) + 1;
+      if (fixed.name !== call.function.name) call.function.name = fixed.name; // the history shows the real tool
+    } else {
+      const name = call.function.name;
+      tool = this.toolMap.get(name) ?? this.activeTools().find((t) => t.name.toLowerCase() === name.toLowerCase());
+      if (!tool) {
+        this.print(`${sub ? SUB_LABEL : ''}${color.red('⏺')} ${name} ${color.gray('(unknown tool)')}`);
+        this.miss('unknown-tool');
+        return { text: `Error: there is no tool named "${name}". Available tools: ${this.activeTools().map((t) => t.name).join(', ')}` };
+      }
+      input = safeParse(call.function.arguments);
+      if (input === undefined || typeof input !== 'object' || Array.isArray(input)) {
+        this.print(`${sub ? SUB_LABEL : ''}${color.red('⏺')} ${tool.name} ${color.gray('(bad arguments)')}`);
+        this.miss('bad-json');
+        return { text: `Error: the arguments for ${tool.name} were not a valid JSON object: ${truncateMiddle(call.function.arguments, 300)}` };
+      }
+      input = coerce(input, tool.parameters);
     }
-    let input = safeParse(call.function.arguments);
-    if (input === undefined || typeof input !== 'object' || Array.isArray(input)) {
-      this.print(`${sub ? SUB_LABEL : ''}${color.red('⏺')} ${tool.name} ${color.gray('(bad arguments)')}`);
-      return { text: `Error: the arguments for ${tool.name} were not a valid JSON object: ${truncateMiddle(call.function.arguments, 300)}` };
+    let missing = (tool.parameters?.required ?? []).filter((k: string) => input[k] === undefined || input[k] === null);
+    if (missing.length && assistOf(this.o.config).repair) {
+      // ask again for just this call's arguments, held to the tool's schema by the server where it can
+      const again = await this.structuredArgs(tool, input, signal);
+      if (again) {
+        input = coerce(again, tool.parameters);
+        missing = (tool.parameters?.required ?? []).filter((k: string) => input[k] === undefined || input[k] === null);
+        if (!missing.length) this.repairs['re-asked arguments'] = (this.repairs['re-asked arguments'] ?? 0) + 1;
+      }
     }
-    input = coerce(input, tool.parameters);
-    const missing = (tool.parameters?.required ?? []).filter((k: string) => input[k] === undefined || input[k] === null);
+    if (missing.length) this.miss('missing-param');
     if (missing.length) return { text: `Error: ${tool.name} is missing required parameter(s): ${missing.join(', ')}. Parameters: ${JSON.stringify(tool.parameters.properties)}` };
+    call.function.arguments = JSON.stringify(input);
 
     if (!this.o.quiet) toolLine(tool.name, tool.summarize?.(input) ?? '', sub);
     this.toolUses++;
@@ -336,6 +434,7 @@ export class Agent {
     let text = typeof out === 'string' ? out : out.text;
     const images = typeof out === 'string' ? undefined : out.images;
     if (typeof out !== 'string' && out.isError) isError = true;
+    if (isError && !signal.aborted) this.miss(errorKind(tool.name, text));
 
     const budget = this.resultBudget();
     if (text.length > budget) {
@@ -347,6 +446,7 @@ export class Agent {
     else if (post.context) text += `\n\n[Hook: ${post.context}]`;
 
     if (!this.o.quiet) this.showResult(tool.name, text, isError, sub);
+    if (repairNotes.length && !isError) text += `\n\n[Cruz corrected this call: ${repairNotes.join('; ')}. Next time call ${tool.name} with exactly its parameter names.]`;
     return { text, images };
   }
 
@@ -368,6 +468,65 @@ export class Agent {
       summary = shown.join('\n') + (lines.length > 6 ? `\n… +${lines.length - 6} lines` : '');
     } else summary = truncateMiddle(lines[0], 160) + (lines.length > 1 ? color.gray(` … +${lines.length - 1} lines`) : '');
     resultLine(summary, isError, sub);
+  }
+
+  planner?: { model: string; plan: string };
+
+  /** The planner model's step-by-step plan for this request, from the request and the project's file list. */
+  private async makePlan(request: string, signal: AbortSignal): Promise<string | null> {
+    if (request.trim().length < 15 || request.trim().startsWith('/')) return null;
+    const p = await this.o.planner!();
+    if (!p || p.model === this.o.provider.model) return null;
+    if (!this.o.quiet) spinner.start(`Planning with ${p.model}…`);
+    try {
+      const r = await p.chat(
+        [
+          {
+            role: 'system',
+            content:
+              'You plan work for a coding agent that has tools to read, search, edit and write files and run shell commands. ' +
+              'You cannot use tools yourself; you see only the request and the file list. Write a short numbered plan (at most 8 steps): ' +
+              'which files to look at first, what to change, and how to check the result (a command to run, if there is one). ' +
+              'Name real files from the list. No code unless a step needs one exact line. No preamble.',
+          },
+          { role: 'user', content: `Working directory: ${this.cwd}\nFiles:\n${fileList(this.cwd)}\n\nRequest:\n${request}` },
+        ],
+        [],
+        { signal, noTools: true, maxTokens: 900, sampling: { temperature: 0.3 } },
+      );
+      this.track(r.usage);
+      const plan = r.content.trim();
+      if (!plan) return null;
+      this.planner = { model: p.model, plan };
+      if (!this.o.quiet) this.print(color.gray(`Plan from ${p.model}:\n${plan}`));
+      return plan;
+    } finally {
+      if (!this.o.quiet) spinner.stop();
+    }
+  }
+
+  /** Ask the model once more for one tool call's arguments as JSON matching the tool's schema. */
+  private async structuredArgs(tool: Tool, partial: any, signal: AbortSignal): Promise<any | null> {
+    const recent = this.messages.slice(-6);
+    try {
+      const v = await this.o.provider.structured(
+        [
+          { role: 'system', content: `You fill in arguments for the tool ${tool.name}: ${tool.description}` },
+          ...recent,
+          {
+            role: 'user',
+            content: `Your ${tool.name} call was missing required arguments (you sent ${JSON.stringify(partial).slice(0, 600)}). ` +
+              `Reply with only the complete arguments as a JSON object with these properties: ${JSON.stringify(tool.parameters.properties)}`,
+          },
+        ],
+        tool.parameters,
+        { signal },
+      );
+      this.track(v.usage);
+      return v.value && typeof v.value === 'object' && !Array.isArray(v.value) ? v.value : null;
+    } catch {
+      return null;
+    }
   }
 
   // ---------- subagents ----------
@@ -476,6 +635,24 @@ export class Agent {
   }
 }
 
+/** Group a repair note ("path → file_path", "fixed malformed JSON") into a countable kind. */
+function repairKind(note: string): string {
+  if (/→ [A-Z]\w+$/.test(note) && note.startsWith('"')) return 'tool name';
+  if (/JSON/.test(note)) return 'JSON';
+  if (/line numbers/.test(note)) return 'line numbers';
+  if (/nested/.test(note)) return 'nested call';
+  return 'parameter name';
+}
+
+/** A short label for a failed tool call, so failures can be counted by cause. */
+export function errorKind(tool: string, text: string): string {
+  if (/old_string was not found/.test(text)) return 'edit-no-match';
+  if (/old_string appears \d+ times/.test(text)) return 'edit-not-unique';
+  if (/must Read .* before|changed on disk since/.test(text)) return 'edit-unread';
+  if (/does not exist|no such file|ENOENT/i.test(text)) return 'missing-file';
+  return `${tool.toLowerCase()}-error`;
+}
+
 /** Small models often send "5" for numbers or "true" for booleans; fix what the schema makes clear. */
 function coerce(input: any, schema: any): any {
   const props = schema?.properties ?? {};
@@ -494,6 +671,29 @@ function coerce(input: any, schema: any): any {
     }
   }
   return input;
+}
+
+/** Up to 150 project files, for a planner that cannot look around itself. */
+function fileList(root: string): string {
+  const out: string[] = [];
+  const walk = (dir: string, depth: number) => {
+    let ents: fs.Dirent[] = [];
+    try {
+      ents = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    } catch {
+      return;
+    }
+    for (const e of ents) {
+      if (out.length >= 150) return;
+      if (e.name.startsWith('.') || SKIP_DIRS.has(e.name)) continue;
+      const rel = path.relative(root, path.join(dir, e.name));
+      if (e.isDirectory()) {
+        if (depth < 5) walk(path.join(dir, e.name), depth + 1);
+      } else out.push(rel);
+    }
+  };
+  walk(root, 0);
+  return out.length ? out.join('\n') + (out.length >= 150 ? '\n…' : '') : '(empty)';
 }
 
 const columns = () => (process.stdout.columns && process.stdout.columns > 20 ? process.stdout.columns : 100);

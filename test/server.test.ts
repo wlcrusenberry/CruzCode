@@ -72,3 +72,74 @@ test('connect lists models; a chat message streams a reply with an artifact and 
     mock.close();
   }
 });
+
+test('benchmark API: run a task against a connection, follow it, read the report; assist settings save', async () => {
+  const { toolResults } = await import('./mock-server.ts');
+  const mock = await startMock({
+    script: (msgs) => {
+      const n = toolResults(msgs).length;
+      if (n === 0) return { calls: [{ name: 'Write', args: { file_path: 'total.txt', content: '50\n' } }] };
+      return { text: 'Wrote 50 to total.txt.' };
+    },
+  });
+  const { startGuiServer } = await import('../engine/server.ts');
+  const out = process.stdout.write;
+  process.stdout.write = (() => true) as any;
+  const srv = await startGuiServer({});
+  process.stdout.write = out;
+  const base = `http://127.0.0.1:${srv.port}`;
+  const call = async (p: string, body?: any) => {
+    const r = await fetch(base + p, { method: body ? 'POST' : 'GET', headers: { 'x-cruz-token': 'test-token', 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+    return { status: r.status, json: (await r.json()) as any };
+  };
+  const ac = new AbortController();
+  try {
+    await call('/api/config', { profiles: { Mock: { type: 'openai', url: mock.url + '/v1', model: 'qwen3-30b' } }, activeProfile: 'Mock' });
+    // assist settings: saved, validated, echoed back
+    assert.equal((await call('/api/config', { assist: { enabled: true, planner: 'Mock/other-model' } })).status, 200);
+    assert.deepEqual((await call('/api/config')).json.assist, { enabled: true, planner: 'Mock/other-model' });
+    assert.equal((await call('/api/config', { assist: { planner: 'not a model' } })).status, 400);
+    await call('/api/config', { assist: { planner: 'off' } });
+
+    const first = await call('/api/bench');
+    assert.ok(first.json.tasks.length >= 10);
+    assert.equal(first.json.running, null);
+    assert.equal((await call('/api/bench/run', { profile: 'Nope', model: 'x' })).status, 400);
+
+    const finished = (async () => {
+      const r = await fetch(`${base}/events?token=test-token`, { signal: ac.signal });
+      const reader = r.body!.getReader();
+      let buf = '';
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) return null;
+        buf += new TextDecoder().decode(value);
+        for (const line of buf.split('\n')) {
+          if (!line.startsWith('data:')) continue;
+          try {
+            const e = JSON.parse(line.slice(5));
+            if (e.type === 'bench' && e.finished) return e.finished;
+          } catch {}
+        }
+      }
+    })().catch(() => null);
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal((await call('/api/bench/run', { profile: 'Mock', model: 'qwen3-30b', tasks: ['count-lines'] })).status, 200);
+    assert.equal((await call('/api/bench/run', { profile: 'Mock', model: 'qwen3-30b' })).status, 409, 'one run at a time');
+    const done: any = await Promise.race([finished, new Promise((r) => setTimeout(() => r('timeout'), 15000))]);
+    assert.equal(done.passed, 1, JSON.stringify(done));
+    const listed = (await call('/api/bench')).json;
+    assert.equal(listed.running, null);
+    assert.equal(listed.reports[0].id, done.id);
+    const rep = (await call(`/api/bench/report?id=${done.id}`)).json.report;
+    assert.equal(rep.results[0].task, 'count-lines');
+    assert.equal((await call('/api/bench/report?id=../../etc')).status, 400);
+    // the result taught Auto
+    const stats = (await call('/api/route-stats')).json.stats;
+    assert.equal(stats['code|Mock|qwen3-30b']?.ok, 1);
+  } finally {
+    ac.abort();
+    srv.close();
+    mock.close();
+  }
+});

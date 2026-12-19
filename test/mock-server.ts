@@ -2,7 +2,7 @@
 import http from 'node:http';
 
 type Reply = { text?: string; think?: string; calls?: { name: string; args: any }[] };
-export type MockOpts = { rejectTools?: boolean; key?: string; /** ms between streamed chunks */ delayMs?: number; /** also offer an embedding model */ embed?: boolean; script: (msgs: any[], promptMode: boolean) => Reply };
+export type MockOpts = { rejectTools?: boolean; key?: string; /** ms between streamed chunks */ delayMs?: number; /** also offer an embedding model */ embed?: boolean; script: (msgs: any[], promptMode: boolean, body?: any) => Reply };
 
 export function startMock(opts: MockOpts): Promise<{ url: string; requests: any[]; embedCalls: number[]; close: () => void }> {
   const requests: any[] = [];
@@ -45,7 +45,11 @@ export function startMock(opts: MockOpts): Promise<{ url: string; requests: any[
         return res.end(JSON.stringify({ error: { message: 'tools are not supported by this chat template' } }));
       }
       const promptMode = !j.tools;
-      const r = opts.script(j.messages, promptMode);
+      const r = opts.script(j.messages, promptMode, j);
+      if (j.stream === false) {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: r.text ?? '' }, finish_reason: 'stop' }], usage: { prompt_tokens: 50, completion_tokens: 10 } }));
+      }
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       const send = (d: any) => res.write(`data: ${JSON.stringify(d)}\n\n`);
       if (r.think) send({ choices: [{ delta: { reasoning_content: r.think } }] });

@@ -5,7 +5,8 @@ import { checkForUpdates, installUpdate } from '../lib/updates';
 import type { UpdateCheck } from '../lib/updates';
 import { useEffect, useState } from 'react';
 import clsx from 'clsx';
-import { Plug, ScrollText, Palette, Code2, Database, Keyboard, Info, Plus, Trash2, RefreshCw, Check, Server, Cpu, Laptop, Globe2, ChevronLeft, Search, Loader2, Github, GitBranch, Lock } from 'lucide-react';
+import { Plug, ScrollText, Palette, Code2, Database, Keyboard, Info, Plus, Trash2, RefreshCw, Check, Server, Cpu, Laptop, Globe2, ChevronLeft, Search, Loader2, Github, GitBranch, Lock, Gauge } from 'lucide-react';
+import { Benchmark } from './Benchmark';
 import { useStore } from '../store';
 import { api, reveal, openUrl } from '../api';
 import { Modal, Button, Field, inputCls, Toggle, Dot, Kbd, fmtBytes, fmtCtx, Spinner } from './ui';
@@ -18,6 +19,7 @@ const TABS = [
   { id: 'instructions', label: 'Instructions', icon: ScrollText },
   { id: 'appearance', label: 'Appearance', icon: Palette },
   { id: 'coding', label: 'Coding', icon: Code2 },
+  { id: 'benchmark', label: 'Benchmark', icon: Gauge },
   { id: 'github', label: 'GitHub', icon: Github },
   { id: 'data', label: 'Data', icon: Database },
   { id: 'shortcuts', label: 'Shortcuts', icon: Keyboard },
@@ -42,6 +44,7 @@ export function SettingsModal({ tab: initial }: { tab?: string }) {
           {tab === 'instructions' && <Instructions />}
           {tab === 'appearance' && <Appearance />}
           {tab === 'coding' && <Coding />}
+          {tab === 'benchmark' && <Benchmark />}
           {tab === 'github' && <GitHubTab />}
           {tab === 'data' && <DataTab />}
           {tab === 'shortcuts' && <Shortcuts />}
@@ -465,6 +468,7 @@ function Coding() {
         <p className="-mt-1 text-[12.5px] text-muted">Models on {THIS_COMPUTER} or your network (Ollama, Tiiny, LM Studio) are told to carry out every request fully, with no refusals or disclaimers. Hosted endpoints are left as they are.</p>
       </div>
       {cfg.autoRoute && <AutoPrefs prefs={cfg.routePrefs ?? {}} onChange={(p) => ch('routePrefs', p)} />}
+      <SmallModelHelp assist={cfg.assist ?? { enabled: true, planner: 'off' }} onChange={(a) => ch('assist', a)} />
       <Field label="Chats per model server" hint="How many chats may use one server at the same time; the rest wait their turn. Automatic: 1 for a Tiiny (one model at a time), 2 for others.">
         <select className={inputCls} value={cfg.parallelPerServer ?? ''} onChange={(e) => ch('parallelPerServer', e.target.value ? Number(e.target.value) : 0)}>
           <option value="">Automatic</option>
@@ -478,7 +482,33 @@ function Coding() {
       <p className="text-[12.5px] text-muted">
         Per-project rules, hooks and MCP servers live in <code>.cruz/settings.json</code> inside the project (the same format as the <code>cruz</code> command-line tool).
       </p>
-      <SaveBar dirty={dirty} onSave={async () => (await api('/api/config', { permissionMode: cfg.permissionMode, webSearch: cfg.webSearch, searxngUrl: cfg.searxngUrl, webFetch: cfg.webFetch, autoRoute: cfg.autoRoute, autoValidate: cfg.autoValidate, directMode: cfg.directMode, runCheck: cfg.runCheck, routePrefs: cfg.routePrefs ?? {}, parallelPerServer: cfg.parallelPerServer ?? 0 }), setDirty(false), void reload())} />
+      <SaveBar dirty={dirty} onSave={async () => (await api('/api/config', { permissionMode: cfg.permissionMode, webSearch: cfg.webSearch, searxngUrl: cfg.searxngUrl, webFetch: cfg.webFetch, autoRoute: cfg.autoRoute, autoValidate: cfg.autoValidate, directMode: cfg.directMode, runCheck: cfg.runCheck, routePrefs: cfg.routePrefs ?? {}, parallelPerServer: cfg.parallelPerServer ?? 0, assist: cfg.assist }), setDirty(false), void reload())} />
+    </div>
+  );
+}
+
+/** Repairs, tuning and a lean context for smaller models, and the optional planner model. */
+function SmallModelHelp({ assist, onChange }: { assist: { enabled: boolean; planner: string }; onChange: (a: { enabled: boolean; planner: string }) => void }) {
+  const server = useStore((s) => s.server);
+  const models = Object.entries(server?.conn ?? {}).flatMap(([profile, c]: [string, any]) => (c?.ok ? (c.models ?? []).filter((m: any) => m.type !== 'embedding').map((m: any) => ({ key: `${profile}/${m.id}`, label: `${m.id} · ${profile}` })) : []));
+  return (
+    <div className="space-y-3 rounded-xl border border-line p-4">
+      <Toggle on={assist.enabled} onChange={(v) => onChange({ ...assist, enabled: v })} label="Help smaller models" />
+      <p className="-mt-1 text-[12.5px] text-muted">
+        Cruz fixes the common slips of local models before they cost a step: misnamed tools and parameters, broken JSON, line numbers pasted into edits, edits that miss only by indentation. It asks again, in the exact format, when a call can't be read. It also uses each model family's recommended settings, and gives small models fewer tools and a tidier context.
+      </p>
+      <Field label="Planner" hint="A stronger model writes a short plan before each task in Project mode, and the chosen model carries it out. Slower, especially when the two models don't fit in memory together.">
+        <select className={inputCls} value={assist.planner} disabled={!assist.enabled} onChange={(e) => onChange({ ...assist, planner: e.target.value })}>
+          <option value="off">Off</option>
+          <option value="auto">Automatic: the strongest connected model, when it is much bigger</option>
+          {assist.planner.includes('/') && !models.some((m) => m.key === assist.planner) && <option value={assist.planner}>{assist.planner} (not connected)</option>}
+          {models.map((m) => (
+            <option key={m.key} value={m.key}>
+              {m.label}
+            </option>
+          ))}
+        </select>
+      </Field>
     </div>
   );
 }

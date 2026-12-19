@@ -30,6 +30,8 @@ type S = {
   modal: null | { kind: 'settings'; tab?: string } | { kind: 'search' } | { kind: 'shortcuts' } | { kind: 'package' } | { kind: 'newProject' };
   toasts: Toast[];
   filesVersion: number;
+  /** The benchmark run in progress (Settings → Benchmark), or null. */
+  bench: any;
   // actions
   init(): void;
   openConversation(id: string | null): Promise<void>;
@@ -58,6 +60,7 @@ export const useStore = create<S>((set, get) => ({
   sidebarOpen: localStorage.getItem('cruz.sidebar') !== '0',
   modal: null,
   toasts: [],
+  bench: null,
   filesVersion: 0,
 
   init() {
@@ -175,6 +178,11 @@ export function handleEvent(e: any) {
         if (e.node) return { ...l, [e.conv]: { conv: e.conv, node: e.node, blocks: [], status: e.text } };
         return l;
       });
+      break;
+    case 'bench':
+      set({ bench: e.running ?? null });
+      if (e.finished) st.toast(`Benchmark: ${e.finished.model} passed ${e.finished.passed} of ${e.finished.total}`, 'ok');
+      if (e.error) st.toast(`Benchmark failed: ${e.error}`, 'err');
       break;
     case 'update':
       if (e.update?.version) void import('./lib/updates').then((m) => m.offerUpdate(e.update));

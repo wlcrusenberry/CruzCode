@@ -31,7 +31,9 @@ import type { Block } from './blocks.ts';
 import * as store from './store.ts';
 import type { Conversation, Node, Attachment } from './store.ts';
 import { systemPromptFor } from './chat.ts';
-import { classify as classifyTask, route as routeTask, isLocalUrl } from './router.ts';
+import { classify as classifyTask, route as routeTask, isLocalUrl, paramsB } from './router.ts';
+import { assistOf } from './assist.ts';
+import { runBench, listTasks, listReports, loadReport } from './bench.ts';
 import type { Candidate } from './router.ts';
 import { detectChecks, staticChecks, runCheck, failureReport, artifactProblems, appRunCommand, runApp } from './validate.ts';
 import type { CheckResult } from './validate.ts';
@@ -341,6 +343,30 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     }
   };
 
+  /** The benchmark run in progress, if any (one at a time). */
+  const bench: { state: null | { profile: string; model: string; planner: string | null; index: number; of: number; task: string; results: any[] }; abort: AbortController | null } = { state: null, abort: null };
+
+  /** The planner for a project chat (Settings → Coding → Planner): a set model, or with "auto" the strongest
+   *  connected model when it is clearly bigger than the one doing the work. */
+  const plannerFor = (worker: Provider): Provider | null => {
+    const g = globalCfg();
+    const setting = assistOf(g).planner;
+    if (!setting || setting === 'off') return null;
+    if (setting !== 'auto') {
+      const at = setting.indexOf('/');
+      const prof = setting.slice(0, at);
+      const model = setting.slice(at + 1);
+      return at > 0 && g.profiles[prof] && model ? providerFor(prof, model) : null;
+    }
+    const cands: Candidate[] = [];
+    for (const [name, st] of conn) if (st.ok && g.profiles[name]) for (const m of st.models) cands.push({ profile: name, profileType: g.profiles[name].type, model: m });
+    const r = routeTask(cands, { kind: 'reasoning', label: 'planning', needsTools: false });
+    if (!r || r.model === worker.model) return null;
+    const best = cands.find((c) => c.profile === r.profile && c.model.id === r.model)!.model;
+    const workerB = paramsB(worker.info ?? ({ id: worker.model } as any));
+    return paramsB(best) >= Math.max(workerB, 1) * 1.5 ? providerFor(r.profile, r.model) : null;
+  };
+
   // ---------- agents: one per conversation, rebuilt when its mode, folder or model changes ----------
   const agentFor = async (c: Conversation): Promise<Agent> => {
     const g = globalCfg();
@@ -378,6 +404,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       permissions,
       skills,
       state: cached?.agent.state,
+      planner: c.mode === 'project' ? () => plannerFor(provider) : undefined,
       systemPrompt: () =>
         systemPromptFor({
           conv: store.getConversation(c.id) ?? c,
@@ -1061,6 +1088,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
             runCheck: g.runCheck !== false,
             routePrefs: g.routePrefs ?? {},
             parallelPerServer: g.parallelPerServer ?? null,
+            assist: { enabled: assistOf(g).enabled, planner: assistOf(g).planner },
             updateFeed: g.updateFeed ?? '',
             configFile: path.join(HOME, 'config.json'),
           });
@@ -1103,6 +1131,16 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
             if (f && !/^https?:\/\/\S+$/i.test(f)) return json(res, 400, { error: 'The update feed must be an http(s) address of a latest.json' });
             if (f) g.updateFeed = f;
             else delete g.updateFeed;
+          }
+          if (b.assist && typeof b.assist === 'object') {
+            const a = { ...(g.assist ?? {}) };
+            if (typeof b.assist.enabled === 'boolean') a.enabled = b.assist.enabled;
+            if (typeof b.assist.planner === 'string') {
+              const pl = b.assist.planner.trim();
+              if (pl === 'off' || pl === 'auto' || /^[^/\s]+\/\S+$/.test(pl)) a.planner = pl;
+              else return json(res, 400, { error: 'Planner must be off, auto, or connection/model' });
+            }
+            g.assist = a;
           }
           if (b.parallelPerServer !== undefined) {
             const n = Math.round(Number(b.parallelPerServer));
@@ -1296,6 +1334,64 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           broadcast({ type: 'update_installed', update: r?.update ?? null });
           return json(res, 200, { installed: !!r?.installed, update: r?.update ?? null });
         }
+        case 'GET /api/bench':
+          return json(res, 200, { tasks: listTasks(), reports: listReports(), running: bench.state });
+        case 'GET /api/bench/report': {
+          const id = String(url.searchParams.get('id') ?? '');
+          if (!/^[\w.-]+$/.test(id)) return json(res, 400, { error: 'bad report id' });
+          try {
+            return json(res, 200, { report: loadReport(id) });
+          } catch {
+            return json(res, 404, { error: 'No such report' });
+          }
+        }
+        case 'POST /api/bench/run': {
+          const b = await readBody(req);
+          if (bench.state) return json(res, 409, { error: 'A benchmark is already running.' });
+          const g = globalCfg();
+          const profileName = String(b.profile ?? '');
+          const profile = g.profiles[profileName];
+          const model = String(b.model ?? '');
+          if (!profile || !model) return json(res, 400, { error: 'Pick a connected model to test.' });
+          const planner = typeof b.planner === 'string' && b.planner ? b.planner : undefined;
+          const tasks = Array.isArray(b.tasks) ? b.tasks.map(String) : [];
+          const ctrl = new AbortController();
+          bench.abort = ctrl;
+          bench.state = { profile: profileName, model, planner: planner ?? null, index: 0, of: 0, task: '', results: [] };
+          broadcast({ type: 'bench', running: bench.state });
+          runBench({
+            config: g,
+            profileName,
+            profile,
+            model,
+            planner,
+            tasks,
+            repeat: Math.min(5, Math.max(1, Number(b.repeat) || 1)),
+            label: typeof b.label === 'string' ? b.label.slice(0, 80) : undefined,
+            signal: ctrl.signal,
+            onProgress: (p) => {
+              if (!bench.state) return;
+              bench.state.index = p.index;
+              bench.state.of = p.of;
+              bench.state.task = p.type === 'start' ? p.task.title : '';
+              if (p.type === 'done') bench.state.results.push(p.result);
+              broadcast({ type: 'bench', running: bench.state });
+            },
+          })
+            .then((r) => {
+              log('info', `benchmark ${model}: ${r.summary.passed}/${r.summary.total}`);
+              broadcast({ type: 'bench', running: null, finished: { id: r.id, model, ...r.summary } });
+            })
+            .catch((e) => broadcast({ type: 'bench', running: null, error: String(e?.message ?? e) }))
+            .finally(() => {
+              bench.state = null;
+              bench.abort = null;
+            });
+          return json(res, 200, { ok: true });
+        }
+        case 'POST /api/bench/stop':
+          bench.abort?.abort();
+          return json(res, 200, { ok: true });
         case 'GET /api/route-stats':
           return json(res, 200, { stats: routeStats() });
         case 'POST /api/route-stats/reset':

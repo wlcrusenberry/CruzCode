@@ -50,6 +50,19 @@ export type McpServerConfig = {
 export type HookDef = { matcher?: string; command: string; timeout?: number };
 export type Hooks = Partial<Record<'PreToolUse' | 'PostToolUse' | 'UserPromptSubmit' | 'Stop' | 'SessionStart', HookDef[]>>;
 
+export type AssistConfig = {
+  /** Master switch (default on). */
+  enabled?: boolean;
+  /** Repair malformed tool calls and arguments before running them (default on). */
+  repair?: boolean;
+  /** Per-model-family settings: temperature, instructions (default on). */
+  tune?: boolean;
+  /** Smaller prompts and tool lists for small models or short context windows: "auto" (default), "on", "off". */
+  lean?: 'auto' | 'on' | 'off';
+  /** A stronger model writes a plan first: "off" (default), "auto", or "profile/model". */
+  planner?: string;
+};
+
 export type Config = {
   activeProfile: string;
   profiles: Record<string, Profile>;
@@ -85,6 +98,8 @@ export type Config = {
   updateFeed?: string;
   /** How many chats may use one model server at once (default: Tiiny 1, others 2). */
   parallelPerServer?: number;
+  /** Help for smaller local models: tool-call repair, per-model tuning, a lean context, a planner. */
+  assist?: AssistConfig;
   /** GitHub sign-in for the Git panel: the user's own token. Only ever sent to github.com. */
   github?: { token?: string; login?: string; name?: string; avatar?: string };
 };

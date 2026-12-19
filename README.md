@@ -133,6 +133,48 @@ model that keeps struggling with a kind of task stops being picked for it (*did 
 (9/10)*). In **Settings → Coding → Auto: your models** you can also fix a model for a kind of task
 (code, reasoning, images, long documents, quick questions), or reset what Auto has learned.
 
+### Help for smaller models
+
+Most of what goes wrong with a local model in an agent isn't a bad idea but a badly shaped tool call.
+Cruz fixes those before they cost a step (Settings → Coding → Help smaller models, on by default):
+
+- **Repairs:** a tool called by another agent's name (`read_file`, `str_replace`, `run_command`) or
+  misspelled; parameters under other names (`path`, `old`/`new`, `cmd`); JSON with single quotes,
+  bare keys, Python's `True`/`None`, comments or a missing closing brace; line numbers copied from
+  Read output into an edit. Cruz only repairs what is unambiguous and tells the model what it fixed.
+- **Edits that miss by whitespace:** when an edit's text matches exactly one place in the file except
+  for indentation, it is applied there and re-indented to the file's style. When it matches nothing,
+  the model is shown the closest lines of the file instead of a bare "not found".
+- **Asking again, in the exact format:** when a call is still missing required arguments, Cruz asks
+  for just those, and the server holds the reply to the tool's schema (Ollama's `format`, or
+  `response_format` on OpenAI-compatible servers). A reply that says "Let me fix that:" but calls no
+  tool, or writes a call as text, gets one nudge to make the call.
+- **Per-model settings:** each model family gets its maker's recommended sampling settings
+  (temperature, top-p, top-k) and, where the family needs it, short rules about calling tools.
+  Settings you put on the connection always win.
+- **A lighter load for small models** (≤14B, or a context window of 16K or less): fewer tools,
+  smaller tool results, and older results shortened as the task goes on.
+- **Planner (optional):** a stronger model reads the request and the file list and writes a short
+  plan, and the model you chose does the work. Choose a model, or Automatic, in Settings → Coding →
+  Planner. It is slower, especially when both models don't fit in memory at once.
+
+### Benchmark: which model works best with Cruz
+
+Settings → **Benchmark** runs 10 small coding tasks against a connected model: fix a bug, add a
+function, rename across files, answer a question about the code, change one setting, make tests
+pass, use the shell, change one line among look-alikes, write a module from a description, fix a
+bug report. Each runs in a fresh folder and is scored by code, never by another model, so results
+are repeatable and comparable. Each run is saved with its pass rate, time, steps, failed tool calls
+and repairs, and teaches Auto which models do well at code. From Terminal:
+
+```bash
+cruz bench --model qwen3-coder:30b                 # the current connection
+cruz bench --url http://127.0.0.1:11434 --model gemma3:12b --repeat 3
+cruz bench --assist off --label "no help"          # measure Cruz's help itself
+cruz bench --list                                  # past results
+cruz bench --compare <report-a> <report-b>
+```
+
 ### Direct mode (local models)
 
 When the model runs on your own hardware (localhost, your network, a Tiiny, a Tailscale address),
@@ -247,8 +289,8 @@ with 32K+ context:
 | `qwen3:8b`, `qwen2.5-coder:7b` | 5 GB | Machines with 16 GB RAM; simpler tasks |
 
 Rules of thumb: the model plus its context must fit in (unified or GPU) memory; small models (≤14B)
-do better with **Tool calls: Prompt-based** in the connection's advanced settings and with Ask
-mode, so you can catch mistakes. On a Tiiny Pocket, use the chat model TiinyOS recommends for
+do better with Ask mode, so you can catch mistakes. Settings → Benchmark measures how well each of
+your models works with Cruz. On a Tiiny Pocket, use the chat model TiinyOS recommends for
 coding and set Cruz's model to **Auto**.
 
 ---
@@ -367,6 +409,7 @@ cruz                                # interactive, in the current folder
 cruz "why does the login test fail?"
 cruz -p "summarize src/" > out.md   # non-interactive
 cruz -c                             # continue the last conversation here
+cruz bench --model <id>             # measure a model on real coding tasks
 ```
 
 It shares `~/.cruz/config.json` with the app. It supports `/model`, `/mode`, `/plan`, `/compact`,

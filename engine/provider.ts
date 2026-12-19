@@ -8,6 +8,7 @@
 import { endpointOf } from './config.ts';
 import { ollamaModels, ollamaShow, ollamaBody } from './ollama.ts';
 import type { Profile, ToolCallMode } from './config.ts';
+import { repairJson } from './assist.ts';
 
 export type ContentPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
 export type ToolCall = { id: string; type: 'function'; function: { name: string; arguments: string } };
@@ -30,6 +31,8 @@ export type ChatOptions = {
   maxTokens?: number;
   temperature?: number;
   noTools?: boolean;
+  /** Sampling for this model family, used only where neither the call nor the connection sets a value. */
+  sampling?: { temperature?: number; topP?: number; topK?: number };
 };
 
 export type ModelInfo = {
@@ -244,8 +247,9 @@ export class Provider {
         messages: native ? messages : this.wireMessages(messages, tools),
         tools: native ? tools : [],
         numCtx: this.contextWindow,
-        temperature: opts.temperature ?? this.profile.temperature,
-        topP: this.profile.topP,
+        temperature: opts.temperature ?? this.profile.temperature ?? opts.sampling?.temperature,
+        topP: this.profile.topP ?? opts.sampling?.topP,
+        topK: this.profile.topP === undefined && this.profile.temperature === undefined ? opts.sampling?.topK : undefined,
         maxTokens: opts.maxTokens ?? this.profile.maxTokens,
         think: this.dropExtras || th === 'default' || this.info?.thinking === 'none' ? undefined : th === 'on',
         keepAlive: this.profile.keepAlive,
@@ -258,9 +262,10 @@ export class Provider {
     };
     const maxTokens = opts.maxTokens ?? this.profile.maxTokens;
     if (maxTokens) b.max_tokens = maxTokens;
-    const temp = opts.temperature ?? this.profile.temperature;
+    const temp = opts.temperature ?? this.profile.temperature ?? opts.sampling?.temperature;
     if (temp !== undefined) b.temperature = temp;
-    if (this.profile.topP !== undefined) b.top_p = this.profile.topP;
+    const topP = this.profile.topP ?? opts.sampling?.topP;
+    if (topP !== undefined) b.top_p = topP;
     if (this.toolMode === 'native' && tools.length) {
       b.tools = tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } }));
       b.tool_choice = 'auto';
@@ -318,6 +323,46 @@ export class Provider {
       }
       return this.readStream(res, useTools, opts);
     }
+  }
+
+  /**
+   * One reply held to a JSON schema: Ollama's `format`, or `response_format` on OpenAI-compatible servers (json_schema,
+   * then json_object, then plain text, as each server allows). The reply is parsed leniently either way.
+   */
+  async structured(messages: Msg[], schema: any, opts: { signal?: AbortSignal; maxTokens?: number } = {}): Promise<{ value: any; usage?: Usage }> {
+    if (this.model === 'auto') await this.resolveModel();
+    const maxTokens = opts.maxTokens ?? 2000;
+    const plain = messages.map((m) => (m.role === 'tool' ? { role: 'user' as const, content: `Result of ${m.name}:\n${m.content}` } : m.role === 'assistant' ? { role: 'assistant' as const, content: [m.content, ...(m.tool_calls ?? []).map((c) => `${c.function.name}(${c.function.arguments})`)].filter(Boolean).join('\n') || '(no reply)' } : m));
+    const send = async (body: any) => {
+      const res = await fetch(this.isOllama ? `${this.baseUrl}/api/chat` : `${this.baseUrl}/chat/completions`, { method: 'POST', headers: this.headers(), body: JSON.stringify(body), signal: opts.signal ?? AbortSignal.timeout(300_000) });
+      return res;
+    };
+    if (this.isOllama) {
+      const b = ollamaBody({ model: this.model, messages: plain, tools: [], numCtx: this.contextWindow, temperature: 0, maxTokens, think: this.info?.thinking && this.info.thinking !== 'none' ? false : undefined, keepAlive: this.profile.keepAlive });
+      b.stream = false;
+      b.format = schema;
+      let res = await send(b);
+      if (!res.ok && b.think !== undefined) {
+        delete b.think;
+        res = await send(b);
+      }
+      if (!res.ok) throw new ProviderError(`HTTP ${res.status} asking for structured output`, res.status);
+      const j: any = await res.json();
+      return { value: repairJsonLike(j.message?.content ?? ''), usage: { prompt_tokens: j.prompt_eval_count, completion_tokens: j.eval_count } };
+    }
+    const formats: any[] = [{ type: 'json_schema', json_schema: { name: 'arguments', schema, strict: false } }, { type: 'json_object' }, undefined];
+    for (const rf of formats) {
+      const b: any = { model: this.model, messages: plain, stream: false, temperature: 0, max_tokens: maxTokens };
+      if (rf) b.response_format = rf;
+      const res = await send(b);
+      if (!res.ok) {
+        if ((res.status === 400 || res.status === 422) && rf) continue;
+        throw new ProviderError(`HTTP ${res.status} asking for structured output`, res.status);
+      }
+      const j: any = await res.json();
+      return { value: repairJsonLike(j.choices?.[0]?.message?.content ?? ''), usage: j.usage };
+    }
+    return { value: undefined };
   }
 
   private post(body: any, signal?: AbortSignal) {
@@ -492,6 +537,10 @@ function explainStatus(status: number, body: string, tiiny: boolean): string {
   if (status === 502 && tiiny) return 'The Tiiny answered 502: its services are not up yet. Open the TiinyOS app (or turn on its Auto Start) and try again.';
   if (status === 404) return `HTTP 404: ${msg || 'not found'}. Check the base URL and that the model id exists (/models lists them).`;
   return `HTTP ${status}: ${msg || 'request failed'}`;
+}
+
+function repairJsonLike(text: string): any {
+  return repairJson(String(text).replace(/<think>[\s\S]*?<\/think>/g, ''));
 }
 
 export function safeParse(s: string): any {

@@ -157,6 +157,16 @@ const safePaths = (paths: unknown): string[] => {
 };
 
 /** Every git action the panel can take. */
+/** `-c user.name=… -c user.email=…` when git has no identity set: commits, merges, pulls and stashes all need one. */
+async function identity(root: string, b: any): Promise<string[]> {
+  const name = (await git(root, ['config', 'user.name'])).out.trim();
+  const email = (await git(root, ['config', 'user.email'])).out.trim();
+  const id: string[] = [];
+  if (!name) id.push('-c', `user.name=${b?.authorName || 'Cruz user'}`);
+  if (!email) id.push('-c', `user.email=${b?.authorEmail || 'cruz@localhost'}`);
+  return id;
+}
+
 export async function action(root: string, a: string, b: any, token?: string): Promise<any> {
   const remoteToken = async (remote?: string) => {
     if (!token) return undefined;
@@ -194,11 +204,7 @@ export async function action(root: string, a: string, b: any, token?: string): P
       if (!msg) throw new Error('Write a commit message first.');
       const st = await status(root);
       if (b.all || !st.files.some((f) => f.staged)) await must(root, ['add', '-A']);
-      const name = (await git(root, ['config', 'user.name'])).out.trim();
-      const email = (await git(root, ['config', 'user.email'])).out.trim();
-      const id: string[] = [];
-      if (!name) id.push('-c', `user.name=${b.authorName || 'Cruz user'}`);
-      if (!email) id.push('-c', `user.email=${b.authorEmail || 'cruz@localhost'}`);
+      const id = await identity(root, b);
       await must(root, [...id, 'commit', '-F', '-', ...(b.amend ? ['--amend'] : [])], { input: msg });
       return { ok: true, commit: (await git(root, ['log', '-1', '--format=%h %s'])).out.trim() };
     }
@@ -216,7 +222,7 @@ export async function action(root: string, a: string, b: any, token?: string): P
       return { ok: true };
     }
     case 'merge': {
-      const r = await git(root, ['merge', '--no-edit', safeRef(b.branch)]);
+      const r = await git(root, [...(await identity(root, b)), 'merge', '--no-edit', safeRef(b.branch)]);
       if (!r.ok) {
         const st = await status(root);
         if (st.files.some((f) => f.conflicted)) return { ok: false, conflicts: st.files.filter((f) => f.conflicted).map((f) => f.path), message: 'Merge conflicts: resolve them (or ask Cruz to), then commit. Or abort the merge.' };
@@ -239,7 +245,7 @@ export async function action(root: string, a: string, b: any, token?: string): P
     case 'pull': {
       const st = await status(root);
       const args = st.upstream ? ['pull', b.rebase ? '--rebase' : '--no-rebase'] : ['pull', b.rebase ? '--rebase' : '--no-rebase', b.remote || 'origin', st.branch ?? 'main'];
-      const r = await git(root, args, { token: await remoteToken(b.remote), timeoutMs: 180_000 });
+      const r = await git(root, [...(await identity(root, b)), ...args], { token: await remoteToken(b.remote), timeoutMs: 180_000 });
       if (!r.ok) throw new Error((r.err || r.out).trim());
       return { ok: true, out: (r.out + r.err).trim() };
     }
@@ -270,7 +276,7 @@ export async function action(root: string, a: string, b: any, token?: string): P
       await must(root, ['remote', 'remove', String(b.name)]);
       return { ok: true };
     case 'stash':
-      await must(root, ['stash', 'push', '-u', ...(b.message ? ['-m', String(b.message)] : [])]);
+      await must(root, [...(await identity(root, b)), 'stash', 'push', '-u', ...(b.message ? ['-m', String(b.message)] : [])]);
       return { ok: true };
     case 'stash-pop':
       await must(root, ['stash', 'pop']);

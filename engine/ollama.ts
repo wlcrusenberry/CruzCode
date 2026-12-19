@@ -92,6 +92,7 @@ export function ollamaBody(o: {
   numCtx: number;
   temperature?: number;
   topP?: number;
+  topK?: number;
   maxTokens?: number;
   think?: boolean;
   keepAlive?: string;
@@ -99,6 +100,7 @@ export function ollamaBody(o: {
   const b: any = { model: o.model, messages: toOllamaMessages(o.messages), stream: true, options: { num_ctx: o.numCtx } };
   if (o.temperature !== undefined) b.options.temperature = o.temperature;
   if (o.topP !== undefined) b.options.top_p = o.topP;
+  if (o.topK !== undefined) b.options.top_k = o.topK;
   if (o.maxTokens) b.options.num_predict = o.maxTokens;
   if (o.tools.length) b.tools = o.tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } }));
   if (o.think !== undefined) b.think = o.think;

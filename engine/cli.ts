@@ -19,6 +19,7 @@ import type { McpClient } from './mcp.ts';
 import { runHooks } from './hooks.ts';
 import { expandMentions } from './context.ts';
 import { startGuiServer } from './server.ts';
+import { benchMain } from './bench-cli.ts';
 import { runSetup } from './setup.ts';
 import { runCommand, commandNames, addMemory } from './commands.ts';
 import type { App } from './commands.ts';
@@ -47,6 +48,7 @@ const HELP = `cruz ${VERSION}: a coding agent that runs on your own model
 Usage
   cruz                       interactive session in this folder
   cruz "fix the failing test"   start with a prompt
+  cruz bench                 measure a model on real coding tasks (cruz bench --help)
   cruz -p "summarize src/"   print mode: answer and exit (stdin is appended)
 
 Options
@@ -135,6 +137,14 @@ async function readStdin(): Promise<string> {
 }
 
 async function main() {
+  if (process.argv[2] === 'bench') {
+    try {
+      process.exit(await benchMain(process.argv.slice(3)));
+    } catch (e: any) {
+      console.error(`Error: ${e?.message ?? e}`);
+      process.exit(1);
+    }
+  }
   const args = parseArgs(process.argv.slice(2));
   const root = process.cwd();
   if (args.gui) {
