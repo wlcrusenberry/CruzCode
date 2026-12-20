@@ -66,28 +66,53 @@ export const Bash: Tool = {
       }
       let out = '';
       let timedOut = false;
+      let settled = false;
+      let lingering = false;
       const onData = (d: Buffer) => {
         out += d.toString();
         if (out.length > 5_000_000) out = clip(out, 2_000_000);
       };
       p.stdout!.on('data', onData);
       p.stderr!.on('data', onData);
+      // A process the command started (`server &`, a daemon) can keep the output pipes open after the shell itself
+      // has exited or been killed, and then 'close' never comes. Don't wait on it: give the pipes a moment, then let go.
+      let grace: NodeJS.Timeout | undefined;
+      const letGo = (ms: number, code: number | null, sig: NodeJS.Signals | null) => {
+        clearTimeout(grace);
+        grace = setTimeout(() => {
+          lingering = true;
+          p.stdout?.destroy();
+          p.stderr?.destroy();
+          finish(code, sig);
+        }, ms);
+        grace.unref?.();
+      };
       const timer = setTimeout(() => {
         timedOut = true;
         killTree(p);
-        setTimeout(() => killTree(p, 'SIGKILL'), 2000);
+        setTimeout(() => killTree(p, 'SIGKILL'), 2000).unref?.();
+        letGo(4000, null, 'SIGTERM');
       }, timeout);
       const onAbort = () => {
         killTree(p);
-        setTimeout(() => killTree(p, 'SIGKILL'), 1000);
+        setTimeout(() => killTree(p, 'SIGKILL'), 1000).unref?.();
+        letGo(3000, null, 'SIGTERM');
       };
       ctx.signal.addEventListener('abort', onAbort, { once: true });
       p.on('error', (e) => {
+        if (settled) return;
+        settled = true;
         clearTimeout(timer);
+        clearTimeout(grace);
         resolve({ text: `Failed to start shell: ${e.message}`, isError: true });
       });
-      p.on('close', (code, sig) => {
+      p.on('exit', (code, sig) => letGo(2000, code, sig));
+      p.on('close', (code, sig) => finish(code, sig));
+      function finish(code: number | null, sig: NodeJS.Signals | null) {
+        if (settled) return;
+        settled = true;
         clearTimeout(timer);
+        clearTimeout(grace);
         ctx.signal.removeEventListener('abort', onAbort);
         const m = out.match(new RegExp(`\\n?${MARK}(.*)\\n?$`));
         if (m) {
@@ -101,8 +126,10 @@ export const Bash: Tool = {
         if (timedOut) text += `\n[Command timed out after ${timeout} ms and was stopped]`;
         else if (ctx.signal.aborted) text += '\n[Interrupted by the user]';
         else if (code !== 0) text += `\n[Exit code ${code ?? sig}]`;
+        if (lingering && !timedOut && !ctx.signal.aborted)
+          text += '\n[A process this command started is still running and holding its output; Cruz-Vibe stopped waiting for it. To run something in the background, use run_in_background.]';
         resolve({ text, isError: timedOut || (code !== 0 && code !== null) || !!sig });
-      });
+      }
     });
   },
 };

@@ -5,6 +5,7 @@
 //   prompt  - tools described in the system prompt, calls written as <tool_call>{json}</tool_call> in the text
 // In "auto" it starts native, falls back to prompt if the server rejects `tools`, and always parses tool calls
 // a model writes into its text (a common failure of local chat templates).
+import { appendFileSync } from 'node:fs';
 import { longFetch } from './longfetch.ts';
 import { endpointOf } from './config.ts';
 import { ollamaModels, ollamaShow, ollamaBody } from './ollama.ts';
@@ -283,7 +284,8 @@ export class Provider {
         temperature: opts.temperature ?? this.profile.temperature ?? opts.sampling?.temperature,
         topP: this.profile.topP ?? opts.sampling?.topP,
         topK: this.profile.topP === undefined && this.profile.temperature === undefined ? opts.sampling?.topK : undefined,
-        maxTokens: opts.maxTokens ?? this.profile.maxTokens,
+        // a ceiling so a reply that never ends can't run forever; far above any real reply
+        maxTokens: opts.maxTokens ?? this.profile.maxTokens ?? 16384,
         think: this.dropExtras || th === 'default' || this.info?.thinking === 'none' ? undefined : th === 'on',
         keepAlive: this.profile.keepAlive,
       });
@@ -422,7 +424,15 @@ export class Provider {
       }
     };
 
+    const trace = process.env.CRUZ_STREAM_LOG;
+    const watch = new LoopWatch();
+    let looped = false;
     const handle = (d: any) => {
+      if (trace && d.choices?.[0]) {
+        const dl = d.choices[0].delta ?? d.choices[0].message ?? {};
+        const t = (dl.reasoning_content ?? dl.reasoning ?? '') + (typeof dl.content === 'string' ? dl.content : '') + (dl.tool_calls ? JSON.stringify(dl.tool_calls) : '');
+        if (t) appendFileSync(trace, t);
+      }
       if (d.error) throw new ProviderError(`The model server reported an error: ${d.error.message ?? JSON.stringify(d.error)}`);
       if (d.usage) usage = d.usage;
       const ch = d.choices?.[0];
@@ -434,10 +444,12 @@ export class Provider {
         start();
         reasoning += r;
         opts.onReasoning?.(r);
+        if (watch.push(r)) looped = true;
       }
       if (typeof delta.content === 'string' && delta.content) {
         start();
         filter.push(delta.content);
+        if (watch.push(delta.content)) looped = true;
       }
       for (const tc of delta.tool_calls ?? []) {
         start();
@@ -493,7 +505,8 @@ export class Provider {
               continue;
             }
             ollamaLine(o);
-            if (o.done) done = true;
+            if (o.done || looped) done = true;
+            if (looped) break;
             continue;
           }
           if (!line.startsWith('data:')) continue;
@@ -507,9 +520,13 @@ export class Provider {
           } catch (e) {
             if (e instanceof ProviderError) throw e;
           }
+          if (looped) {
+            done = true;
+            break;
+          }
         }
       }
-      reader.cancel().catch(() => {});
+      reader.cancel().catch(() => {}); // also ends the request, so the server stops generating
     }
     filter.flush();
 
@@ -520,6 +537,13 @@ export class Provider {
 
     let content = filter.visible;
     reasoning += filter.reasoning;
+    if (looped) {
+      // the model was stuck repeating itself: the stream was cut, and the repeated tail is dropped
+      finishReason = 'loop';
+      content = dropRepeats(content);
+      reasoning = dropRepeats(reasoning);
+      this.onNotice?.('The model got stuck repeating itself, so Cruz-Vibe stopped that reply.');
+    }
     if (!toolCalls.length && tools.length) {
       const names = new Set(tools.map((t) => t.name));
       const parsed = parseTextToolCalls(filter.raw, names, this.toolMode === 'prompt');
@@ -533,6 +557,81 @@ export class Provider {
 }
 
 // ---------- helpers ----------
+
+/** Chat-template control tokens a model can leak as text when its template is incomplete, e.g. Gemma's `<|channel>thought`. */
+const CONTROL_TOKENS = /<\|(?:channel|message|start|end|im_start|im_end|eot_id|start_header_id|end_header_id)\|?>(?:thought|analysis|final)?/g;
+
+/**
+ * Watches a streamed reply for a model stuck in a loop: the last stretch (whitespace ignored) is one short piece
+ * repeated over and over. Some models never send their end-of-reply token and would otherwise run until a timeout.
+ * The stretch is long (1500 characters, at least 8 repeats) so ordinary text, code and tables never trip it.
+ */
+export class LoopWatch {
+  private tail = '';
+  private since = 0;
+  private min: number;
+  private maxPeriod: number;
+  constructor(min = 1500, maxPeriod = 300) {
+    this.min = min;
+    this.maxPeriod = maxPeriod;
+  }
+  private blank = 0; // whitespace in a row: a model can also get stuck printing only newlines
+  push(t: string): boolean {
+    const s = t.replace(/\s+/g, '');
+    if (!s) {
+      this.blank += t.length;
+      return this.blank > 4000;
+    }
+    this.blank = 0;
+    this.tail = (this.tail + s).slice(-(Math.max(this.min, this.maxPeriod * 8) + 64));
+    this.since += s.length;
+    if (this.since < 100 || this.tail.length < this.min) return false;
+    this.since = 0;
+    return isLooping(this.tail, this.min, this.maxPeriod);
+  }
+}
+
+export function isLooping(s: string, min = 1500, maxPeriod = 300): boolean {
+  const n = s.length;
+  for (let p = 1; p <= maxPeriod; p++) {
+    const span = Math.max(min, p * 8);
+    if (span > n) break;
+    let ok = true;
+    for (let i = n - span + p; i < n; i++)
+      if (s.charCodeAt(i) !== s.charCodeAt(i - p)) {
+        ok = false;
+        break;
+      }
+    if (ok) return true;
+  }
+  return false;
+}
+
+/** Text with the run it ended in (one piece repeated, whitespace ignored) cut back to a single copy. */
+export function dropRepeats(text: string, maxPeriod = 300): string {
+  const t = text.replace(CONTROL_TOKENS, '').replace(/<\|[^\s<]{0,30}$/, ''); // and a token cut off mid-way
+  const idx: number[] = [];
+  let c = '';
+  for (let i = 0; i < t.length; i++)
+    if (!/\s/.test(t[i])) {
+      idx.push(i);
+      c += t[i];
+    }
+  const n = c.length;
+  let best = -1;
+  let bestP = 0;
+  for (let p = 1; p <= maxPeriod && p * 4 <= n; p++) {
+    let k = n - 1;
+    while (k - p >= 0 && c.charCodeAt(k) === c.charCodeAt(k - p)) k--;
+    const runStart = k - p + 1; // c[runStart..] is the piece repeated
+    if (n - runStart >= p * 4 && (best < 0 || runStart < best)) {
+      best = runStart;
+      bestP = p;
+    }
+  }
+  if (best < 0) return t.trim();
+  return t.slice(0, idx[best + bestP - 1] + 1).trim();
+}
 
 function sleep(ms: number, signal?: AbortSignal) {
   return new Promise<void>((resolve, reject) => {

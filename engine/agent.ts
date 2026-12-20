@@ -278,6 +278,8 @@ export class Agent {
       spinner.stop();
       this.track(res.usage);
 
+      if (res.finishReason === 'loop' && res.toolCalls.length) this.repairs['stopped a loop'] = (this.repairs['stopped a loop'] ?? 0) + 1;
+
       // a model that keeps emitting the same calls is stuck: say so in the results
       const sig = JSON.stringify(res.toolCalls.map((c) => [c.function.name, c.function.arguments]));
       repeats = res.toolCalls.length && sig === lastSig ? repeats + 1 : 0;
@@ -296,6 +298,12 @@ export class Agent {
       this.push({ role: 'assistant', content: res.content, ...(res.toolCalls.length ? { tool_calls: res.toolCalls } : {}) });
 
       if (!res.toolCalls.length) {
+        if (res.finishReason === 'loop' && nudges < 3) {
+          nudges++;
+          this.repairs['stopped a loop'] = (this.repairs['stopped a loop'] ?? 0) + 1;
+          this.push({ role: 'user', content: 'Your reply got stuck repeating the same text and was stopped. Continue the task: call a tool, or give your final answer.' });
+          continue;
+        }
         if (res.finishReason === 'length' && nudges < 3) {
           nudges++;
           this.push({ role: 'user', content: 'Your reply was cut off by the token limit. Continue exactly where you stopped.' });
