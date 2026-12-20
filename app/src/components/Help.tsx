@@ -17,7 +17,7 @@ const FAQ: [string, string][] = [
   ['Is anything sent to the internet?', 'Only what you turn on: web search (the globe button), GitHub (when connected), and update checks. Your chats, files and what Cruz learns about you stay on your machines.'],
   ['Why did the model refuse something?', 'Cruz itself never filters requests. Models running on your own hardware are told to carry out every request, uncensored and abliterated models always are, and a reply that declines is asked again. A refusal that survives that comes from the model itself; try an uncensored or abliterated model.'],
   ['Where is my data?', 'Settings → Data shows the folders, lets you export everything as a .zip, and open the folder.'],
-  ['Closing the window', `The ✕ button minimizes Cruz so running chats carry on. Quit with ${kbd('⌘Q')}.`],
+  ['Closing the window', `The ✕ button quits Cruz, like ${kbd('⌘Q')}. A reply that is still being written stops; everything written so far is saved.`],
 ];
 
 export function Help() {

@@ -395,12 +395,9 @@ fn main() {
                 }
             }
         }
-        // the close button (and Close Window) minimizes; Quit (⌘Q / Ctrl+Q, the app or File menu) really quits
-        RunEvent::WindowEvent { label, event: tauri::WindowEvent::CloseRequested { api, .. }, .. } if label == "main" => {
-            api.prevent_close();
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.minimize();
-            }
+        // the close button quits Cruz, the same as Quit (⌘Q / Ctrl+Q); RunEvent::Exit then stops the engine
+        RunEvent::WindowEvent { label, event: tauri::WindowEvent::CloseRequested { .. }, .. } if label == "main" => {
+            app.exit(0);
         }
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => {
