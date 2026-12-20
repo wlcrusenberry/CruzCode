@@ -1,6 +1,6 @@
 {
   "name": "cruz",
-  "version": "0.0.7",
+  "version": "0.0.8",
   "description": "Cruz: a local-first AI chat and coding app for your own models (Ollama, Tiiny Pocket, any OpenAI-compatible server).",
   "type": "module",
   "private": true,
