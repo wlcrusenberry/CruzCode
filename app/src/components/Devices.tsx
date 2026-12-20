@@ -1,4 +1,4 @@
-// Settings → Phone & tablet: use Cruz from a phone or tablet on your network. Off by default.
+// Settings → Phone & tablet: use Cruz-Vibe from a phone or tablet on your network. Off by default.
 // Each device pairs once by scanning a one-time code and then has its own key (kept in that device's browser, never
 // shown); paired devices are listed here and can be removed one by one. See engine/devices.ts.
 import { useEffect, useMemo, useState } from 'react';
@@ -88,13 +88,13 @@ export function Devices() {
       <div>
         <h2 className="text-[17px] font-semibold">Phone & tablet</h2>
         <p className="mt-1 text-[13px] text-fg-2">
-          Use Cruz from your phone or tablet while {THIS_COMPUTER} is on. Everything still runs here, on your models; the other device just shows it, laid out for its screen. On a computer, phone or tablet, Cruz adapts by itself.
+          Use Cruz-Vibe from your phone or tablet while {THIS_COMPUTER} is on. Everything still runs here, on your models; the other device just shows it, laid out for its screen. On a computer, phone or tablet, Cruz-Vibe adapts by itself.
         </p>
       </div>
 
       <div className="space-y-3 rounded-xl border border-line p-4">
         <div>
-          <Toggle on={info.enabled} onChange={(v) => call('/api/devices', { enabled: v })} label="Let my phone or tablet use Cruz" />
+          <Toggle on={info.enabled} onChange={(v) => call('/api/devices', { enabled: v })} label="Let my phone or tablet use Cruz-Vibe" />
         </div>
         {info.enabled && (
           <>
@@ -113,7 +113,7 @@ export function Devices() {
               <div className="flex items-start gap-2 rounded-lg bg-warn/10 p-2.5 text-[12px] text-fg-2">
                 <AlertTriangle size={14} className="mt-0.5 shrink-0 text-warn" />
                 <span>
-                  Over Wi-Fi the connection isn’t encrypted: someone on the same network could watch it. Fine on your own home Wi-Fi; on shared or public networks, use Tailscale (free, tailscale.com) and turn on “Only over Tailscale”. A paired device can do anything you can in Cruz, including running commands in your projects.
+                  Over Wi-Fi the connection isn’t encrypted: someone on the same network could watch it. Fine on your own home Wi-Fi; on shared or public networks, use Tailscale (free, tailscale.com) and turn on “Only over Tailscale”. A paired device can do anything you can in Cruz-Vibe, including running commands in your projects.
                 </span>
               </div>
             )}

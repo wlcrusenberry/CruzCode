@@ -43,7 +43,7 @@ export function visibleWidth(s: string): number {
 }
 
 // ---------- GUI event layer ----------
-// When the desktop app runs Cruz, everything that would be drawn in the terminal becomes a structured event,
+// When the desktop app runs Cruz-Vibe, everything that would be drawn in the terminal becomes a structured event,
 // and questions (permissions, choices) are answered from the window instead of readline.
 
 export type DiffLine = { n: number; kind: ' ' | '-' | '+'; text: string };

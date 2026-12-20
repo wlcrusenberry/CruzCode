@@ -1,4 +1,4 @@
-// Automatic validation. After the model finishes a task in Project mode, Cruz runs the project's own checks
+// Automatic validation. After the model finishes a task in Project mode, Cruz-Vibe runs the project's own checks
 // (install if needed, type-check, build, tests) plus syntax checks of the files that changed, and hands any
 // failure back to the model to fix. In chat, HTML artifacts get their scripts syntax-checked the same way.
 import fs from 'node:fs';
@@ -159,7 +159,7 @@ export function tail(s: string, lines: number): string {
 export function failureReport(results: CheckResult[], attempt: number, max: number): string {
   const failed = results.filter((r) => !r.ok);
   return (
-    `Cruz validated your work and found problems (check ${attempt} of ${max}):\n\n` +
+    `Cruz-Vibe validated your work and found problems (check ${attempt} of ${max}):\n\n` +
     failed.map((r) => `## ✗ ${r.label}\n\`\`\`\n${r.output || '(no output)'}\n\`\`\``).join('\n\n') +
     (results.some((r) => r.ok) ? `\n\nPassed: ${results.filter((r) => r.ok).map((r) => r.label).join(', ')}.` : '') +
     `\n\nFix the cause of every error above (don't silence or skip checks), then run the failing check yourself to confirm it passes.`

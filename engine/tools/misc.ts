@@ -113,7 +113,7 @@ export const ExitPlanMode: Tool = {
 
 export type SkillInfo = { name: string; description: string; file: string };
 
-/** Skills Cruz can use from this folder (built-in, yours, the project's), minus the ones turned off in Settings.
+/** Skills Cruz-Vibe can use from this folder (built-in, yours, the project's), minus the ones turned off in Settings.
  *  With no folder (Chat mode), only yours: built-in skills are about projects on disk. */
 export function discoverSkills(cwd: string | null, o: { includeBuiltIn?: boolean } = {}): SkillInfo[] {
   const disabled = loadGlobalConfig()?.disabledSkills ?? [];

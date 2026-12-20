@@ -1,5 +1,5 @@
 // Learning the user, locally: a short record of what each request was about (its key words, a snippet, the mode),
-// kept in DATA_DIR/activity.json and never sent anywhere. From it Cruz recommends skills from its catalog that match
+// kept in DATA_DIR/activity.json and never sent anywhere. From it Cruz-Vibe recommends skills from its catalog that match
 // what you do most, and notices requests you keep repeating and offers to turn them into a skill of your own.
 // Settings → Skills turns this off and forgets it.
 import fs from 'node:fs';
@@ -49,7 +49,7 @@ function write(a: ActivityFile) {
   fs.renameSync(tmp, file());
 }
 
-/** Note one request. Questions about Cruz itself, empty and very short messages are skipped. */
+/** Note one request. Questions about Cruz-Vibe itself, empty and very short messages are skipped. */
 export function recordActivity(e: { text: string; mode: 'chat' | 'project'; conv?: string; now?: number }) {
   const text = String(e.text ?? '').trim();
   if (text.length < 12 || text.startsWith('/')) return;
@@ -168,7 +168,7 @@ export function learnedSuggestions(existing: { name: string; description: string
       title: common.slice(0, 3).join(' '),
       words: common,
       examples: es.slice(0, 4).map((e) => e.snippet),
-      reason: `You've asked for this ${es.length} times${days > 1 ? ` over ${days} days` : ''}. A skill would give Cruz your way of doing it every time.`,
+      reason: `You've asked for this ${es.length} times${days > 1 ? ` over ${days} days` : ''}. A skill would give Cruz-Vibe your way of doing it every time.`,
       score: es.reduce((s, e) => s + weight(e.t, now), 0),
     });
   }

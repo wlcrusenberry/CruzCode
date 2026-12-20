@@ -10,11 +10,11 @@ import type { Block } from './blocks.ts';
 export const DATA_DIR =
   process.env.CRUZ_DATA ||
   (process.platform === 'darwin'
-    ? path.join(os.homedir(), 'Library', 'Application Support', 'Cruz')
+    ? path.join(os.homedir(), 'Library', 'Application Support', 'Cruz-Vibe')
     : process.platform === 'win32'
-      ? path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'Cruz')
-      : path.join(os.homedir(), '.cruz', 'data'));
-export const PROJECTS_DIR = process.env.CRUZ_PROJECTS_DIR || path.join(os.homedir(), 'Cruz Projects');
+      ? path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'Cruz-Vibe')
+      : path.join(os.homedir(), '.cruz-vibe', 'data'));
+export const PROJECTS_DIR = process.env.CRUZ_PROJECTS_DIR || path.join(os.homedir(), 'Cruz-Vibe Projects');
 
 const dir = (...p: string[]) => {
   const d = path.join(DATA_DIR, ...p);
@@ -50,7 +50,7 @@ export type Node = {
   /** assistant: the whole model-facing history after a compaction during this turn (replaces everything before). */
   base?: Msg[];
   model?: string;
-  /** assistant: why Auto picked this model. user: sent by Cruz itself (an automatic fix request). */
+  /** assistant: why Auto picked this model. user: sent by Cruz-Vibe itself (an automatic fix request). */
   route?: string;
   /** assistant: the kind of task and the server Auto chose (for learning from outcomes). */
   routeKind?: string;
@@ -60,7 +60,7 @@ export type Node = {
   skill?: string;
   error?: string;
   stopped?: boolean;
-  /** assistant: still being written, or cut off because Cruz closed mid-reply (saved progress shows). */
+  /** assistant: still being written, or cut off because Cruz-Vibe closed mid-reply (saved progress shows). */
   interrupted?: boolean;
   usage?: { prompt: number; completion: number };
   ms?: number;
@@ -212,13 +212,13 @@ export function historyOf(c: Conversation, leaf: string | null): Msg[] {
 }
 
 export function conversationMarkdown(c: Conversation): string {
-  const lines = [`# ${c.title}`, '', `_Exported from Cruz · ${new Date(c.updatedAt).toLocaleString()}_`, ''];
+  const lines = [`# ${c.title}`, '', `_Exported from Cruz-Vibe · ${new Date(c.updatedAt).toLocaleString()}_`, ''];
   for (const n of pathTo(c, c.current)) {
     if (n.role === 'user') {
       lines.push('## You', '', n.content);
       for (const a of n.attachments ?? []) lines.push(`- 📎 ${a.name}`);
     } else {
-      lines.push(`## Cruz${n.model ? ` (${n.model})` : ''}`, '');
+      lines.push(`## Cruz-Vibe${n.model ? ` (${n.model})` : ''}`, '');
       for (const b of n.blocks ?? []) {
         if (b.t === 'text') lines.push(b.text);
         else if (b.t === 'tool') lines.push(`> **${b.name}** ${b.summary ?? ''}${b.result ? `\n> \`\`\`\n> ${b.result.split('\n').slice(0, 8).join('\n> ')}\n> \`\`\`` : ''}`);

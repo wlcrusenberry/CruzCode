@@ -140,7 +140,7 @@ test('the agent runs repaired calls, edits without a prior Read, and fixes inden
   mock.close();
   assert.equal(fs.readFileSync(path.join(cwd, 'a.py'), 'utf8'), 'def f(x):\n    if x:\n        return 2\n    return 0\n');
   assert.match(answer, /matched ignoring whitespace/);
-  assert.match(answer, /Cruz corrected this call/);
+  assert.match(answer, /Cruz-Vibe corrected this call/);
   assert.deepEqual(agent.toolErrors, {});
   assert.ok(agent.repairs['tool name'] && agent.repairs['parameter name']);
   const asst: any = agent.messages.find((m: any) => m.tool_calls);

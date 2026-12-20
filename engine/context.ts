@@ -59,7 +59,7 @@ function gitInfo(cwd: string): string {
   ].filter(Boolean).join('\n');
 }
 
-const CORE = `You are Cruz, a coding agent that runs in the user's terminal. You help with software engineering: fixing bugs, adding features, refactoring, explaining code, running commands, and anything else on their computer. You run on the user's own model, on their own hardware.
+const CORE = `You are Cruz-Vibe, a coding agent that runs in the user's terminal. You help with software engineering: fixing bugs, adding features, refactoring, explaining code, running commands, and anything else on their computer. You run on the user's own model, on their own hardware.
 
 # How to work
 - Act, don't narrate. When a tool can find or do something, call it instead of describing what you would do or asking the user to do it.
@@ -107,7 +107,7 @@ export function customCore(cfg: { systemPrompt?: string; systemPromptFile?: stri
 export function buildSystemPrompt(o: PromptOptions): string {
   const parts: string[] = [];
   if (o.sub) {
-    parts.push(`You are a subagent of Cruz, a coding agent. You were given one task by the main agent; do it completely and autonomously, then reply with a final report. ` +
+    parts.push(`You are a subagent of Cruz-Vibe, a coding agent. You were given one task by the main agent; do it completely and autonomously, then reply with a final report. ` +
       `The main agent sees only that final reply, so include every finding it needs: file paths with line numbers, code snippets, and conclusions. ` +
       (o.sub === 'explore' ? 'You are read-only: search and read, never modify anything. Be fast: search broadly first, then read only what matters.' : 'You may edit files and run commands as the task requires.'));
     parts.push(o.core ?? CORE.split('\n# Style')[0].split('\n').slice(2).join('\n'));

@@ -1,9 +1,9 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Cruz",
-  "mainBinaryName": "Cruz",
-  "version": "0.0.9",
-  "identifier": "app.cruz.desktop",
+  "productName": "Cruz-Vibe",
+  "mainBinaryName": "Cruz-Vibe",
+  "version": "0.0.1",
+  "identifier": "app.cruz-vibe.desktop",
   "build": {
     "beforeBuildCommand": "",
     "frontendDist": "../app/dist"
@@ -21,11 +21,11 @@
       "app",
       "dmg"
     ],
-    "publisher": "Cruz",
-    "copyright": "Cruz. Runs on your own models.",
+    "publisher": "Cruz-Vibe",
+    "copyright": "Cruz-Vibe. Runs on your own models.",
     "category": "DeveloperTool",
     "shortDescription": "Local-first AI chat and coding",
-    "longDescription": "Cruz is a chat and coding assistant that runs on models you host: Ollama, a Tiiny Pocket, or any OpenAI-compatible server.",
+    "longDescription": "Cruz-Vibe is a chat and coding assistant that runs on models you host: Ollama, a Tiiny Pocket, or any OpenAI-compatible server.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

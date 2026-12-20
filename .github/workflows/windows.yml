@@ -1,5 +1,5 @@
-# Builds Cruz on a real Windows machine and checks that it runs there: the tests, the engine, and the installed app.
-# Cruz's own releases cross-build the Windows installer on a Mac, where it can't be launched; this is the test that
+# Builds Cruz-Vibe on a real Windows machine and checks that it runs there: the tests, the engine, and the installed app.
+# Cruz-Vibe's own releases cross-build the Windows installer on a Mac, where it can't be launched; this is the test that
 # it actually works on Windows. Runs on every push to main and by hand (Actions → Windows → Run workflow).
 name: Windows
 
@@ -63,24 +63,24 @@ jobs:
       - name: Build the installer
         run: npx tauri build --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":false}}'
 
-      - name: Install it and open Cruz
+      - name: Install it and open Cruz-Vibe
         shell: pwsh
         run: |
           $setup = Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe | Select-Object -First 1
           Write-Host "Installing $($setup.Name)"
           Start-Process $setup.FullName -ArgumentList '/S' -Wait
-          $exe = Join-Path $env:LOCALAPPDATA 'Cruz\Cruz.exe'
-          if (-not (Test-Path $exe)) { $exe = (Get-ChildItem -Path $env:LOCALAPPDATA -Recurse -Filter Cruz.exe -ErrorAction SilentlyContinue | Select-Object -First 1).FullName }
-          if (-not $exe) { throw 'Cruz.exe was not installed' }
+          $exe = Join-Path $env:LOCALAPPDATA 'Cruz-Vibe\Cruz-Vibe.exe'
+          if (-not (Test-Path $exe)) { $exe = (Get-ChildItem -Path $env:LOCALAPPDATA -Recurse -Filter Cruz-Vibe.exe -ErrorAction SilentlyContinue | Select-Object -First 1).FullName }
+          if (-not $exe) { throw 'Cruz-Vibe.exe was not installed' }
           Write-Host "Starting $exe"
           $app = Start-Process $exe -PassThru
           Start-Sleep -Seconds 20
-          if ($app.HasExited) { throw "Cruz exited right away (code $($app.ExitCode))" }
+          if ($app.HasExited) { throw "Cruz-Vibe exited right away (code $($app.ExitCode))" }
           $engine = Get-Process cruz-engine -ErrorAction SilentlyContinue
-          if (-not $engine) { throw 'Cruz is open but its engine is not running' }
+          if (-not $engine) { throw 'Cruz-Vibe is open but its engine is not running' }
           $listening = Get-NetTCPConnection -State Listen -LocalPort 47317 -ErrorAction SilentlyContinue
           if (-not $listening) { throw 'The engine is not listening on 127.0.0.1:47317' }
-          Write-Host 'Cruz is running on Windows, with its engine answering.'
+          Write-Host 'Cruz-Vibe is running on Windows, with its engine answering.'
           Stop-Process -Id $app.Id -Force
           $engine | Stop-Process -Force -ErrorAction SilentlyContinue
 

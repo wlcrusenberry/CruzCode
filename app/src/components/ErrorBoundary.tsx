@@ -27,7 +27,7 @@ export class ErrorBoundary extends Component<Props, State> {
     if (!error) return this.props.children;
     const box = (
       <div role="alert" className="rounded-lg border border-red-500/40 bg-red-500/5 p-3 text-[13px] text-fg-2">
-        <div className="font-medium text-fg">{this.props.label ?? 'This part of Cruz'} couldn't be shown.</div>
+        <div className="font-medium text-fg">{this.props.label ?? 'This part of Cruz-Vibe'} couldn't be shown.</div>
         <div className="mt-1 font-mono text-[12px] break-words opacity-80">{error.message || String(error)}</div>
         <div className="mt-2 flex gap-2">
           <button className="rounded-md border border-line px-2.5 py-1 hover:bg-hover" onClick={() => this.setState({ error: null })}>

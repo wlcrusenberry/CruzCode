@@ -1,4 +1,4 @@
-// Cruz: the desktop app (macOS and Windows). It starts the Cruz engine (a bundled single executable), waits for the address it prints,
+// Cruz-Vibe: the desktop app (macOS and Windows). It starts the Cruz-Vibe engine (a bundled single executable), waits for the address it prints,
 // and opens the window on it. The engine asks for native dialogs with "@@{json}" lines on stdout and gets the
 // answers as JSON lines on stdin; when the app quits, stdin closes and the engine exits.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -57,12 +57,12 @@ fn engine_command(app: &AppHandle) -> Result<Command, String> {
         c.args(parts);
         return Ok(c);
     }
-    let exe = std::env::current_exe().map_err(|e| format!("Couldn't find Cruz's own location: {e}"))?;
-    let dir = exe.parent().ok_or("Couldn't find Cruz's folder")?.to_path_buf();
+    let exe = std::env::current_exe().map_err(|e| format!("Couldn't find Cruz-Vibe's own location: {e}"))?;
+    let dir = exe.parent().ok_or("Couldn't find Cruz-Vibe's folder")?.to_path_buf();
     let name = if cfg!(windows) { "cruz-engine.exe" } else { "cruz-engine" };
     let path = dir.join(name);
     if !path.exists() {
-        return Err(format!("The Cruz engine is missing ({}). Reinstall Cruz.", path.display()));
+        return Err(format!("The Cruz-Vibe engine is missing ({}). Reinstall Cruz-Vibe.", path.display()));
     }
     let mut c = Command::new(path);
     quiet(&mut c);
@@ -166,7 +166,7 @@ fn start_engine(app: &AppHandle) -> Result<(), String> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit());
-    let mut child = cmd.spawn().map_err(|e| format!("Couldn't start the Cruz engine: {e}"))?;
+    let mut child = cmd.spawn().map_err(|e| format!("Couldn't start the Cruz-Vibe engine: {e}"))?;
     let stdout = child.stdout.take().ok_or("no stdout")?;
     let stdin = Arc::new(Mutex::new(child.stdin.take()));
     app.manage(Engine { child: Mutex::new(Some(child)), stdin: stdin.clone() });
@@ -196,8 +196,8 @@ fn start_engine(app: &AppHandle) -> Result<(), String> {
         let _ = app2.run_on_main_thread(move || {
             if !opened {
                 app3.dialog()
-                    .message("The Cruz engine stopped before it started. Reinstall Cruz, or run it from Terminal to see the error.")
-                    .title("Cruz couldn't start")
+                    .message("The Cruz-Vibe engine stopped before it started. Reinstall Cruz-Vibe, or run it from Terminal to see the error.")
+                    .title("Cruz-Vibe couldn't start")
                     .blocking_show();
             }
             app3.exit(1);
@@ -213,7 +213,7 @@ fn open_window(app: &AppHandle, url: &str) {
     #[cfg(target_os = "macos")]
     let builder = builder.title_bar_style(tauri::TitleBarStyle::Visible);
     let w = builder
-        .title("Cruz")
+        .title("Cruz-Vibe")
         .theme(Some(tauri::Theme::Dark)) // dark only: title bar and native controls too
         .background_color(tauri::window::Color(38, 38, 36, 255))
         .inner_size(1320.0, 860.0)
@@ -236,7 +236,7 @@ fn open_window(app: &AppHandle, url: &str) {
             let _ = w.set_focus();
         }
         Err(e) => {
-            app.dialog().message(format!("Couldn't open the Cruz window: {e}")).title("Cruz").blocking_show();
+            app.dialog().message(format!("Couldn't open the Cruz-Vibe window: {e}")).title("Cruz-Vibe").blocking_show();
             app.exit(1);
         }
     }
@@ -257,17 +257,17 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let item = |id: &str, label: &str, accel: Option<&str>| MenuItem::with_id(app, id, label, true, accel);
     let sep = || PredefinedMenuItem::separator(app);
     let about = AboutMetadata {
-        name: Some("Cruz".into()),
+        name: Some("Cruz-Vibe".into()),
         version: Some(app.package_info().version.to_string()),
         comments: Some("A local-first AI chat and coding app. Runs on your own models.".into()),
         ..Default::default()
     };
     let app_menu = Submenu::with_items(
         app,
-        "Cruz",
+        "Cruz-Vibe",
         true,
         &[
-            &PredefinedMenuItem::about(app, Some("About Cruz"), Some(about))?,
+            &PredefinedMenuItem::about(app, Some("About Cruz-Vibe"), Some(about))?,
             &sep()?,
             &item("updates", "Check for Updates…", None)?,
             &item("settings", "Settings…", Some("CmdOrCtrl+,"))?,
@@ -303,7 +303,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             #[cfg(not(target_os = "macos"))]
             &sep()?,
             #[cfg(not(target_os = "macos"))]
-            &item("quit", "Quit Cruz", Some("CmdOrCtrl+Q"))?,
+            &item("quit", "Quit Cruz-Vibe", Some("CmdOrCtrl+Q"))?,
         ],
     )?;
     let edit = Submenu::with_items(
@@ -346,7 +346,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         app,
         "Help",
         true,
-        &[&item("tour", "Take the Tour", None)?, &item("help", "Cruz Help", None)?, &sep()?, &item("shortcuts", "Keyboard Shortcuts", Some("CmdOrCtrl+/"))?, &sep()?, &item("diagnostics", "Export Diagnostics…", None)?, #[cfg(not(target_os = "macos"))] &item("updates", "Check for Updates…", None)?],
+        &[&item("tour", "Take the Tour", None)?, &item("help", "Cruz-Vibe Help", None)?, &sep()?, &item("shortcuts", "Keyboard Shortcuts", Some("CmdOrCtrl+/"))?, &sep()?, &item("diagnostics", "Export Diagnostics…", None)?, #[cfg(not(target_os = "macos"))] &item("updates", "Check for Updates…", None)?],
     )?;
     Menu::with_items(app, &[&app_menu, &file, &edit, &view, &chat, &window, &help])
 }
@@ -366,7 +366,7 @@ fn main() {
         .on_menu_event(|app, e| command(app, e.id().as_ref()))
         .setup(|app| {
             if let Err(e) = start_engine(app.handle()) {
-                app.dialog().message(e).title("Cruz couldn't start").blocking_show();
+                app.dialog().message(e).title("Cruz-Vibe couldn't start").blocking_show();
                 std::process::exit(1);
             }
             Ok(())
@@ -375,7 +375,7 @@ fn main() {
     let app = match app {
         Ok(a) => a,
         Err(e) => {
-            eprintln!("Cruz couldn't start: {e}");
+            eprintln!("Cruz-Vibe couldn't start: {e}");
             std::process::exit(1);
         }
     };
@@ -395,7 +395,7 @@ fn main() {
                 }
             }
         }
-        // the close button quits Cruz, the same as Quit (⌘Q / Ctrl+Q); RunEvent::Exit then stops the engine
+        // the close button quits Cruz-Vibe, the same as Quit (⌘Q / Ctrl+Q); RunEvent::Exit then stops the engine
         RunEvent::WindowEvent { label, event: tauri::WindowEvent::CloseRequested { .. }, .. } if label == "main" => {
             app.exit(0);
         }

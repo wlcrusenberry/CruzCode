@@ -34,7 +34,7 @@ describe('tour', () => {
     document.body.innerHTML = '';
     render(<Tour />);
     act(() => startTour());
-    expect(screen.getByText('Welcome to Cruz')).toBeTruthy();
+    expect(screen.getByText('Welcome to Cruz-Vibe')).toBeTruthy();
     fireEvent.click(screen.getByText('Show me'));
     for (let i = 1; i < TOUR_STEPS.length - 1; i++) {
       expect(screen.getByText(TOUR_STEPS[i].title)).toBeTruthy();
@@ -52,7 +52,7 @@ describe('tour', () => {
     fireEvent.keyDown(window, { key: 'ArrowRight' });
     expect(screen.getByText(TOUR_STEPS[1].title)).toBeTruthy();
     fireEvent.keyDown(window, { key: 'ArrowLeft' });
-    expect(screen.getByText('Welcome to Cruz')).toBeTruthy();
+    expect(screen.getByText('Welcome to Cruz-Vibe')).toBeTruthy();
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(useStore.getState().tour).toBe(false);
   });

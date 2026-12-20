@@ -44,7 +44,7 @@ export function ProjectsList() {
             <FolderKanban size={30} className="mx-auto mb-3 opacity-50" />
             Projects keep related chats together with shared instructions and knowledge files.
             <br />
-            Link a folder to let Cruz build and run code there.
+            Link a folder to let Cruz-Vibe build and run code there.
           </div>
         )}
       </div>
@@ -161,7 +161,7 @@ export function ProjectPage({ id }: { id: string }) {
           </Button>
           <input ref={fileIn} type="file" multiple hidden onChange={(e) => (e.target.files && void upload(e.target.files), (e.target.value = ''))} />
         </div>
-        <p className="mb-2 text-[12px] text-muted">Documents, code and notes Cruz should use. Text, Markdown, code, PDF and Word files.{totalChars ? ` About ${Math.round(totalChars / 3.5 / 1000)}K tokens.` : ''}</p>
+        <p className="mb-2 text-[12px] text-muted">Documents, code and notes Cruz-Vibe should use. Text, Markdown, code, PDF and Word files.{totalChars ? ` About ${Math.round(totalChars / 3.5 / 1000)}K tokens.` : ''}</p>
         <div
           className="space-y-1.5"
           onDragOver={(e) => e.preventDefault()}

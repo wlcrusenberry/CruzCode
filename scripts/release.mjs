@@ -2,8 +2,8 @@
 // The whole release, for macOS (Apple Silicon, or Intel on an Intel Mac) and Windows x64:
 //   gates (no-Anthropic check, type-checks, engine and interface tests) → version bump → UI → icons → engines (smoke-tested) →
 //   Tauri builds → verified, versioned files in dist/:
-//     dist/Cruz-<version>-<arch>.dmg
-//     dist/Cruz-<version>-x64-setup.exe
+//     dist/Cruz-Vibe-<version>-<arch>.dmg
+//     dist/Cruz-Vibe-<version>-x64-setup.exe
 // The gates run before the bump, so a failing build never uses up a version number. Nothing in dist/ is ever
 // overwritten: a rebuild of the same version is saved as …-build2, …-build3.
 //   node scripts/release.mjs            next patch version (2.1.0 → 2.1.1), Mac and Windows
@@ -20,7 +20,7 @@
 // Updates: when the updater key exists (~/.cruz-release/updater.key, or $TAURI_SIGNING_PRIVATE_KEY[_PATH]), each
 // build also writes signed update bundles to dist/updates/<version>/ and the feed dist/updates/latest.json.
 // Upload the dist/updates folder anywhere (a GitHub release, S3, any web server) and set Settings → About →
-// Update feed to the address of latest.json. Cruz installs only bundles signed with this key.
+// Update feed to the address of latest.json. Cruz-Vibe installs only bundles signed with this key.
 //
 // Code signing (optional; see SIGNING.md):
 //   macOS:   APPLE_SIGNING_IDENTITY="Developer ID Application: …"  (+ APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID, or
@@ -42,8 +42,8 @@ const MAC = !args.includes('--windows-only');
 const WIN = !args.includes('--mac-only');
 const WIN_TARGET = 'x86_64-pc-windows-msvc';
 const TOOLS = process.env.CRUZ_TOOLCHAIN || path.join(os.homedir(), '.local', 'cruz-toolchain');
-const dmgName = (v) => `Cruz-${v}-${arch}.dmg`;
-const exeName = (v) => `Cruz-${v}-x64-setup.exe`;
+const dmgName = (v) => `Cruz-Vibe-${v}-${arch}.dmg`;
+const exeName = (v) => `Cruz-Vibe-${v}-x64-setup.exe`;
 const released = (v) => fs.existsSync(path.join(DIST, dmgName(v))) || fs.existsSync(path.join(DIST, exeName(v)));
 const node = process.execPath;
 const bin = (p) => path.join(ROOT, 'node_modules', '.bin', p);
@@ -218,17 +218,17 @@ if (MAC) {
   run('Building the Mac engine', node, ['scripts/build-engine.mjs']);
   const engineBin = path.join(ROOT, 'src-tauri', 'binaries', `cruz-engine-${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}-apple-darwin`);
   await smokeEngine(engineBin);
-  run('Building Cruz.app and the DMG (Tauri)', bin('tauri'), tauriArgs(['build', '--bundles', 'app,dmg']), { env: { ...process.env, ...signEnv, CI: 'true' } });
+  run('Building Cruz-Vibe.app and the DMG (Tauri)', bin('tauri'), tauriArgs(['build', '--bundles', 'app,dmg']), { env: { ...process.env, ...signEnv, CI: 'true' } });
 
   const bundleDir = path.join(ROOT, 'src-tauri', 'target', 'release', 'bundle');
-  const app = path.join(bundleDir, 'macos', 'Cruz.app');
-  console.log('\n▸ Verifying Cruz.app and the DMG');
-  for (const p of ['Contents/MacOS/Cruz', 'Contents/MacOS/cruz-engine', 'Contents/Resources/ui/index.html', 'Contents/Resources/skills'])
-    if (!fs.existsSync(path.join(app, p))) fail(`Cruz.app is missing ${p}`);
+  const app = path.join(bundleDir, 'macos', 'Cruz-Vibe.app');
+  console.log('\n▸ Verifying Cruz-Vibe.app and the DMG');
+  for (const p of ['Contents/MacOS/Cruz-Vibe', 'Contents/MacOS/cruz-engine', 'Contents/Resources/ui/index.html', 'Contents/Resources/skills'])
+    if (!fs.existsSync(path.join(app, p))) fail(`Cruz-Vibe.app is missing ${p}`);
   const plist = fs.readFileSync(path.join(app, 'Contents', 'Info.plist'), 'utf8');
-  if (!plist.includes(`<string>${VERSION}</string>`)) fail(`Cruz.app's Info.plist does not say ${VERSION}`);
+  if (!plist.includes(`<string>${VERSION}</string>`)) fail(`Cruz-Vibe.app's Info.plist does not say ${VERSION}`);
   const sig = spawnSync('codesign', ['--verify', '--deep', '--strict', app], { encoding: 'utf8' });
-  if (sig.status !== 0) fail(`Cruz.app's signature does not verify: ${sig.stderr}`);
+  if (sig.status !== 0) fail(`Cruz-Vibe.app's signature does not verify: ${sig.stderr}`);
   const dmgDir = path.join(bundleDir, 'dmg');
   const dmg = fs.readdirSync(dmgDir).filter((f) => f.endsWith('.dmg') && f.includes(VERSION)).pop();
   if (!dmg) fail(`No ${VERSION} DMG in ${dmgDir}`);
@@ -248,14 +248,14 @@ if (MAC) {
   }
   if (appleId) {
     const gk = spawnSync('spctl', ['--assess', '--type', 'execute', '-vv', app], { encoding: 'utf8' });
-    if (gk.status === 0) console.log('  ✓ Gatekeeper accepts Cruz.app: it opens on any Mac without warnings');
-    else if (notarizing) fail(`Gatekeeper rejects the signed, notarized Cruz.app: ${(gk.stderr || gk.stdout).trim()}`);
+    if (gk.status === 0) console.log('  ✓ Gatekeeper accepts Cruz-Vibe.app: it opens on any Mac without warnings');
+    else if (notarizing) fail(`Gatekeeper rejects the signed, notarized Cruz-Vibe.app: ${(gk.stderr || gk.stdout).trim()}`);
     else console.log(`  ! Signed but not notarized: Gatekeeper says ${(gk.stderr || gk.stdout).trim()}`);
   } else console.log('  ! Ad-hoc signed: on other Macs, open it once via System Settings → Privacy & Security → Open Anyway');
   const out = freeName(dmgName(VERSION));
   fs.copyFileSync(path.join(dmgDir, dmg), out, fs.constants.COPYFILE_EXCL);
   outputs.push(out);
-  if (updaterKey) addUpdate(`darwin-${arch === 'aarch64' ? 'aarch64' : 'x86_64'}`, updateDir, path.join(bundleDir, 'macos', 'Cruz.app.tar.gz'));
+  if (updaterKey) addUpdate(`darwin-${arch === 'aarch64' ? 'aarch64' : 'x86_64'}`, updateDir, path.join(bundleDir, 'macos', 'Cruz-Vibe.app.tar.gz'));
 }
 
 // ---------- Windows ----------
@@ -294,9 +294,9 @@ if (WIN) {
   const script = fs.readFileSync(path.join(rel, 'nsis', 'x64', 'installer.nsi'), 'utf8');
   for (const want of ['/oname=cruz-engine.exe', '/oname=ui\\index.html', '/oname=skills\\', `!define VERSION "${VERSION}"`])
     if (!script.includes(want)) fail(`The installer does not include ${want}`);
-  const app = fs.readFileSync(path.join(rel, 'Cruz.exe'));
-  if (app.readUInt16LE(app.readUInt32LE(0x3c) + 4) !== 0x8664) fail('Cruz.exe is not an x64 Windows program');
-  console.log('  ✓ NSIS installer with Cruz.exe, the engine, the interface and skills');
+  const app = fs.readFileSync(path.join(rel, 'Cruz-Vibe.exe'));
+  if (app.readUInt16LE(app.readUInt32LE(0x3c) + 4) !== 0x8664) fail('Cruz-Vibe.exe is not an x64 Windows program');
+  console.log('  ✓ NSIS installer with Cruz-Vibe.exe, the engine, the interface and skills');
   fs.mkdirSync(DIST, { recursive: true });
   const out = freeName(exeName(VERSION));
   fs.copyFileSync(path.join(nsisDir, setup), out, fs.constants.COPYFILE_EXCL);
@@ -313,7 +313,7 @@ if (updaterKey && Object.keys(updates.platforms).length) {
   } catch {}
   // a one-platform build keeps the other platform's entry when it is the same version
   const keep = prev.version === VERSION ? (prev.platforms ?? {}) : {};
-  const manifest = { version: VERSION, notes: process.env.CRUZ_RELEASE_NOTES || `Cruz ${VERSION}`, pub_date: new Date().toISOString(), platforms: { ...keep, ...updates.platforms } };
+  const manifest = { version: VERSION, notes: process.env.CRUZ_RELEASE_NOTES || `Cruz-Vibe ${VERSION}`, pub_date: new Date().toISOString(), platforms: { ...keep, ...updates.platforms } };
   fs.writeFileSync(feed, JSON.stringify(manifest, null, 2) + '\n');
   outputs.push(feed);
   console.log(`\n✓ Update feed: dist/updates/latest.json (${Object.keys(manifest.platforms).join(', ')})`);

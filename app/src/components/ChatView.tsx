@@ -2,12 +2,13 @@
 import { ErrorBoundary } from './ErrorBoundary';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import clsx from 'clsx';
-import { ArrowDown, Star, MoreHorizontal, Download, Pencil, Trash2, PanelRight, FolderOpen, Package, Code2, FolderTree, Eye, Terminal, Boxes, Sparkles, LayoutTemplate, Bug, FileCode2, ShieldCheck, ChevronDown, GitBranch } from 'lucide-react';
+import { ArrowDown, Star, MoreHorizontal, Download, Pencil, Trash2, PanelRight, FolderOpen, Package, Code2, FolderTree, Eye, Terminal, Boxes, Sparkles, LayoutTemplate, Bug, FileCode2, ShieldCheck, ChevronDown, GitBranch, MessageSquare, Upload } from 'lucide-react';
 import { useStore, branchPath } from '../store';
 import { api, reveal, openPath } from '../api';
+import { chatToCode } from '../lib/tocode';
 import { Message } from './Message';
 import { Composer } from './Composer';
-import { Menu, Button, CruzMark } from './ui';
+import { Menu, Button, CruzMark, Spinner } from './ui';
 import type { Node, PermissionMode } from '../types';
 import { collectArtifacts } from '../lib/artifacts';
 import { kbd, PACKAGE, FILE_MANAGER, THIS_COMPUTER } from '../lib/platform';
@@ -113,7 +114,7 @@ export function ChatView() {
           </button>
         )}
         <Composer conv={conv} editing={editing} onCancelEdit={() => setEditing(null)} onEditLast={editLast} />
-        <div className="mt-1.5 text-center text-[11px] text-muted">Cruz runs on your own model. It can make mistakes; check important work.</div>
+        <div className="mt-1.5 text-center text-[11px] text-muted">Cruz-Vibe runs on your own model. It can make mistakes; check important work.</div>
       </div>
     </div>
   );
@@ -175,6 +176,7 @@ function ChatHeader() {
           </button>
         )}
       </div>
+      <ModeToggle conv={conv} />
       {proj && (
         <Menu
           align="right"
@@ -235,12 +237,36 @@ function ChatHeader() {
                 { label: `Open folder in ${FILE_MANAGER}`, icon: <FolderOpen size={14} />, onClick: () => openPath(conv.folder!) },
                 { label: 'Open in Terminal', icon: <Terminal size={14} />, onClick: () => openPath(conv.folder!, 'terminal') },
                 { label: 'Open in VS Code', icon: <Code2 size={14} />, onClick: () => openPath(conv.folder!, 'vscode') },
+                { label: 'Publish to GitHub', icon: <Upload size={14} />, onClick: () => useStore.getState().setModal({ kind: 'publish' }) },
               ]
             : []),
           { divider: true, label: '' },
           { label: 'Delete', icon: <Trash2 size={14} />, danger: true, onClick: del },
         ]}
       />
+    </div>
+  );
+}
+
+/** Chat ↔ Code switch shown in every conversation's header; always reflects the live mode. */
+function ModeToggle({ conv }: { conv: { id: string; mode: 'chat' | 'project'; folder?: string | null; title?: string } }) {
+  const [busy, setBusy] = useState(false);
+  const proj = conv.mode === 'project';
+  const toChat = () => !proj || api(`/api/conversations/${conv.id}/update`, { mode: 'chat' });
+  const toCode = async () => {
+    if (proj) return;
+    setBusy(true);
+    await chatToCode(conv.id, false);
+    setBusy(false);
+  };
+  return (
+    <div className="flex shrink-0 items-center rounded-lg border border-line p-0.5 text-[12px]" role="group" aria-label="Chat or Code mode" title={proj ? 'Code mode: Cruz-Vibe can read, write and run code, install packages, and build apps in this folder.' : 'Chat mode: answers and artifacts only — no file or command access.'}>
+      <button onClick={toChat} aria-pressed={!proj} className={clsx('flex items-center gap-1 rounded-md px-2 py-1', !proj ? 'bg-hover text-fg' : 'text-muted hover:text-fg')}>
+        <MessageSquare size={13} /> <span className="[html[data-device=phone]_&]:hidden">Chat</span>
+      </button>
+      <button onClick={toCode} disabled={busy} aria-pressed={proj} className={clsx('flex items-center gap-1 rounded-md px-2 py-1', proj ? 'bg-hover text-fg' : 'text-muted hover:text-fg')}>
+        {busy ? <Spinner size={12} /> : <Code2 size={13} />} <span className="[html[data-device=phone]_&]:hidden">Code</span>
+      </button>
     </div>
   );
 }
@@ -280,7 +306,7 @@ function EmptyConversation({ mode, folder }: { mode: 'chat' | 'project'; folder?
       <CruzMark size={30} />
       <h2 className="mt-3 font-serif text-[26px]">{mode === 'project' && folder ? folder.split('/').pop() : 'New chat'}</h2>
       <p className="mt-1 max-w-md text-[13.5px] text-fg-2">
-        {mode === 'project' ? 'Cruz can read, write and run code in this folder. Describe what to build or change.' : 'Ask anything, or ask for a web page, app, document or diagram.'}
+        {mode === 'project' ? 'Cruz-Vibe can read, write and run code in this folder. Describe what to build or change.' : 'Ask anything, or ask for a web page, app, document or diagram.'}
       </p>
       <div className="mt-6 grid w-full grid-cols-1 gap-2 sm:grid-cols-2">
         {STARTERS[mode].map((s) => (
@@ -331,7 +357,7 @@ function ConnectPrompt() {
   return (
     <div className="rounded-2xl border border-line bg-card p-6 text-center shadow-pop">
       <div className="text-[17px] font-semibold">Connect your model to start</div>
-      <p className="mx-auto mt-2 max-w-md text-[13.5px] text-fg-2">Cruz runs entirely on models you host: Ollama on {THIS_COMPUTER} or another computer, a Tiiny Pocket, or any OpenAI-compatible server. Nothing is sent anywhere else.</p>
+      <p className="mx-auto mt-2 max-w-md text-[13.5px] text-fg-2">Cruz-Vibe runs entirely on models you host: Ollama on {THIS_COMPUTER} or another computer, a Tiiny Pocket, or any OpenAI-compatible server. Nothing is sent anywhere else.</p>
       <Button variant="primary" className="mt-5" onClick={() => useStore.getState().setModal({ kind: 'settings', tab: 'connections' })}>
         Connect a model
       </Button>

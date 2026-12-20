@@ -11,7 +11,7 @@ import { ChatView } from './components/ChatView';
 import { Panel } from './components/Panel';
 import { SettingsModal, applyAppearance } from './components/Settings';
 import { ProjectsList, ProjectPage, NewProjectModal } from './components/Projects';
-import { SearchModal, ShortcutsModal, PackageModal, Toasts } from './components/Dialogs';
+import { SearchModal, ShortcutsModal, PackageModal, PublishModal, Toasts } from './components/Dialogs';
 import { copyText } from './components/ui';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Tour, startTour, tourDone } from './components/Tour';
@@ -101,7 +101,7 @@ export function App() {
       </main>
       {!connected && (
         <div className="fixed top-3 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-full border border-warn/50 bg-card px-4 py-1.5 text-[12.5px] shadow-pop">
-          <WifiOff size={13} className="text-warn" /> Reconnecting to the Cruz engine…
+          <WifiOff size={13} className="text-warn" /> Reconnecting to the Cruz-Vibe engine…
         </div>
       )}
       {modal?.kind === 'settings' && <SettingsModal tab={modal.tab} />}
@@ -109,6 +109,7 @@ export function App() {
       {modal?.kind === 'shortcuts' && <ShortcutsModal />}
       {modal?.kind === 'package' && <PackageModal />}
       {modal?.kind === 'newProject' && <NewProjectModal />}
+      {modal?.kind === 'publish' && <PublishModal />}
       <Toasts />
       <Tour />
     </div>

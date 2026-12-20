@@ -113,7 +113,7 @@ export function GitPanel() {
   if (st.gitMissing)
     return (
       <Empty icon={<FolderGit2 size={22} />} title="Git isn't installed">
-        <p>Cruz needs Git for commits, push and pull.</p>
+        <p>Cruz-Vibe needs Git for commits, push and pull.</p>
         <div className="mt-4 flex justify-center">
           <Button variant="primary" onClick={() => api('/api/github/install', { tool: 'git' }).then(() => useStore.getState().toast('Follow the steps in the window that opened. Then reopen this panel.', 'info')).catch((e) => useStore.getState().toast(e.message, 'err'))}>
             <Download size={14} /> Install Git

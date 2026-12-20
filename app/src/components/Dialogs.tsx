@@ -1,12 +1,13 @@
 // Search (⌘K / Ctrl+K), keyboard shortcuts, Package as App (DMG on macOS, setup.exe on Windows), and toasts.
 import { useEffect, useState } from 'react';
 import clsx from 'clsx';
-import { Search, Package, Check, AlertTriangle, X, Code2, MessageSquare } from 'lucide-react';
+import { Search, Package, Check, AlertTriangle, X, Code2, MessageSquare, Github, Upload, Lock, ExternalLink } from 'lucide-react';
 import { useStore } from '../store';
 import { api } from '../api';
-import { Modal, Button, Field, inputCls, Spinner } from './ui';
+import { Modal, Button, Field, inputCls, Spinner, Toggle } from './ui';
 import { ShortcutList } from './Settings';
 import { IS_WIN } from '../lib/platform';
+import { chatToCode } from '../lib/tocode';
 
 export function SearchModal() {
   const server = useStore((s) => s.server);
@@ -189,11 +190,11 @@ export function PackageModal() {
             )}
             {d.target === 'windows' ? (
               <p className="text-[12px] text-muted">
-                Cruz writes <code>packaging\build-installer.ps1</code> and helper scripts into the project, then runs them in this chat and fixes any errors. You approve each command unless the chat is in Full auto. With Inno Setup installed you get a setup.exe, otherwise a .zip. The installer is unsigned, so Windows SmartScreen warns on first run; to sign it, set <code>SIGNTOOL_CMD</code> (see packaging\make-installer.ps1).
+                Cruz-Vibe writes <code>packaging\build-installer.ps1</code> and helper scripts into the project, then runs them in this chat and fixes any errors. You approve each command unless the chat is in Full auto. With Inno Setup installed you get a setup.exe, otherwise a .zip. The installer is unsigned, so Windows SmartScreen warns on first run; to sign it, set <code>SIGNTOOL_CMD</code> (see packaging\make-installer.ps1).
               </p>
             ) : (
             <p className="text-[12px] text-muted">
-              Cruz writes <code>packaging/build-dmg.sh</code> and helper scripts into the project, then runs them in this chat and fixes any errors. You approve each command unless the chat is in Full auto. The result is ad-hoc signed: it opens on other Macs with right-click → Open. For public distribution, set <code>SIGN_IDENTITY</code> and <code>NOTARY_PROFILE</code> (see packaging/make-dmg.sh).
+              Cruz-Vibe writes <code>packaging/build-dmg.sh</code> and helper scripts into the project, then runs them in this chat and fixes any errors. You approve each command unless the chat is in Full auto. The result is ad-hoc signed: it opens on other Macs with right-click → Open. For public distribution, set <code>SIGN_IDENTITY</code> and <code>NOTARY_PROFILE</code> (see packaging/make-dmg.sh).
             </p>
             )}
           </>
@@ -222,5 +223,135 @@ export function Toasts() {
         </div>
       ))}
     </div>
+  );
+}
+
+type GitStatus = { repo: boolean; gitMissing?: boolean; branch?: string; upstream?: string; ahead?: number; lastCommit?: any; files?: any[]; remotes?: { name: string; url: string }[] };
+
+/** Publish or push the current project to GitHub, straight from the chat — no need to open the Git panel. */
+export function PublishModal() {
+  const conv = useStore((s) => s.conv);
+  const toast = useStore((s) => s.toast);
+  const close = () => useStore.getState().setModal(null);
+  const [gh, setGh] = useState<{ login: string } | null>(null);
+  const [st, setSt] = useState<GitStatus | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [name, setName] = useState('');
+  const [priv, setPriv] = useState(true);
+  const [url, setUrl] = useState('');
+  const [msg, setMsg] = useState('Update');
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      const g = await api<{ github: { login: string } | null }>('/api/github');
+      setGh(g.github);
+      if (conv?.mode === 'project' && conv.folder) {
+        const r = await api<{ status: GitStatus }>('/api/git/status', { conv: conv.id });
+        setSt(r.status);
+        if (!name) setName((conv.folder.split('/').pop() ?? 'project').replace(/\s+/g, '-'));
+      }
+    } catch (e: any) {
+      toast(e.message, 'err');
+    } finally {
+      setLoading(false);
+    }
+  };
+  useEffect(() => void load(), [conv?.id, conv?.mode, conv?.folder]);
+
+  const origin = st?.remotes?.find((r) => r.name === 'origin');
+
+  const createAndPush = async () => {
+    setBusy(true);
+    try {
+      const r = await api<{ repo: { fullName: string }; pushed: boolean; note: string }>('/api/github/create-repo', { conv: conv!.id, name, private: priv });
+      toast(r.pushed ? `Published to ${r.repo.fullName}` : `Created ${r.repo.fullName}. ${r.note}`, r.pushed ? 'ok' : 'err');
+      if (r.pushed) close();
+      else await load();
+    } catch (e: any) {
+      toast(e.message, 'err');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const pushExisting = async () => {
+    setBusy(true);
+    try {
+      if (st?.files?.length) await api('/api/git/commit', { conv: conv!.id, message: msg.trim() || 'Update', all: true });
+      await api('/api/git/push', { conv: conv!.id });
+      toast(`Pushed to ${origin ? origin.name : 'the remote'}`, 'ok');
+      close();
+    } catch (e: any) {
+      toast(e.message, 'err');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const addRemoteAndPush = async () => {
+    setBusy(true);
+    try {
+      if (!st?.repo) await api('/api/git/init', { conv: conv!.id }).catch(() => {});
+      await api('/api/git/remote-add', { conv: conv!.id, name: 'origin', url: url.trim() });
+      if (st?.files?.length || !st?.lastCommit) await api('/api/git/commit', { conv: conv!.id, message: msg.trim() || 'Initial commit', all: true }).catch(() => {});
+      await api('/api/git/push', { conv: conv!.id });
+      toast('Pushed to the remote', 'ok');
+      close();
+    } catch (e: any) {
+      toast(e.message, 'err');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const notProject = !conv || conv.mode !== 'project' || !conv.folder;
+  return (
+    <Modal title="Publish to GitHub" onClose={close} width={460}>
+      {loading ? (
+        <div className="flex justify-center p-6"><Spinner /></div>
+      ) : notProject ? (
+        <div className="space-y-4 p-1">
+          <p className="text-[13.5px] text-fg-2">Publishing needs a project folder. Switch this chat to Code mode first, then Cruz-Vibe can push it to GitHub.</p>
+          <Button variant="primary" onClick={async () => { const f = await chatToCode(conv!.id, false); if (f) await load(); }}>
+            <Code2 size={14} /> Switch to Code mode
+          </Button>
+        </div>
+      ) : st?.gitMissing ? (
+        <p className="p-1 text-[13.5px] text-fg-2">Git isn’t installed yet. Open Settings → GitHub to install it, then come back.</p>
+      ) : origin ? (
+        <div className="space-y-3 p-1">
+          <div className="flex items-center gap-2 rounded-lg border border-line px-3 py-2 text-[12.5px]">
+            <Github size={14} /> <span className="min-w-0 flex-1 truncate">{origin.url.replace(/^https:\/\/|\.git$/g, '')}</span>
+          </div>
+          <p className="text-[13px] text-fg-2">{st?.files?.length ? `${st.files.length} changed file${st.files.length > 1 ? 's' : ''} will be committed and pushed.` : st?.ahead ? `${st.ahead} commit${st.ahead > 1 ? 's' : ''} ready to push.` : 'Everything is already pushed.'}</p>
+          {!!st?.files?.length && <Field label="Commit message"><input className={inputCls} value={msg} onChange={(e) => setMsg(e.target.value)} /></Field>}
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={close}>Cancel</Button>
+            <Button variant="primary" disabled={busy || (!st?.files?.length && !st?.ahead)} onClick={pushExisting}>{busy ? <Spinner /> : <Upload size={14} />} Commit &amp; push</Button>
+          </div>
+        </div>
+      ) : gh ? (
+        <div className="space-y-3 p-1">
+          <p className="text-[13px] text-fg-2">Create a repository as <b>@{gh.login}</b> and push this project to it.</p>
+          <Field label="Repository name"><input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} placeholder="my-project" autoFocus /></Field>
+          <Toggle on={priv} onChange={setPriv} label="Private repository" />
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={close}>Cancel</Button>
+            <Button variant="primary" disabled={busy || !name.trim()} onClick={createAndPush}>{busy ? <Spinner /> : <Github size={14} />} Create &amp; push</Button>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-3 p-1">
+          <p className="text-[13px] text-fg-2">
+            <button className="text-accent hover:underline" onClick={() => useStore.getState().setModal({ kind: 'settings', tab: 'github' })}>Connect GitHub</button> and Cruz-Vibe will create the repository and push for you — or paste an existing remote address:
+          </p>
+          <Field label="Remote URL"><input className={inputCls} value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://github.com/you/repo.git" /></Field>
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={close}>Cancel</Button>
+            <Button variant="primary" disabled={busy || !url.trim()} onClick={addRemoteAndPush}>{busy ? <Spinner /> : <Upload size={14} />} Add remote &amp; push</Button>
+          </div>
+        </div>
+      )}
+    </Modal>
   );
 }

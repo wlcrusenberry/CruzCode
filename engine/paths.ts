@@ -4,7 +4,7 @@ import path from 'node:path';
 
 const isSea = () => !!(process as any).getBuiltinModule?.('node:sea')?.isSea?.();
 
-/** Repo root in development; Contents/Resources in Cruz.app (the engine runs from Contents/MacOS). */
+/** Repo root in development; Contents/Resources in Cruz-Vibe.app (the engine runs from Contents/MacOS). */
 export function resourceDir(): string {
   if (process.env.CRUZ_RESOURCES) return process.env.CRUZ_RESOURCES;
   if (isSea()) return path.resolve(path.dirname(process.execPath), '..', 'Resources');

@@ -118,7 +118,7 @@ function closeBrackets(s: string): string {
 
 // ---------- tool names ----------
 
-/** Names other agents and model trainers use for Cruz's tools. */
+/** Names other agents and model trainers use for Cruz-Vibe's tools. */
 const NAME_ALIASES: Record<string, string> = {
   readfile: 'Read', read_file: 'Read', open_file: 'Read', view_file: 'Read', view: 'Read', cat: 'Read', get_file: 'Read', file_read: 'Read', readfiles: 'Read',
   writefile: 'Write', write_file: 'Write', create_file: 'Write', save_file: 'Write', file_write: 'Write', createfile: 'Write', write_to_file: 'Write',
@@ -197,7 +197,7 @@ export function stripLinePrefixes(s: string): string {
 export type Repaired = { name: string; input: any; notes: string[] } | { error: string; kind: string };
 
 /**
- * Turn what a model sent into a call Cruz can run, or a precise error. Never guesses between two real options.
+ * Turn what a model sent into a call Cruz-Vibe can run, or a precise error. Never guesses between two real options.
  * `available` are the tools offered this turn with their JSON schemas.
  */
 export function repairCall(call: ToolCall, available: { name: string; parameters: any }[]): Repaired {

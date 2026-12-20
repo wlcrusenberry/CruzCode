@@ -1,4 +1,4 @@
-// Skills Cruz can recommend. Each one is a complete skill (installed as one of yours when you accept it) plus the
+// Skills Cruz-Vibe can recommend. Each one is a complete skill (installed as one of yours when you accept it) plus the
 // signals in your requests that make it relevant. Matching happens on this computer; nothing is sent anywhere.
 
 export type CatalogSkill = {

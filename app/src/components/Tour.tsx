@@ -18,8 +18,8 @@ const visible = (e: Element | null) => {
 
 export const TOUR_STEPS: Step[] = [
   {
-    title: 'Welcome to Cruz',
-    body: 'Cruz is an AI chat and coding app that runs on your own models: Ollama, a Tiiny Pocket or any compatible server. Nothing you type leaves your machines. This short tour shows you around; you can replay it any time from Help.',
+    title: 'Welcome to Cruz-Vibe',
+    body: 'Cruz-Vibe is an AI chat and coding app that runs on your own models: Ollama, a Tiiny Pocket or any compatible server. Nothing you type leaves your machines. This short tour shows you around; you can replay it any time from Help.',
   },
   {
     title: 'Connect your model',
@@ -51,7 +51,7 @@ export const TOUR_STEPS: Step[] = [
   { title: 'Find anything', body: 'Search every conversation (⌘K).', target: byText('button', /^Search/) },
   {
     title: 'Settings and Help',
-    body: 'Skills (add your own, from GitHub, or the ones Cruz recommends), GitHub, appearance, team mode and more. The Help tab has this tour and tips.',
+    body: 'Skills (add your own, from GitHub, or the ones Cruz-Vibe recommends), GitHub, appearance, team mode and more. The Help tab has this tour and tips.',
     target: () => document.querySelector('[data-tour="settings"]'),
   },
   { title: 'You’re all set', body: 'That’s the tour. Replay it any time from Settings → Help, or Help → Take the Tour in the menu bar.' },
@@ -117,7 +117,7 @@ export function Tour() {
     else pos = { left: Math.min(innerWidth - W - 12, rect.right + pad + 12), top: Math.max(12, Math.min(innerHeight - 220, rect.top)) };
   }
   return (
-    <div className="fixed inset-0 z-[200]" role="dialog" aria-modal="true" aria-label="Cruz tour">
+    <div className="fixed inset-0 z-[200]" role="dialog" aria-modal="true" aria-label="Cruz-Vibe tour">
       {rect ? (
         <div
           className="pointer-events-none fixed rounded-xl ring-2 ring-accent transition-all duration-200"

@@ -94,7 +94,7 @@ export function Composer({ conv, editing, onCancelEdit, onEditLast, autoFocus, p
   };
 
   const chooseFolder = async () => {
-    const r = await api<{ path: string | null }>('/api/pick-folder', { prompt: 'Choose the project folder Cruz should work in' });
+    const r = await api<{ path: string | null }>('/api/pick-folder', { prompt: 'Choose the project folder Cruz-Vibe should work in' });
     if (r.path) await setOpt({ folder: r.path, mode: 'project' });
   };
 
@@ -187,7 +187,7 @@ export function Composer({ conv, editing, onCancelEdit, onEditLast, autoFocus, p
           <button
             onClick={() => (folder ? setOpt({ mode: 'project' }) : enterCode(conv ?? null))}
             className={clsx('flex items-center gap-1 rounded-md px-2 py-1', mode === 'project' ? 'bg-hover text-fg' : 'text-muted hover:text-fg')}
-            title="Project mode: Cruz reads, writes and runs code in a folder"
+            title="Project mode: Cruz-Vibe reads, writes and runs code in a folder"
           >
             <Code2 size={13} /> <span className="@max-[540px]:hidden">Code</span>
           </button>

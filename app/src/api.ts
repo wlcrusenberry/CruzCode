@@ -1,4 +1,4 @@
-// Talking to the Cruz engine: a token-protected HTTP API on 127.0.0.1 plus one event stream.
+// Talking to the Cruz-Vibe engine: a token-protected HTTP API on 127.0.0.1 plus one event stream.
 
 const TOKEN_KEY = 'cruz.token';
 

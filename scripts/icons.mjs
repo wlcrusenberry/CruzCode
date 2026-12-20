@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Draws the Cruz icon (the same mark as app/public/cruz.svg: an orange "C" and dot on a dark rounded square)
+// Draws the Cruz-Vibe icon (the same mark as app/public/cruz.svg: an orange "C" and dot on a dark rounded square)
 // into src-tauri/icons, at every size the bundler wants, plus icon.icns. Pure JS + macOS sips/iconutil.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -82,7 +82,7 @@ const sized = (s, name) => run('sips', ['-z', String(s), String(s), master, '--o
 sized(32, '32x32.png');
 sized(128, '128x128.png');
 sized(256, '128x128@2x.png');
-const set = path.join(ROOT, 'dist', '.icon', 'Cruz.iconset');
+const set = path.join(ROOT, 'dist', '.icon', 'Cruz-Vibe.iconset');
 fs.rmSync(set, { recursive: true, force: true });
 fs.mkdirSync(set, { recursive: true });
 for (const s of [16, 32, 128, 256, 512]) {

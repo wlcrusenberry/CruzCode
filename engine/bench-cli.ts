@@ -3,7 +3,7 @@ import { loadConfig, activeProfile } from './config.ts';
 import type { Config, Profile } from './config.ts';
 import { runBench, listTasks, listReports, loadReport, formatReport, compareReports } from './bench.ts';
 
-export const BENCH_HELP = `cruz bench: measure how well a model does real coding tasks with Cruz
+export const BENCH_HELP = `cruz bench: measure how well a model does real coding tasks with Cruz-Vibe
 
   cruz bench [options]            run every task with the current connection's model
   cruz bench --list               past reports
@@ -19,7 +19,7 @@ Options:
       --repeat <n>        run each task n times (models vary; 3 gives steadier numbers)
       --timeout <sec>     per task (default 600)
       --label <text>      a note saved with the report
-      --assist <on|off>   Cruz's help for smaller models (default on)
+      --assist <on|off>   Cruz-Vibe's help for smaller models (default on)
       --planner <model>   a stronger model on the same server writes a plan first
       --no-record         don't let these results teach Auto routing
       --keep              keep each task's folder for inspection

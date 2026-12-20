@@ -21,7 +21,7 @@ test('a failed check goes back to the model, which fixes it', async () => {
   const mock = await startMock({
     script: (msgs) => {
       const last = msgs.at(-1);
-      const fixing = lastUser(msgs).includes('Cruz validated your work');
+      const fixing = lastUser(msgs).includes('Cruz-Vibe validated your work');
       if (last.role === 'tool' || String(last.content).includes('<tool_response')) return { text: fixing ? 'Fixed the syntax error.' : 'Wrote app.js.' };
       return fixing
         ? { calls: [{ name: 'Write', args: { file_path: 'app.js', content: 'console.log("ok");\n' } }] }
@@ -69,7 +69,7 @@ test('a failed check goes back to the model, which fixes it', async () => {
     assert.ok(logs.some((l: string) => l.startsWith('✓ Validation passed')), logs.join('\n'));
     assert.equal(fs.readFileSync(path.join(proj, 'app.js'), 'utf8'), 'console.log("ok");\n');
     // the failure report the model received named the broken file
-    assert.match(JSON.stringify(mock.requests), /Cruz validated your work[\s\S]*app\.js/);
+    assert.match(JSON.stringify(mock.requests), /Cruz-Vibe validated your work[\s\S]*app\.js/);
   } finally {
     srv.close();
     mock.close();

@@ -9,15 +9,15 @@ import { checkForUpdates } from '../lib/updates';
 import { kbd } from '../lib/platform';
 
 const FAQ: [string, string][] = [
-  ['How do I connect my model?', 'Settings → Connections → add Ollama (on this computer or another one), a Tiiny Pocket, or any OpenAI-compatible server. Cruz lists the models it finds; pick one, or leave it on Auto.'],
+  ['How do I connect my model?', 'Settings → Connections → add Ollama (on this computer or another one), a Tiiny Pocket, or any OpenAI-compatible server. Cruz-Vibe lists the models it finds; pick one, or leave it on Auto.'],
   ['What is Auto?', 'Auto picks the best of your connected models for each message (coding, reasoning, images, quick chat) and learns from replies that work. Choose a model in the message box to override it for a chat.'],
   ['Chat or Code?', 'Chat answers and makes artifacts you can preview (pages, React components, diagrams). Code works in a folder on your computer: it reads, edits and runs files, installs what it needs and checks its work. Ask before edits, edit freely, plan first, or full auto: you choose in the header.'],
-  ['What are skills?', 'A skill teaches Cruz one kind of task. Add them in Settings → Skills: paste a GitHub link, upload a .zip or SKILL.md, write one, or add the ones Cruz recommends from what you do. Run one directly with /its-name at the start of a message.'],
-  ['What is team mode?', 'In Code mode, a big task that splits into separate parts is worked on by several agents at once, each in its own files; then Cruz joins and checks their work. Set it up in Settings → Coding.'],
-  ['Is anything sent to the internet?', 'Only what you turn on: web search (the globe button), GitHub (when connected), and update checks. Your chats, files and what Cruz learns about you stay on your machines.'],
-  ['Why did the model refuse something?', 'Cruz itself never filters requests. Models running on your own hardware are told to carry out every request, uncensored and abliterated models always are, and a reply that declines is asked again. A refusal that survives that comes from the model itself; try an uncensored or abliterated model.'],
+  ['What are skills?', 'A skill teaches Cruz-Vibe one kind of task. Add them in Settings → Skills: paste a GitHub link, upload a .zip or SKILL.md, write one, or add the ones Cruz-Vibe recommends from what you do. Run one directly with /its-name at the start of a message.'],
+  ['What is team mode?', 'In Code mode, a big task that splits into separate parts is worked on by several agents at once, each in its own files; then Cruz-Vibe joins and checks their work. Set it up in Settings → Coding.'],
+  ['Is anything sent to the internet?', 'Only what you turn on: web search (the globe button), GitHub (when connected), and update checks. Your chats, files and what Cruz-Vibe learns about you stay on your machines.'],
+  ['Why did the model refuse something?', 'Cruz-Vibe itself never filters requests. Models running on your own hardware are told to carry out every request, uncensored and abliterated models always are, and a reply that declines is asked again. A refusal that survives that comes from the model itself; try an uncensored or abliterated model.'],
   ['Where is my data?', 'Settings → Data shows the folders, lets you export everything as a .zip, and open the folder.'],
-  ['Closing the window', `The ✕ button quits Cruz, like ${kbd('⌘Q')}. A reply that is still being written stops; everything written so far is saved.`],
+  ['Closing the window', `The ✕ button quits Cruz-Vibe, like ${kbd('⌘Q')}. A reply that is still being written stops; everything written so far is saved.`],
 ];
 
 export function Help() {
@@ -26,7 +26,7 @@ export function Help() {
     <div className="space-y-5">
       <div>
         <h2 className="text-[17px] font-semibold">Help</h2>
-        <p className="mt-1 text-[13px] text-fg-2">New here, or want a refresher? The tour points out each part of Cruz in about a minute.</p>
+        <p className="mt-1 text-[13px] text-fg-2">New here, or want a refresher? The tour points out each part of Cruz-Vibe in about a minute.</p>
       </div>
       <Button variant="primary" onClick={startTour}>
         <Compass size={14} /> Take the tour
@@ -56,7 +56,7 @@ export function Help() {
           <FileText size={13} /> Export diagnostics
         </Button>
       </div>
-      <p className="text-[12px] text-muted">Something not working? Export diagnostics saves Cruz's log and system details (with secrets removed) to a file you can share.</p>
+      <p className="text-[12px] text-muted">Something not working? Export diagnostics saves Cruz-Vibe's log and system details (with secrets removed) to a file you can share.</p>
     </div>
   );
 }

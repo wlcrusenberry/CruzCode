@@ -308,7 +308,7 @@ function DeleteRepo({ repo, onClose, onDeleted, onArchive }: { repo: Repo; onClo
       <div className="flex gap-3 rounded-xl border border-err/40 bg-err/10 p-3 text-[13px]">
         <AlertTriangle size={18} className="mt-0.5 shrink-0 text-err" />
         <div>
-          This permanently deletes <b>{repo.fullName}</b> on GitHub: its code, branches, issues, pull requests, releases and wiki. Cruz can't undo it. (GitHub may let the owner restore a deleted repository for a short time from their GitHub settings.)
+          This permanently deletes <b>{repo.fullName}</b> on GitHub: its code, branches, issues, pull requests, releases and wiki. Cruz-Vibe can't undo it. (GitHub may let the owner restore a deleted repository for a short time from their GitHub settings.)
         </div>
       </div>
       {!repo.archived && (
