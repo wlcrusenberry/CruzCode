@@ -75,7 +75,7 @@ gh auth login --hostname github.com --git-protocol https --web`;
   }
   const head = `#!/bin/bash
 clear
-export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 `;
   if (tool === 'git')
     return {
