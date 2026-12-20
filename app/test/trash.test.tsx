@@ -78,3 +78,35 @@ describe('Recently Deleted', () => {
     expect(erasedIn(now + 6.5 * DAY, now)).toBe('Erased in 7 days');
   });
 });
+
+describe('Files the AI deletes in Code mode', () => {
+  it('the reply says what was kept, with Restore', async () => {
+    const { Message } = await import('../src/components/Message');
+    const c: any = {
+      id: 'c1', title: 't', mode: 'project', folder: '/p', current: 'a1', createdAt: 1, updatedAt: 1,
+      nodes: {
+        u1: { id: 'u1', parent: null, role: 'user', content: 'clean up', createdAt: 1 },
+        a1: { id: 'a1', parent: 'u1', role: 'assistant', content: 'Cleaned up.', createdAt: 2, blocks: [{ t: 'text', text: 'Cleaned up.' }, { t: 'kept', id: 'tkept123', label: 'src/', count: 3 }] },
+      },
+    };
+    replies['/api/trash/restore'] = { ok: true, kind: 'ai-files', label: '3 files' };
+    render(<Message node={c.nodes.a1} conv={c} isLast versionOf={() => ({ version: 1, versions: 1 })} />);
+    expect(screen.getByText(/The AI deleted 3 files\. Cruz-Vibe kept them in Recently Deleted for 7 days\./)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+    await tick();
+    expect(calls.find((x) => x.path === '/api/trash/restore')?.body).toEqual({ id: 'tkept123' });
+    expect(screen.getByText('Restored')).toBeTruthy();
+  });
+
+  it('a toast with Undo appears when it happens', async () => {
+    const { handleEvent } = await import('../src/store');
+    useStore.setState({ toasts: [] });
+    act(() => handleEvent({ type: 'ai_deleted', conv: 'c1', id: 'tnotes99', label: 'notes.txt', count: 1 }));
+    const t = useStore.getState().toasts.at(-1)!;
+    expect(t.text).toBe('The AI deleted notes.txt. Kept in Recently Deleted for 7 days.');
+    replies['/api/trash/restore'] = { ok: true, label: 'notes.txt' };
+    t.action!.run();
+    await tick();
+    expect(calls.find((x) => x.path === '/api/trash/restore')?.body).toEqual({ id: 'tnotes99' });
+  });
+});

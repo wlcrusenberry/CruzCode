@@ -10,7 +10,7 @@ const DAY = 86_400_000;
 /** How long deleted things are kept (tests shorten it with CRUZ_TRASH_HOLD_MS). */
 export const holdMs = () => Number(process.env.CRUZ_TRASH_HOLD_MS) || HOLD_DAYS * DAY;
 
-export type TrashKind = 'conversation' | 'project' | 'knowledge' | 'skill' | 'background' | 'files' | 'branch' | 'connection';
+export type TrashKind = 'conversation' | 'project' | 'knowledge' | 'skill' | 'background' | 'files' | 'ai-files' | 'branch' | 'connection';
 /** `ifHash`: a snapshot (Git discard) may go back over the file in place only while it is still exactly as the discard left it. */
 export type TrashFile = { orig: string; key: string; dir: boolean; ifHash?: string };
 export type TrashItem = { id: string; kind: TrashKind; label: string; detail?: string; deletedAt: number; purgeAt: number; files: TrashFile[]; size: number; meta?: any };
@@ -99,26 +99,29 @@ export const updateTrash = (item: TrashItem) => writeItem(item);
 /**
  * Hold something for 7 days. `move`: paths taken away now (they disappear from where they were).
  * `copy`: paths snapshotted before something else changes them in place (a Git discard); call sealTrash after.
+ * A `{ from, orig }` move takes `from` (a saved copy) and records `orig` as where it goes back to.
  */
-export function putInTrash(kind: TrashKind, label: string, o: { move?: string[]; copy?: string[]; meta?: any; detail?: string } = {}): TrashItem {
+export function putInTrash(kind: TrashKind, label: string, o: { move?: (string | { from: string; orig: string })[]; copy?: string[]; meta?: any; detail?: string } = {}): TrashItem {
   const now = Date.now();
   const item: TrashItem = { id: newTrashId(), kind, label: label.trim().slice(0, 200) || 'Untitled', detail: o.detail, deletedAt: now, purgeAt: now + holdMs(), files: [], size: 0, meta: o.meta };
   const payload = path.join(itemDir(item.id), 'payload');
   fs.mkdirSync(payload, { recursive: true });
   writeItem(item); // first, so nothing taken is ever left without a record
-  const take = (p: string, how: 'move' | 'copy') => {
+  const take = (src: string | { from: string; orig: string }, how: 'move' | 'copy') => {
+    const p = typeof src === 'string' ? src : src.from;
+    const orig = typeof src === 'string' ? src : src.orig;
     let st: fs.Stats;
     try {
       st = fs.lstatSync(p);
     } catch {
       return; // already gone: nothing to hold
     }
-    const key = `${item.files.length}-${path.basename(p)}`.slice(0, 120);
+    const key = `${item.files.length}-${path.basename(orig)}`.slice(0, 120);
     const to = path.join(payload, key);
     item.size += sizeOf(p);
     if (how === 'move') move(p, to);
     else fs.cpSync(p, to, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
-    item.files.push({ orig: p, key, dir: st.isDirectory() });
+    item.files.push({ orig, key, dir: st.isDirectory() });
     writeItem(item);
   };
   for (const p of o.copy ?? []) take(p, 'copy');

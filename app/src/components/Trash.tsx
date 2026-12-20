@@ -1,6 +1,6 @@
 // Recently Deleted: everything deleted in the last 7 days, with Restore and Delete now. The engine erases items after 7 days.
 import { useEffect, useState } from 'react';
-import { MessageSquare, Code2, FolderKanban, FileText, Sparkles, Image, FileCode2, GitBranch, Plug, RotateCcw, Trash2 } from 'lucide-react';
+import { MessageSquare, Code2, FolderKanban, FileText, Sparkles, Image, FileCode2, GitBranch, Plug, RotateCcw, Trash2, Bot } from 'lucide-react';
 import { useStore } from '../store';
 import { api } from '../api';
 import { Button, Spinner } from './ui';
@@ -15,6 +15,7 @@ const KINDS: Record<string, { noun: string; icon: any }> = {
   skill: { noun: 'Skill', icon: Sparkles },
   background: { noun: 'Background picture', icon: Image },
   files: { noun: 'Discarded changes', icon: FileCode2 },
+  'ai-files': { noun: 'Deleted by the AI', icon: Bot },
   branch: { noun: 'Git branch', icon: GitBranch },
   connection: { noun: 'Connection', icon: Plug },
 };

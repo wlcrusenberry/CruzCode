@@ -14,6 +14,8 @@ export type Block =
   | { t: 'log'; text: string }
   /** Auto picked the model for this task. */
   | { t: 'route'; text: string }
+  /** Files the AI deleted this turn, kept in Recently Deleted (trash item id). */
+  | { t: 'kept'; id: string; label: string; count: number }
   | { t: 'error'; text: string }
   | { t: 'ask'; id: string; req: AskReq; answer?: string }
   /** Team mode: the agents working on parts of the task at the same time. */

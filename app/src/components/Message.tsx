@@ -2,11 +2,12 @@
 // cards, diffs, to-dos, permission questions), with copy / edit / regenerate and ‹ 1/2 › version switching.
 import { memo, useMemo, useState } from 'react';
 import clsx from 'clsx';
-import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, Pencil, RefreshCw, Brain, Terminal, FileText, FilePen, Search, Globe, ListTodo, Bot, AlertTriangle, FolderTree, Wrench, ShieldQuestion, Code2, FileCode2, Image as ImageIcon, Boxes, Network, Paperclip, CircleStop, Info, Sparkles, ShieldCheck, ShieldAlert, Users, Loader2, X, Circle, TerminalSquare } from 'lucide-react';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, Pencil, RefreshCw, Brain, Terminal, FileText, FilePen, Search, Globe, ListTodo, Bot, AlertTriangle, FolderTree, Wrench, ShieldQuestion, Code2, FileCode2, Image as ImageIcon, Boxes, Network, Paperclip, CircleStop, Info, Sparkles, ShieldCheck, ShieldAlert, Users, Loader2, X, Circle, TerminalSquare, Trash2 } from 'lucide-react';
 import { Markdown } from './Markdown';
 import { Button, copyText, Spinner, fmtBytes } from './ui';
 import { api, attachmentUrl } from '../api';
 import { useStore, siblings } from '../store';
+import { restoreItem } from '../lib/trash';
 import type { Block, Conversation, Node } from '../types';
 import { parseSegments } from '../lib/artifacts';
 import type { Artifact } from '../lib/artifacts';
@@ -168,6 +169,8 @@ function AssistantMessage({ node, conv, live, isLast, versionOf }: { node: Node;
                   <Markdown text={b.text} />
                 </div>
               );
+            case 'kept':
+              return <KeptNote key={i} id={b.id} label={b.label} count={b.count} />;
             case 'route':
               return (
                 <div key={i} className="flex w-fit items-center gap-1.5 rounded-full border border-line bg-bg-2 px-2.5 py-1 text-[12px] text-fg-2" title="Auto picked this model for the task">
@@ -456,6 +459,37 @@ function DoInCode({ conv }: { conv: Conversation }) {
       >
         {busy ? <Spinner /> : <Code2 size={14} />} Do it in Code mode
       </Button>
+    </div>
+  );
+}
+
+/** Under a Code-mode reply: files the AI deleted this turn, kept in Recently Deleted, with Restore. */
+function KeptNote({ id, label, count }: { id: string; label: string; count: number }) {
+  const [state, setState] = useState<'idle' | 'busy' | 'done'>('idle');
+  return (
+    <div className="flex w-fit max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-line bg-bg-2 px-3 py-2 text-[12.5px] text-fg-2">
+      <Trash2 size={13} className="shrink-0 text-muted" />
+      <span>
+        The AI deleted {count === 1 ? <b className="font-medium">{label}</b> : `${count} files`}. Cruz-Vibe kept {count === 1 ? 'it' : 'them'} in Recently Deleted for 7 days.
+      </span>
+      {state === 'done' ? (
+        <span className="text-ok">Restored</span>
+      ) : (
+        <button
+          disabled={state === 'busy'}
+          className="text-accent hover:underline disabled:opacity-60"
+          onClick={async () => {
+            setState('busy');
+            const r = await restoreItem(id);
+            setState(r ? 'done' : 'idle');
+          }}
+        >
+          {state === 'busy' ? 'Restoring…' : 'Restore'}
+        </button>
+      )}
+      <button className="text-muted hover:text-fg hover:underline" onClick={() => useStore.getState().setView({ kind: 'trash' })}>
+        Recently Deleted
+      </button>
     </div>
   );
 }

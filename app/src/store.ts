@@ -192,6 +192,19 @@ export function handleEvent(e: any) {
         return l;
       });
       break;
+    case 'ai_deleted': {
+      // Code mode: the AI deleted files this turn; they're held in Recently Deleted for 7 days
+      const what = e.count === 1 ? `deleted ${e.label}` : `deleted ${e.count} files`;
+      st.toast(`The AI ${what}. Kept in Recently Deleted for 7 days.`, 'info', {
+        label: 'Undo',
+        run: () =>
+          void api<{ label: string; note?: string }>('/api/trash/restore', { id: e.id }).then(
+            (r) => useStore.getState().toast(`Restored ${r.label}.${r.note ? ` ${r.note}` : ''}`, 'ok'),
+            (x) => useStore.getState().toast(x.message, 'err'),
+          ),
+      });
+      break;
+    }
     case 'skill_suggestion':
       st.toast(`Cruz-Vibe has a skill suggestion for you: ${e.title}`, 'info', { label: 'See it', run: () => useStore.getState().setModal({ kind: 'settings', tab: 'skills' }) });
       break;

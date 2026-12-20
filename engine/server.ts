@@ -52,6 +52,7 @@ import { adoptLoginPath, openWith, zipFolder, IS_MAC } from './platform.ts';
 import { vaultName, vaultGet, vaultSet, vaultDelete, VAULT_REF } from './vault.ts';
 import { HOLD_DAYS, listTrash, restoreFromTrash, purgeTrash, emptyTrash, putInTrash, updateTrash, onTrash, startTrashSweeper, trashItemDir } from './trash.ts';
 import type { TrashItem } from './trash.ts';
+import { beforeTurn, afterTurn, needsFirstCopy, sweepGuards } from './guard.ts';
 import { routeStats, recordOutcome, resetRouteStats } from './routestats.ts';
 import { knowledgeTool, needsSearch, embedKnowledge, embeddingModel } from './knowledge.ts';
 import { startLog, log, tailLog, logFile, redact } from './log.ts';
@@ -886,6 +887,13 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     const limit = Math.max(1, Number((globalCfg() as any).parallelPerServer) || (prof?.type === 'tiiny' ? 1 : 2));
     log('info', `turn start · conv ${c.id} · ${c.mode} · ${provider.model}${routed ? ` (auto: ${routed.reason})` : ''}`);
     let retry = false;
+    // Code mode: files the AI deletes this turn go to Recently Deleted (see guard.ts). Never the home folder chat runs in.
+    const watchRoot = c.mode === 'project' && c.folder && path.resolve(c.folder) !== path.resolve(os.homedir()) && fs.existsSync(c.folder) ? c.folder : null;
+    let guarded: string | null = null;
+    const announceKept = (t: TrashItem) => {
+      log('info', `kept ${t.meta?.count ?? 1} file(s) deleted in ${t.meta?.root} (${t.meta?.by}) in Recently Deleted`);
+      broadcast({ type: 'ai_deleted', conv: c.id, id: t.id, label: t.label, count: t.meta?.count ?? 1 });
+    };
     void turnContext.run(run, async () => {
       try {
         release = await acquireSlot(prof?.url ?? profName, limit, run.abort.signal, () => {
@@ -893,6 +901,20 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           broadcast({ type: 'status', conv: c.id, node: asst.id, text: run.status });
         });
         if (run.stopped) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+        if (watchRoot) {
+          try {
+            if (needsFirstCopy(watchRoot)) {
+              run.status = 'Making a safety copy of the project…';
+              broadcast({ type: 'status', conv: c.id, node: asst.id, text: run.status });
+            }
+            const g = await beforeTurn(watchRoot);
+            if (g.watching) guarded = watchRoot;
+            else log('warn', `${watchRoot} has too many files to keep a safety copy: deletions this turn can't be undone`);
+            if (g.recovered) announceKept(g.recovered);
+          } catch (e: any) {
+            log('warn', `safety copy of ${watchRoot}: ${e?.message ?? e}`);
+          }
+        }
         const history = store.historyOf(c, userNode.parent);
         agent.load(history.map((m) => ({ ...m })) as any);
         baseLen = agent.messages.length;
@@ -933,6 +955,17 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
         // always end the turn, even if saving fails: a stuck `active` would block every later message
         clearInterval(saver);
         delete asst.interrupted;
+        if (guarded) {
+          try {
+            const kept = await afterTurn(guarded);
+            if (kept) {
+              run.blocks.push({ t: 'kept', id: kept.id, label: kept.label, count: kept.meta?.count ?? 1 });
+              announceKept(kept);
+            }
+          } catch (e: any) {
+            log('warn', `checking ${guarded} for deleted files: ${e?.message ?? e}`);
+          }
+        }
         if (runs.get(c.id) === run) runs.delete(c.id);
         release();
         if (retry) {
@@ -1370,7 +1403,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
         case 'POST /api/trash/restore': {
           const b = await readBody(req);
           const r = await restoreFromTrash(String(b.id ?? ''));
-          if (r.item.kind === 'files' && r.item.meta?.root) broadcast({ type: 'fs_changed', root: r.item.meta.root });
+          if ((r.item.kind === 'files' || r.item.kind === 'ai-files') && r.item.meta?.root) broadcast({ type: 'fs_changed', root: r.item.meta.root });
           if (r.item.kind === 'skill') for (const [id, a] of agents) if (!runs.has(id)) a.key = '';
           pushState();
           log('info', `restored ${r.item.kind} “${r.item.label}” from Recently Deleted`);
@@ -2013,6 +2046,13 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
   server.on('error', (e) => console.error(`[cruz] server: ${e.message}`));
   // erase what has been in Recently Deleted for 7 days: now, then hourly
   startTrashSweeper((n) => log('info', `erased ${n} item${n === 1 ? '' : 's'} held 7 days in Recently Deleted`));
+  const guardSweep = () => {
+    try {
+      sweepGuards();
+    } catch {}
+  };
+  guardSweep();
+  setInterval(guardSweep, 6 * 3_600_000).unref?.();
   port = (server.address() as any).port;
   await devices.restart();
   const url = `http://127.0.0.1:${port}/?token=${token}`;
