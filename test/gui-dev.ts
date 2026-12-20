@@ -20,6 +20,7 @@ const mock = await startMock({
 });
 process.env.CRUZ_HOME = home;
 process.env.CRUZ_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'cruz-gui-data-'));
+process.env.CRUZ_PROJECTS_DIR ??= fs.mkdtempSync(path.join(os.tmpdir(), 'cruz-gui-projects-')); // never the real ~/Cruz Projects
 process.env.CRUZ_BASE_URL = mock.url;
 process.env.CRUZ_TYPE = 'tiiny';
 process.env.CRUZ_GUI_PORT ??= '47321';

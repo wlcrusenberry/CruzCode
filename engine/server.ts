@@ -726,6 +726,21 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
   // one turn at a time per conversation: `starting` closes the gap between the check and runs.set() while
   // startTurn awaits. Other conversations run alongside.
   const starting = new Set<string>();
+  /** A new, empty folder in ~/Cruz Projects named after `name` ("My app", then "My app-2", …). */
+  const makeProjectFolder = (name: string): string => {
+    const safe = String(name || 'project').replace(/[^\w .-]+/g, '-').replace(/^[.\s-]+/, '').trim().slice(0, 60) || 'project';
+    let root = path.join(store.PROJECTS_DIR, safe);
+    for (let i = 2; fs.existsSync(root); i++) root = path.join(store.PROJECTS_DIR, `${safe}-${i}`);
+    fs.mkdirSync(root, { recursive: true });
+    return root;
+  };
+  /** The user message the conversation's current branch ends with (or answers). */
+  const lastUserNode = (c: Conversation): Node | undefined => {
+    let n = c.current ? c.nodes[c.current] : undefined;
+    while (n && n.role !== 'user') n = n.parent ? c.nodes[n.parent] : undefined;
+    return n;
+  };
+
   const send = async (b: any): Promise<{ conv: string; node: string }> => {
     const key = b.conv ? String(b.conv) : `new:${Math.random()}`;
     if (runs.has(key) || starting.has(key)) throw Object.assign(new Error('Cruz is still answering in this chat. Stop it first, or wait.'), { code: 409 });
@@ -761,8 +776,9 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
 
     let userNode: Node;
     if (retryUser) {
-      // Auto's first pick turned out not to chat: answer the same message with the next model
+      // the same message again: Auto's first pick couldn't chat, or the chat just moved to Code mode
       userNode = retryUser;
+      if (b.fresh) userNode.sent = userContent(c, userNode.content, userNode.attachments ?? [], provider, agent.cwd);
     } else if (b.regenerate) {
       const a = c.nodes[String(b.regenerate)];
       // regenerating an Auto reply means it wasn't good enough: Auto learns from that
@@ -1152,7 +1168,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
         if (['commit', 'checkout', 'merge', 'pull', 'discard', 'stash-pop', 'init'].includes(gm[1])) broadcast({ type: 'fs_changed', root });
         return json(res, 200, out);
       }
-      const m = p.match(/^\/api\/(conversations|projects)\/([\w-]+)(?:\/(\w+))?(?:\/([\w-]+))?$/);
+      const m = p.match(/^\/api\/(conversations|projects)\/([\w-]+)(?:\/([\w-]+))?(?:\/([\w-]+))?$/);
       if (m) return await entityRoute(req, res, m[1], m[2], m[3], m[4]);
       const route = `${req.method} ${p}`;
       switch (route) {
@@ -1431,6 +1447,10 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           fs.mkdirSync(path.dirname(dest), { recursive: true });
           fs.writeFileSync(dest, b.base64 !== undefined ? Buffer.from(String(b.base64), 'base64') : String(b.text ?? ''));
           return json(res, 200, { path: dest });
+        }
+        case 'POST /api/project-folder': {
+          const b = await readBody(req).catch(() => ({}));
+          return json(res, 200, { folder: makeProjectFolder(String(b.name ?? 'project')) });
         }
         case 'POST /api/write-project': {
           // a "project" artifact becomes a real folder (~/Cruz Projects/<name>, or one the user picked)
@@ -1813,6 +1833,21 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
         broadcast({ type: 'conv', conv: c });
         pushState();
         return json(res, 200, { conv: c, contextPct: contextPct(c) });
+      }
+      if (req.method === 'POST' && action === 'to-code') {
+        // Chat → Code mode in one step: a folder of its own if it has none, then (optionally) the last request again
+        const b = await readBody(req).catch(() => ({}));
+        if (runs.has(id) || starting.has(id)) return json(res, 409, { error: 'Cruz is still answering in this chat. Stop it first, or wait.' });
+        const created = !c.folder || !fs.existsSync(c.folder);
+        if (created) c.folder = makeProjectFolder(c.title && c.title !== 'New chat' ? c.title : 'project');
+        c.mode = 'project';
+        store.saveConversation(c, false);
+        broadcast({ type: 'conv', conv: c });
+        pushState();
+        log('info', `conv ${c.id} → Code mode in ${c.folder}${created ? ' (new folder)' : ''}`);
+        const last = b.rerun ? lastUserNode(c) : undefined;
+        const turn = last ? await send({ conv: c.id, retryOf: last.id, fresh: true }) : null;
+        return json(res, 200, { conv: store.getConversation(c.id) ?? c, folder: c.folder, created, turn });
       }
       if (req.method === 'POST' && action === 'delete') {
         if (runs.has(id)) return json(res, 409, { error: 'Stop it first' });

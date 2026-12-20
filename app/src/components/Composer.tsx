@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
 import { ArrowUp, Square, Paperclip, X, FileText, Globe, Code2, MessageSquare, Folder, ChevronDown, Check, Settings2, Eye, Wrench, Brain, Loader2, Sparkles, AlertTriangle } from 'lucide-react';
 import { api, fileToBase64, attachmentUrl } from '../api';
+import { enterCode } from '../lib/tocode';
 import { useStore, activeConn, stopConversation } from '../store';
 import type { Attachment, Conversation, ModelInfo } from '../types';
 import { fmtBytes, fmtCtx, Spinner } from './ui';
@@ -184,7 +185,7 @@ export function Composer({ conv, editing, onCancelEdit, onEditLast, autoFocus, p
             <MessageSquare size={13} /> <span className="@max-[540px]:hidden">Chat</span>
           </button>
           <button
-            onClick={() => (folder ? setOpt({ mode: 'project' }) : chooseFolder())}
+            onClick={() => (folder ? setOpt({ mode: 'project' }) : enterCode(conv ?? null))}
             className={clsx('flex items-center gap-1 rounded-md px-2 py-1', mode === 'project' ? 'bg-hover text-fg' : 'text-muted hover:text-fg')}
             title="Project mode: Cruz reads, writes and runs code in a folder"
           >

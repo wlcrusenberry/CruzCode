@@ -120,7 +120,7 @@ export function systemPromptFor(o: PromptInput): string {
   }
 
   const parts = [customCore(cfg) ?? CHAT_CORE, ...(directApplies(o.model, !!o.local, o.directMode) ? [DIRECT_MODE] : []), ARTIFACTS, VALIDATE_CHAT];
-  parts.push(`# Environment\nDate: ${new Date().toISOString().slice(0, 10)}\nThe user is on ${osName()}. Model: ${o.model}.${conv.webSearch ? '\nYou have WebSearch and WebFetch tools: use them for current events, facts you are unsure of, and documentation.' : '\nYou have no internet access in this chat.'}\nThis is a chat: you cannot run commands or touch the user's files here. For building and running a project on disk, the user can switch this chat to Project mode (Code button).`);
+  parts.push(`# Environment\nDate: ${new Date().toISOString().slice(0, 10)}\nThe user is on ${osName()}. Model: ${o.model}.${conv.webSearch ? '\nYou have WebSearch and WebFetch tools: use them for current events, facts you are unsure of, and documentation.' : '\nYou have no internet access in this chat.'}\nThis is a chat: you cannot run commands, install software or touch the user's files here. When a request needs that (installing, compiling, building an app, .exe or .dmg, running code or tests), give what you can here, then tell the user in one line to click **Do it in Code mode** below your reply: Cruz then switches this chat to Code mode in a project folder and does the request there.`);
   if (o.skills.length) parts.push(`# Skills\nThe user added these skills. When a request matches one, load it with the Skill tool first and follow its instructions:\n${o.skills.map((s) => `- ${s.name}: ${s.description}`).join('\n')}`);
   if (cfg.appendSystemPrompt) parts.push(cfg.appendSystemPrompt);
   parts.push(...extra);

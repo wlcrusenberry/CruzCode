@@ -403,3 +403,81 @@ test('Settings can open the Git and GitHub CLI installers; a paired phone cannot
     srv.close();
   }
 });
+
+test('a chat moves to Code mode in one step: its own folder, and the same request answered again with tools', async () => {
+  const mock = await startMock({ script: () => ({ text: 'Done.' }) });
+  const { startGuiServer } = await import('../engine/server.ts');
+  const out = process.stdout.write;
+  process.stdout.write = (() => true) as any;
+  const srv = await startGuiServer({});
+  process.stdout.write = out;
+  const base = `http://127.0.0.1:${srv.port}`;
+  const call = async (p: string, body?: any) => {
+    const r = await fetch(base + p, { method: body ? 'POST' : 'GET', headers: { 'x-cruz-token': 'test-token', 'x-cruz-client': '1', 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+    return { status: r.status, json: (await r.json()) as any };
+  };
+  const ac = new AbortController();
+  const ends = (n: number) =>
+    (async () => {
+      const r = await fetch(`${base}/events?token=test-token`, { signal: ac.signal });
+      const reader = r.body!.getReader();
+      let buf = '';
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) return;
+        buf += new TextDecoder().decode(value);
+        if ((buf.match(/"turn_end"/g) ?? []).length >= n) return;
+      }
+    })();
+  const within = (p: Promise<any>) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('no reply in 10 s')), 10000))]);
+  try {
+    await call('/api/config', { profiles: { Pocket: { type: 'tiiny', url: mock.url, model: 'qwen3-30b' } }, activeProfile: 'Pocket' });
+    const id = (await call('/api/conversations', { mode: 'chat', model: 'qwen3-30b', profile: 'Pocket' })).json.conv.id;
+    let ended = ends(1);
+    await new Promise((r) => setTimeout(r, 100));
+    await call('/api/send', { conv: id, text: 'Build my timer app into a DMG' });
+    await within(ended);
+    const toolNames = (q: any) => (q.tools ?? []).map((t: any) => t.function?.name);
+    assert.ok(!toolNames(mock.requests.at(-1)).includes('Bash'), 'chat mode cannot run commands');
+
+    ended = ends(1);
+    await new Promise((r) => setTimeout(r, 100));
+    const moved = await call(`/api/conversations/${id}/to-code`, { rerun: true });
+    assert.equal(moved.status, 200, JSON.stringify(moved.json));
+    assert.equal(moved.json.created, true);
+    assert.ok(moved.json.folder.startsWith(process.env.CRUZ_PROJECTS_DIR!), moved.json.folder);
+    assert.ok(fs.statSync(moved.json.folder).isDirectory());
+    await within(ended);
+
+    const c = (await call(`/api/conversations/${id}`)).json.conv;
+    assert.equal(c.mode, 'project');
+    assert.equal(c.folder, moved.json.folder);
+    const nodes = Object.values(c.nodes) as any[];
+    const users = nodes.filter((n) => n.role === 'user');
+    const replies = nodes.filter((n) => n.role === 'assistant');
+    assert.equal(users.length, 1, 'the request is not repeated');
+    assert.equal(replies.length, 2, 'the Code mode answer sits beside the chat answer');
+    assert.ok(replies.every((r) => r.parent === users[0].id));
+    assert.equal(c.current, replies.sort((a, b) => a.createdAt - b.createdAt)[1].id);
+    // the redo ran as the coding agent in that folder
+    const req = mock.requests.at(-1);
+    assert.ok(toolNames(req).includes('Bash') && toolNames(req).includes('Write'), 'Code mode can run commands and write files');
+    assert.match(JSON.stringify(req.messages[0]), new RegExp(path.basename(moved.json.folder)));
+
+    // moving again keeps the folder and asks nothing
+    const n = mock.requests.length;
+    const again = await call(`/api/conversations/${id}/to-code`, {});
+    assert.equal(again.json.created, false);
+    assert.equal(again.json.folder, moved.json.folder);
+    assert.equal(mock.requests.length, n);
+    // a new chat's Code button gets a fresh folder of its own
+    const f1 = (await call('/api/project-folder', { name: 'My app' })).json.folder;
+    const f2 = (await call('/api/project-folder', { name: 'My app' })).json.folder;
+    assert.notEqual(f1, f2);
+    assert.match(path.basename(f2), /^My app-\d+$/);
+  } finally {
+    ac.abort();
+    srv.close();
+    mock.close();
+  }
+});

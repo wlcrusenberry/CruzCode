@@ -1,5 +1,6 @@
 // The window: sidebar, the main view (chat, projects), the right panel, dialogs, and keyboard shortcuts.
 import { useEffect } from 'react';
+import { chatToCode } from './lib/tocode';
 import { PanelLeftOpen, WifiOff, Menu } from 'lucide-react';
 import { watchDevice } from './lib/device';
 import { useStore, branchPath, stopConversation } from './store';
@@ -156,7 +157,10 @@ function runCommand(cmd: string) {
       return;
     }
     case 'package':
-      return st.conv?.mode === 'project' ? st.setModal({ kind: 'package' }) : st.toast('Packaging works in Code mode: switch this chat to Code and choose the project folder.', 'info');
+      if (st.conv?.mode === 'project') return st.setModal({ kind: 'package' });
+      // packaging runs in Code mode: move this chat there first, then open Package
+      if (st.conv) return void chatToCode(st.conv.id, false).then((f) => f && useStore.getState().setModal({ kind: 'package' }));
+      return st.toast('Packaging works in Code mode: click Code under the message box first.', 'info');
   }
 }
 

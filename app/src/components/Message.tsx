@@ -2,7 +2,7 @@
 // cards, diffs, to-dos, permission questions), with copy / edit / regenerate and ‹ 1/2 › version switching.
 import { memo, useMemo, useState } from 'react';
 import clsx from 'clsx';
-import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, Pencil, RefreshCw, Brain, Terminal, FileText, FilePen, Search, Globe, ListTodo, Bot, AlertTriangle, FolderTree, Wrench, ShieldQuestion, Code2, FileCode2, Image as ImageIcon, Boxes, Network, Paperclip, CircleStop, Info, Sparkles, ShieldCheck, ShieldAlert, Users, Loader2, X, Circle } from 'lucide-react';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, Pencil, RefreshCw, Brain, Terminal, FileText, FilePen, Search, Globe, ListTodo, Bot, AlertTriangle, FolderTree, Wrench, ShieldQuestion, Code2, FileCode2, Image as ImageIcon, Boxes, Network, Paperclip, CircleStop, Info, Sparkles, ShieldCheck, ShieldAlert, Users, Loader2, X, Circle, TerminalSquare } from 'lucide-react';
 import { Markdown } from './Markdown';
 import { Button, copyText, Spinner, fmtBytes } from './ui';
 import { api, attachmentUrl } from '../api';
@@ -11,6 +11,7 @@ import type { Block, Conversation, Node } from '../types';
 import { parseSegments } from '../lib/artifacts';
 import type { Artifact } from '../lib/artifacts';
 import { kbd } from '../lib/platform';
+import { offersCode, chatToCode } from '../lib/tocode';
 
 type Props = { node: Node; conv: Conversation; live?: { blocks: Block[]; status: string | null } | null; isLast: boolean; onEdit?: (n: Node) => void; versionOf: (key: string) => { version: number; versions: number } };
 
@@ -225,6 +226,7 @@ function AssistantMessage({ node, conv, live, isLast, versionOf }: { node: Node;
             <CircleStop size={13} /> Stopped
           </div>
         )}
+        {!streaming && isLast && conv.mode === 'chat' && !node.error && offersCode(conv.nodes[node.parent ?? '']?.content ?? '', text) && <DoInCode conv={conv} />}
       </div>
       {!streaming && (
         <div className={clsx('mt-2 flex items-center gap-0.5 transition-opacity', isLast ? 'opacity-100' : 'opacity-0 group-hover/msg:opacity-100')}>
@@ -430,5 +432,30 @@ function ArtifactCard({ art, artKey, versionOf }: { art: Artifact; artKey: strin
         </span>
       </span>
     </button>
+  );
+}
+
+/** Under a chat reply whose request needs to run something: move the chat to Code mode and do it there. */
+function DoInCode({ conv }: { conv: Conversation }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="flex flex-wrap items-center gap-3 rounded-xl border border-accent/40 bg-accent-soft/30 px-4 py-3 text-[13px]" role="group" aria-label="Do it in Code mode">
+      <TerminalSquare size={16} className="shrink-0 text-accent" />
+      <div className="min-w-0 flex-1 text-fg-2">
+        Chat can't install, build or run anything. Code mode can: Cruz works in {conv.folder ? 'this chat\u2019s project folder' : 'a new project folder'} on your computer and carries out this request.
+      </div>
+      <Button
+        size="sm"
+        variant="primary"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          await chatToCode(conv.id, true);
+          setBusy(false);
+        }}
+      >
+        {busy ? <Spinner /> : <Code2 size={14} />} Do it in Code mode
+      </Button>
+    </div>
   );
 }
