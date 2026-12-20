@@ -5,6 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import JSZip from 'jszip';
 
+// deletes go to Recently Deleted: keep this test's trash out of the real data folder
+process.env.CRUZ_DATA ??= fs.mkdtempSync(path.join(os.tmpdir(), 'cruz-trash-data-'));
+
 process.env.CRUZ_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'cruz-skills-home-'));
 const S = await import('../engine/skillstore.ts');
 const { discoverSkills } = await import('../engine/tools/misc.ts');

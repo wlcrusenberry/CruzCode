@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { useStore } from '../store';
 import { api, openUrl } from '../api';
+import { deletedToast, HOLD_NOTE } from '../lib/trash';
 import { Button, Menu, Spinner, Toggle, inputCls } from './ui';
 import type { MenuItem } from './ui';
 import { kbd } from '../lib/platform';
@@ -269,7 +270,7 @@ export function GitPanel() {
                 count={changes.length}
                 actions={
                   <>
-                    <IconBtn title="Discard all changes" onClick={() => confirm('Discard ALL uncommitted changes, including new files? This cannot be undone.') && run('d', 'discard', { all: true }, 'Changes discarded')}><Undo2 size={13} /></IconBtn>
+                    <IconBtn title="Discard all changes" onClick={async () => { if (!confirm(`Discard ALL uncommitted changes, including new files? ${HOLD_NOTE}`)) return; const r = await run('d', 'discard', { all: true }); deletedToast('The discarded changes', r?.trashed, { after: refresh }); }}><Undo2 size={13} /></IconBtn>
                     <IconBtn title="Stage all" onClick={() => run('s', 'stage', { all: true })}><Plus size={13} /></IconBtn>
                   </>
                 }
@@ -283,7 +284,7 @@ export function GitPanel() {
                     onSelect={setSel}
                     actions={
                       <>
-                        <IconBtn title="Discard changes" onClick={() => confirm(`Discard changes to ${f.path}? This cannot be undone.`) && run('d', 'discard', { paths: [f.path] })}><Undo2 size={13} /></IconBtn>
+                        <IconBtn title="Discard changes" onClick={async () => { if (!confirm(`Discard changes to ${f.path}? ${HOLD_NOTE}`)) return; const r = await run('d', 'discard', { paths: [f.path] }); deletedToast(`Your changes to ${f.path}`, r?.trashed, { after: refresh }); }}><Undo2 size={13} /></IconBtn>
                         <IconBtn title="Stage" onClick={() => run('s', 'stage', { paths: [f.path] })}><Plus size={13} /></IconBtn>
                       </>
                     }
@@ -350,9 +351,10 @@ function BranchMenu({ st, call, run }: { st: Status; call: (a: string, b?: any) 
         icon: <Trash2 size={14} />,
         danger: true,
         onClick: async () => {
-          if (!confirm(`Delete branch ${b.name}?`)) return;
-          const r = await run('del', 'delete-branch', { branch: b.name }, `Deleted ${b.name}`);
-          if (!r && confirm(`${b.name} has commits that aren't merged. Delete it anyway? Those commits will be lost.`)) await run('del', 'delete-branch', { branch: b.name, force: true }, `Deleted ${b.name}`);
+          if (!confirm(`Delete branch ${b.name}? ${HOLD_NOTE}`)) return;
+          let r = await run('del', 'delete-branch', { branch: b.name });
+          if (!r && confirm(`${b.name} has commits that aren't merged. Delete it anyway? ${HOLD_NOTE}`)) r = await run('del', 'delete-branch', { branch: b.name, force: true });
+          deletedToast(`The branch ${b.name}`, r?.trashed);
         },
       })),
     ...(st.branch ? [{ label: `Rename ${st.branch}…`, onClick: () => { const n = prompt('New name:', st.branch); if (n && n !== st.branch) void run('rename', 'rename-branch', { from: st.branch, to: n.trim() }); } } as MenuItem] : []),

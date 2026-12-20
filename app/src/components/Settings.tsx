@@ -14,6 +14,7 @@ import { GitTools, type ToolsInfo } from './GitTools';
 import { Benchmark } from './Benchmark';
 import { useStore } from '../store';
 import { api, reveal, openUrl, token } from '../api';
+import { deletedToast, HOLD_NOTE } from '../lib/trash';
 import { Modal, Button, Field, inputCls, Toggle, Dot, Kbd, fmtBytes, fmtCtx, Spinner } from './ui';
 import { ModelBadges } from './Composer';
 import type { ModelInfo, Profile, ProfileType } from '../types';
@@ -204,9 +205,10 @@ function ProfileEditor({ name, existing, preset, onDone }: { name: string | null
     onDone();
   };
   const remove = async () => {
-    if (!name || !confirm(`Remove the connection “${label}”?`)) return;
-    await api('/api/config', { profiles: { [name]: null } });
+    if (!name || !confirm(`Remove the connection “${label}”? ${HOLD_NOTE}`)) return;
+    const r = await api('/api/config', { profiles: { [name]: null } });
     onDone();
+    deletedToast(`The connection “${label}”`, r.trashed?.[0]);
   };
 
   const chat = (models ?? []).filter((m) => m.type !== 'embedding' && m.chat !== false && m.id.toLowerCase().includes(q.toLowerCase()));
@@ -471,9 +473,10 @@ function Backgrounds() {
     }
   };
   const remove = async (id: string) => {
-    await api('/api/backgrounds/delete', { id }).catch((e) => useStore.getState().toast(e.message, 'err'));
+    const r = await api('/api/backgrounds/delete', { id }).catch((e) => useStore.getState().toast(e.message, 'err'));
     if (choice === `custom:${id}`) setChoice('default');
     await load();
+    if (r) deletedToast('The picture', r.trashed, { after: load });
   };
   const tile = (key: string, label: string, url: string | null, onRemove?: () => void) => (
     <div key={key} className="group relative">

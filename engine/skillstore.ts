@@ -6,6 +6,7 @@ import path from 'node:path';
 import { HOME } from './config.ts';
 import { skillsDir } from './paths.ts';
 import { readZip } from './docread.ts';
+import { putInTrash } from './trash.ts';
 
 export type SkillSource = 'built-in' | 'yours' | 'project';
 export type SkillEntry = { name: string; description: string; source: SkillSource; dir: string; file: string; enabled: boolean; files: number };
@@ -274,9 +275,10 @@ export function updateSkill(name: string, text: string): SkillEntry {
   return listSkills(null).find((x) => x.dir === s.dir)!;
 }
 
+/** Moves one of your skills to Recently Deleted (restorable for 7 days). */
 export function deleteSkill(name: string) {
   const s = own(name);
-  fs.rmSync(s.dir, { recursive: true, force: true });
+  return putInTrash('skill', s.name, { move: [s.dir] });
 }
 
 /** "/name rest of message" → the skill's instructions and the rest; null when the message starts with no skill. */

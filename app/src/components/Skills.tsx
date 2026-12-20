@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Upload, FolderOpen, Plus, Trash2, Pencil, Sparkles, Github, Download, Lightbulb, Repeat } from 'lucide-react';
 import { useStore } from '../store';
 import { api } from '../api';
+import { deletedToast, HOLD_NOTE } from '../lib/trash';
 import { Button, Field, inputCls, Toggle, Spinner, Modal } from './ui';
 
 type Skill = { name: string; description: string; source: 'built-in' | 'yours' | 'project'; enabled: boolean; files: number; dir: string };
@@ -120,14 +121,15 @@ export function Skills() {
       {editing && <SkillEditor initial={editing} readOnly={!!editing.name && skills?.find((s) => s.name === editing.name)?.source !== 'yours'} onClose={() => setEditing(null)} onSaved={load} />}
       {confirm && (
         <Modal title={`Remove “${confirm.name}”?`} onClose={() => setConfirm(null)}>
-          <p className="text-[13px] text-fg-2">This deletes the skill’s folder and its files from {confirm.dir}.</p>
+          <p className="text-[13px] text-fg-2">This removes the skill’s folder and its files from {confirm.dir}. {HOLD_NOTE}</p>
           <div className="mt-4 flex justify-end gap-2">
             <Button onClick={() => setConfirm(null)}>Cancel</Button>
             <Button
               variant="danger"
               onClick={async () => {
-                await run('/api/skills/delete', { name: confirm.name }, `Removed “${confirm.name}”`);
+                const r = await run('/api/skills/delete', { name: confirm.name });
                 setConfirm(null);
+                if (r) deletedToast(`The skill “${confirm.name}”`, r.trashed, { after: load });
               }}
             >
               Remove

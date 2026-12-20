@@ -49,7 +49,9 @@ import { detect, defaultTarget, scaffold } from './packaging.ts';
 import { scaffoldWindows } from './packaging-win.ts';
 import { uiDir } from './paths.ts';
 import { adoptLoginPath, openWith, zipFolder, IS_MAC } from './platform.ts';
-import { vaultName } from './vault.ts';
+import { vaultName, vaultGet, vaultSet, vaultDelete, VAULT_REF } from './vault.ts';
+import { HOLD_DAYS, listTrash, restoreFromTrash, purgeTrash, emptyTrash, putInTrash, updateTrash, onTrash, startTrashSweeper, trashItemDir } from './trash.ts';
+import type { TrashItem } from './trash.ts';
 import { routeStats, recordOutcome, resetRouteStats } from './routestats.ts';
 import { knowledgeTool, needsSearch, embedKnowledge, embeddingModel } from './knowledge.ts';
 import { startLog, log, tailLog, logFile, redact } from './log.ts';
@@ -234,6 +236,51 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
 
   // ---------- config and connections ----------
   const globalCfg = (): Config => loadGlobalConfig() ?? { ...DEFAULT_CONFIG, profiles: {} };
+
+  // Recently Deleted for connections: the settings go to the trash; the API key waits where keys live — the system
+  // vault (Keychain / Windows Data Protection), or, where there is none, an owner-only file like the config itself
+  const trashConnection = (name: string, prof: Profile): TrashItem => {
+    const { apiKey, ...rest } = prof;
+    const item = putInTrash('connection', name, { meta: { name, profile: rest, key: false }, detail: prof.url });
+    if (apiKey && apiKey !== VAULT_REF) {
+      let key: 'vault' | 'file' = 'vault';
+      if (!vaultSet(`trash:${item.id}`, apiKey)) {
+        fs.writeFileSync(path.join(trashItemDir(item.id), 'secret'), apiKey, { mode: 0o600 });
+        key = 'file';
+      }
+      updateTrash({ ...item, meta: { ...item.meta, key } });
+    }
+    return item;
+  };
+  const trashedKey = (item: TrashItem): string | undefined => {
+    if (item.meta?.key === 'file') {
+      try {
+        return fs.readFileSync(path.join(trashItemDir(item.id), 'secret'), 'utf8');
+      } catch {
+        return undefined;
+      }
+    }
+    return item.meta?.key ? vaultGet(`trash:${item.id}`) : undefined;
+  };
+  onTrash('connection', {
+    restore(item) {
+      const g = globalCfg();
+      const base = String(item.meta?.name ?? 'Connection');
+      let name = base;
+      for (let i = 2; g.profiles[name]; i++) name = `${base} (restored${i > 2 ? ' ' + (i - 1) : ''})`;
+      const apiKey = trashedKey(item);
+      g.profiles[name] = { ...(item.meta?.profile ?? {}), ...(apiKey ? { apiKey } : {}) };
+      saveGlobalConfig(g);
+      if (item.meta?.key === 'vault') vaultDelete(`trash:${item.id}`);
+      providers.clear();
+      checkSoon(name);
+      if (item.meta?.key && !apiKey) return 'Its API key couldn’t be recovered from the keychain: add it again in Settings.';
+      return name !== base ? `A connection named “${base}” exists now, so it came back as “${name}”.` : undefined;
+    },
+    purge(item) {
+      if (item.meta?.key === 'vault') vaultDelete(`trash:${item.id}`); // a 'file' key goes with the item's folder
+    },
+  });
 
   const providerFor = (profileName: string, model?: string): Provider => {
     const prof = globalCfg().profiles[profileName];
@@ -1120,7 +1167,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     // phones and tablets were already checked (host, network, paired device) in engine/devices.ts
     if (!remote && req.headers.host !== `127.0.0.1:${port}` && req.headers.host !== `localhost:${port}`) return json(res, 403, { error: 'bad host' });
     const p = url.pathname;
-    if (remote && (p.startsWith('/u/') || p.startsWith('/api/devices') || p === '/api/github/install')) return json(res, 403, { error: 'Only the Cruz-Vibe app on this computer can do that.' });
+    if (remote && (p.startsWith('/u/') || p.startsWith('/api/devices') || p === '/api/github/install' || p === '/api/trash/purge' || p === '/api/trash/empty')) return json(res, 403, { error: 'Only the Cruz-Vibe app on this computer can do that.' });
 
     // the update manifest for the app's updater: the user's feed, with relative download links made absolute
     if (p === `/u/${updateToken}/latest.json`) {
@@ -1299,9 +1346,47 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           const b = await readBody(req);
           const f = bgFile(String(b.id ?? ''));
           if (!f) return json(res, 404, { error: 'not found' });
-          fs.rmSync(f, { force: true });
-          fs.rmSync(f.replace(/\.\w+$/, '.json'), { force: true });
+          const side = f.replace(/\.\w+$/, '.json');
+          let label = 'Background picture';
+          try {
+            label = JSON.parse(fs.readFileSync(side, 'utf8')).name || label;
+          } catch {}
+          const t = putInTrash('background', label, { move: [f, side] });
+          return json(res, 200, { ok: true, trashed: t.id });
+        }
+        case 'GET /api/trash': {
+          const items = listTrash().map((t) => ({
+            id: t.id,
+            kind: t.kind,
+            label: t.label,
+            detail: t.detail,
+            deletedAt: t.deletedAt,
+            purgeAt: t.purgeAt,
+            size: t.size,
+            count: t.files.length,
+          }));
+          return json(res, 200, { items, holdDays: HOLD_DAYS });
+        }
+        case 'POST /api/trash/restore': {
+          const b = await readBody(req);
+          const r = await restoreFromTrash(String(b.id ?? ''));
+          if (r.item.kind === 'files' && r.item.meta?.root) broadcast({ type: 'fs_changed', root: r.item.meta.root });
+          if (r.item.kind === 'skill') for (const [id, a] of agents) if (!runs.has(id)) a.key = '';
+          pushState();
+          log('info', `restored ${r.item.kind} “${r.item.label}” from Recently Deleted`);
+          const placed = Object.entries(r.placed).filter(([a, b2]) => a !== b2).map(([, b2]) => path.basename(b2));
+          const note = [r.note, placed.length ? `Something new is in its place, so it came back as ${placed.join(', ')}.` : ''].filter(Boolean).join(' ');
+          return json(res, 200, { ok: true, kind: r.item.kind, label: r.item.label, convId: r.item.kind === 'conversation' ? r.item.meta?.id : undefined, projectId: r.item.kind === 'project' ? r.item.meta?.project?.id : undefined, note: note || undefined });
+        }
+        case 'POST /api/trash/purge': {
+          const b = await readBody(req);
+          purgeTrash(String(b.id ?? ''));
           return json(res, 200, { ok: true });
+        }
+        case 'POST /api/trash/empty': {
+          const n = emptyTrash();
+          log('info', `emptied Recently Deleted (${n} item${n === 1 ? '' : 's'})`);
+          return json(res, 200, { ok: true, erased: n });
         }
         case 'GET /api/config': {
           const g = globalCfg();
@@ -1334,10 +1419,12 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           const b = await readBody(req);
           const g = globalCfg();
           const changed = new Set<string>();
+          const trashed: string[] = [];
           if (b.profiles) {
             for (const [n, pr] of Object.entries(b.profiles as Record<string, any>)) {
               changed.add(n);
               if (pr === null) {
+                if (g.profiles[n]) trashed.push(trashConnection(n, g.profiles[n]).id);
                 delete g.profiles[n];
                 conn.delete(n);
                 continue;
@@ -1402,7 +1489,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           for (const [id, a] of agents) if (!runs.has(id)) a.key = '';
           pushState();
           for (const n of changed) if (g.profiles[n]) checkSoon(n);
-          return json(res, 200, { ok: true });
+          return json(res, 200, { ok: true, trashed });
         }
         case 'POST /api/connect': {
           // try an endpoint before saving it: returns its models to choose from
@@ -1713,6 +1800,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           const b = await readBody(req);
           try {
             let skill: any = null;
+            let trashed: string | undefined;
             if (route === 'POST /api/skills/create') skill = createSkill(String(b.name ?? ''), String(b.description ?? ''), String(b.body ?? ''));
             else if (route === 'POST /api/skills/install') {
               if (typeof b.data === 'string') skill = installSkillFile(String(b.fileName ?? 'skill.zip'), Buffer.from(b.data, 'base64'));
@@ -1723,7 +1811,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
                 skill = installSkillFolder(dir);
               }
             } else if (route === 'POST /api/skills/update') skill = updateSkill(String(b.name ?? ''), String(b.text ?? ''));
-            else if (route === 'POST /api/skills/delete') deleteSkill(String(b.name ?? ''));
+            else if (route === 'POST /api/skills/delete') trashed = deleteSkill(String(b.name ?? '')).id;
             else {
               const g = globalCfg();
               const off = new Set(g.disabledSkills ?? []);
@@ -1733,7 +1821,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
               saveGlobalConfig(g);
             }
             for (const [id, a] of agents) if (!runs.has(id)) a.key = '';
-            return json(res, 200, { ok: true, skill: skill && { name: skill.name, description: skill.description, source: skill.source } });
+            return json(res, 200, { ok: true, trashed, skill: skill && { name: skill.name, description: skill.description, source: skill.source } });
           } catch (e: any) {
             return json(res, 400, { error: e?.message ?? String(e) });
           }
@@ -1852,9 +1940,9 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       if (req.method === 'POST' && action === 'delete') {
         if (runs.has(id)) return json(res, 409, { error: 'Stop it first' });
         dropAgent(id);
-        store.deleteConversation(id);
+        const t = store.deleteConversation(id);
         pushState();
-        return json(res, 200, { ok: true });
+        return json(res, 200, { ok: true, trashed: t?.id });
       }
       if (req.method === 'POST' && action === 'export') {
         const b = await readBody(req);
@@ -1875,9 +1963,9 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       return json(res, 200, { project: out });
     }
     if (req.method === 'POST' && action === 'delete') {
-      store.deleteProject(id);
+      const t = store.deleteProject(id);
       pushState();
-      return json(res, 200, { ok: true });
+      return json(res, 200, { ok: true, trashed: t?.id });
     }
     if (req.method === 'POST' && action === 'knowledge' && !sub) {
       const b = await readBody(req);
@@ -1891,9 +1979,9 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       return json(res, 200, { knowledge: k });
     }
     if (req.method === 'POST' && action === 'knowledge' && sub) {
-      store.removeKnowledge(id, sub);
+      const t = store.removeKnowledge(id, sub);
       pushState();
-      return json(res, 200, { ok: true });
+      return json(res, 200, { ok: true, trashed: t?.id });
     }
     if (req.method === 'GET' && action === 'knowledge' && sub) return json(res, 200, { text: store.knowledgeText(id, sub) });
     return json(res, 404, { error: 'not found' });
@@ -1923,6 +2011,8 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     listen(preferred);
   });
   server.on('error', (e) => console.error(`[cruz] server: ${e.message}`));
+  // erase what has been in Recently Deleted for 7 days: now, then hourly
+  startTrashSweeper((n) => log('info', `erased ${n} item${n === 1 ? '' : 's'} held 7 days in Recently Deleted`));
   port = (server.address() as any).port;
   await devices.restart();
   const url = `http://127.0.0.1:${port}/?token=${token}`;

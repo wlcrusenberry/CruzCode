@@ -6,6 +6,7 @@ import { ArrowDown, Star, MoreHorizontal, Download, Pencil, Trash2, PanelRight, 
 import { useStore, branchPath } from '../store';
 import { api, reveal, openPath } from '../api';
 import { chatToCode } from '../lib/tocode';
+import { deletedToast, HOLD_NOTE } from '../lib/trash';
 import { Message } from './Message';
 import { Composer } from './Composer';
 import { Menu, Button, CruzMark, Spinner } from './ui';
@@ -143,9 +144,10 @@ function ChatHeader() {
     if (r.path) useStore.getState().toast(`Exported to ${r.path}`, 'ok');
   };
   const del = async () => {
-    if (!confirm(`Delete “${conv.title}”? This can't be undone.`)) return;
-    await api(`/api/conversations/${conv.id}/delete`, {});
+    if (!confirm(`Delete “${conv.title}”? ${HOLD_NOTE}`)) return;
+    const r = await api(`/api/conversations/${conv.id}/delete`, {});
     useStore.getState().newChat();
+    deletedToast(`“${conv.title}”`, r.trashed, { reopen: true });
   };
   const proj = conv.mode === 'project';
   return (

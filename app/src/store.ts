@@ -5,7 +5,7 @@ import { applyEvent } from '@engine/blocks.ts';
 import type { Block, Conversation, ServerState, Node } from './types';
 import type { Artifact } from './lib/artifacts';
 
-export type View = { kind: 'chat' } | { kind: 'projects' } | { kind: 'project'; id: string };
+export type View = { kind: 'chat' } | { kind: 'projects' } | { kind: 'project'; id: string } | { kind: 'trash' };
 export type PanelTab = 'artifact' | 'files' | 'preview' | 'git';
 export type Toast = { id: number; text: string; kind?: 'ok' | 'err' | 'info'; action?: { label: string; run: () => void } };
 

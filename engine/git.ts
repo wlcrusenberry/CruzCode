@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { widenPath, hasTool } from './installer.ts';
+import { putInTrash, sealTrash, onTrash } from './trash.ts';
 
 export type GitHubAuth = { token?: string; login?: string; name?: string; avatar?: string };
 export type GitResult = { ok: boolean; code: number; out: string; err: string };
@@ -195,13 +196,21 @@ export async function action(root: string, a: string, b: any, token?: string): P
     }
     case 'discard': {
       const st = await status(root);
-      for (const p of b.all ? st.files.map((f) => f.path) : safePaths(b.paths)) {
-        const f = st.files.find((x) => x.path === p);
-        if (!f) continue;
-        if (f.untracked) fs.rmSync(path.join(root, p), { recursive: true, force: true });
-        else await must(root, ['checkout', 'HEAD', '--', p]).catch(() => must(root, ['restore', '--staged', '--worktree', '--', p]));
+      const files = (b.all ? st.files.map((f) => f.path) : safePaths(b.paths)).map((p) => st.files.find((x) => x.path === p)).filter((f): f is FileStatus => !!f);
+      if (!files.length) return { ok: true };
+      // hold what is about to be lost for 7 days: new files move out; changed files are snapshotted before git reverts them
+      const item = putInTrash('files', files.length === 1 ? files[0].path : `${files.length} files`, {
+        move: files.filter((f) => f.untracked).map((f) => path.join(root, f.path)),
+        copy: files.filter((f) => !f.untracked).map((f) => path.join(root, f.path)),
+        meta: { root, paths: files.map((f) => f.path) },
+        detail: path.basename(root),
+      });
+      for (const f of files) {
+        if (f.untracked) fs.rmSync(path.join(root, f.path), { recursive: true, force: true });
+        else await must(root, ['checkout', 'HEAD', '--', f.path]).catch(() => must(root, ['restore', '--staged', '--worktree', '--', f.path]));
       }
-      return { ok: true };
+      sealTrash(item);
+      return { ok: true, trashed: item.id };
     }
     case 'commit': {
       const msg = String(b.message ?? '').trim();
@@ -237,9 +246,15 @@ export async function action(root: string, a: string, b: any, token?: string): P
     case 'merge-abort':
       await must(root, ['merge', '--abort']);
       return { ok: true };
-    case 'delete-branch':
-      await must(root, ['branch', b.force ? '-D' : '-d', safeRef(b.branch)]);
-      return { ok: true };
+    case 'delete-branch': {
+      const name = safeRef(b.branch);
+      const sha = (await must(root, ['rev-parse', '--verify', `refs/heads/${name}`])).trim();
+      await must(root, ['branch', b.force ? '-D' : '-d', name]);
+      const item = putInTrash('branch', name, { meta: { root, branch: name, sha }, detail: path.basename(root) });
+      // a hidden ref keeps the branch's commits from being cleaned up by git while it waits in Recently Deleted
+      await git(root, ['update-ref', `refs/cruz-vibe-trash/${item.id}`, sha]);
+      return { ok: true, trashed: item.id };
+    }
     case 'rename-branch':
       await must(root, ['branch', '-m', safeRef(b.from), safeRef(b.to)]);
       return { ok: true };
@@ -437,3 +452,20 @@ export async function githubDeleteRepo(token: string, fullName: string, confirm:
   if (!res.ok && res.status !== 204) throw new Error(`GitHub: ${res.statusText}`);
   return { deleted: fullName, backup };
 }
+
+// Recently Deleted: bring a deleted branch back at the commit it pointed to.
+onTrash('branch', {
+  async restore(item) {
+    const { root, branch, sha } = item.meta ?? {};
+    if (!root || !fs.existsSync(root)) throw new Error('Its project folder is gone.');
+    let name = branch;
+    for (let i = 2; (await git(root, ['rev-parse', '--verify', '--quiet', `refs/heads/${name}`])).ok; i++) name = `${branch}-restored${i > 2 ? i - 1 : ''}`;
+    await must(root, ['branch', name, sha]);
+    await git(root, ['update-ref', '-d', `refs/cruz-vibe-trash/${item.id}`]);
+    return name !== branch ? `A branch named ${branch} exists now, so it came back as ${name}.` : undefined;
+  },
+  async purge(item) {
+    const root = item.meta?.root;
+    if (root && fs.existsSync(root)) await git(root, ['update-ref', '-d', `refs/cruz-vibe-trash/${item.id}`]);
+  },
+});

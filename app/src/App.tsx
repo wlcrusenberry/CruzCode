@@ -11,6 +11,7 @@ import { ChatView } from './components/ChatView';
 import { Panel } from './components/Panel';
 import { SettingsModal, applyAppearance } from './components/Settings';
 import { ProjectsList, ProjectPage, NewProjectModal } from './components/Projects';
+import { TrashPage } from './components/Trash';
 import { SearchModal, ShortcutsModal, PackageModal, PublishModal, Toasts } from './components/Dialogs';
 import { copyText } from './components/ui';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -91,6 +92,7 @@ export function App() {
             {view.kind === 'chat' && <ChatView />}
             {view.kind === 'projects' && <ProjectsList />}
             {view.kind === 'project' && <ProjectPage id={view.id} />}
+            {view.kind === 'trash' && <TrashPage />}
           </ErrorBoundary>
         </div>
         {panelOpen && view.kind === 'chat' && (

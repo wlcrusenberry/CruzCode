@@ -4,6 +4,7 @@ import clsx from 'clsx';
 import { Plus, Search, FolderKanban, Star, MoreHorizontal, Pencil, Trash2, PanelLeftClose, Settings, Code2, FolderInput, MessageSquare } from 'lucide-react';
 import { useStore, activeConn } from '../store';
 import { api } from '../api';
+import { deletedToast, HOLD_NOTE } from '../lib/trash';
 import { CruzMark, Menu, Dot, Kbd } from './ui';
 import type { ConversationMeta } from '../types';
 import { kbd } from '../lib/platform';
@@ -56,6 +57,7 @@ export function Sidebar() {
         }} />
         <NavBtn icon={<Search size={16} />} label="Search" hint={kbd('⌘K')} onClick={() => st.setModal({ kind: 'search' })} />
         <NavBtn icon={<FolderKanban size={16} />} label="Projects" active={view.kind === 'projects' || view.kind === 'project'} onClick={() => st.setView({ kind: 'projects' })} />
+        <NavBtn icon={<Trash2 size={16} />} label="Recently Deleted" active={view.kind === 'trash'} onClick={() => st.setView({ kind: 'trash' })} />
       </div>
       <div className="mt-3 min-h-0 flex-1 overflow-y-auto px-2 pb-3">
         {starred.length > 0 && <Section title="Starred" items={starred} convId={convId} lives={lives} />}
@@ -154,9 +156,11 @@ function ConvRow({ c, active, live }: { c: ConversationMeta; active: boolean; li
               icon: <Trash2 size={14} />,
               danger: true,
               onClick: async () => {
-                if (!confirm(`Delete “${c.title}”? This can't be undone.`)) return;
-                await api(`/api/conversations/${c.id}/delete`, {});
-                if (useStore.getState().convId === c.id) st.newChat();
+                if (!confirm(`Delete “${c.title}”? ${HOLD_NOTE}`)) return;
+                const open = useStore.getState().convId === c.id;
+                const r = await api(`/api/conversations/${c.id}/delete`, {});
+                if (open) st.newChat();
+                deletedToast(`“${c.title}”`, r.trashed, { reopen: open });
               },
             },
           ]}

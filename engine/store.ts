@@ -5,15 +5,12 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import type { Msg, ContentPart } from './provider.ts';
+import { dataDir } from './paths.ts';
+import { putInTrash, onTrash } from './trash.ts';
+import type { TrashItem } from './trash.ts';
 import type { Block } from './blocks.ts';
 
-export const DATA_DIR =
-  process.env.CRUZ_DATA ||
-  (process.platform === 'darwin'
-    ? path.join(os.homedir(), 'Library', 'Application Support', 'Cruz-Vibe')
-    : process.platform === 'win32'
-      ? path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'Cruz-Vibe')
-      : path.join(os.homedir(), '.cruz-vibe', 'data'));
+export const DATA_DIR = dataDir();
 export const PROJECTS_DIR = process.env.CRUZ_PROJECTS_DIR || path.join(os.homedir(), 'Cruz-Vibe Projects');
 
 const dir = (...p: string[]) => {
@@ -169,10 +166,13 @@ export function saveConversation(c: Conversation, touch = true) {
   metaCache!.set(c.id, metaOf(c));
 }
 
-export function deleteConversation(id: string) {
+/** Moves the chat to Recently Deleted (restorable for 7 days). */
+export function deleteConversation(id: string): TrashItem | undefined {
+  const c = getConversation(id);
   convCache.delete(id);
   metaCache?.delete(id);
-  fs.rmSync(convFile(id), { force: true });
+  if (!c) return undefined;
+  return putInTrash('conversation', c.title || 'Untitled chat', { move: [convFile(id)], meta: { id, mode: c.mode, projectId: c.projectId ?? null }, detail: c.mode === 'project' ? 'Code' : 'Chat' });
 }
 
 /** Root → leaf list of nodes on the branch ending at `leaf`. */
@@ -307,18 +307,23 @@ export function updateProject(id: string, patch: Partial<Project>) {
   saveProjects();
   return p;
 }
-export function deleteProject(id: string) {
-  projects = listProjects().filter((p) => p.id !== id);
+/** Moves the project and its knowledge files to Recently Deleted; its chats stay, moved out of the project (restore moves them back). */
+export function deleteProject(id: string): TrashItem | undefined {
+  const p = getProject(id);
+  if (!p) return undefined;
+  projects = listProjects().filter((x) => x.id !== id);
   saveProjects();
-  fs.rmSync(path.join(DATA_DIR, 'knowledge', id), { recursive: true, force: true });
+  const convIds: string[] = [];
   for (const m of listConversations()) {
     if (m.projectId !== id) continue;
     const c = getConversation(m.id);
     if (c) {
+      convIds.push(c.id);
       c.projectId = null;
       saveConversation(c, false);
     }
   }
+  return putInTrash('project', p.name, { move: [path.join(DATA_DIR, 'knowledge', id)], meta: { project: p, convIds }, detail: convIds.length ? `${convIds.length} chat${convIds.length > 1 ? 's' : ''}` : undefined });
 }
 export function addKnowledge(projectId: string, name: string, text: string, size: number): Knowledge {
   const p = getProject(projectId);
@@ -330,12 +335,15 @@ export function addKnowledge(projectId: string, name: string, text: string, size
   saveProjects();
   return k;
 }
-export function removeKnowledge(projectId: string, kid: string) {
+/** Moves a knowledge file to Recently Deleted (restorable for 7 days). */
+export function removeKnowledge(projectId: string, kid: string): TrashItem | undefined {
   const p = getProject(projectId);
-  if (!p) return;
-  p.knowledge = p.knowledge.filter((k) => k.id !== kid);
-  fs.rmSync(path.join(DATA_DIR, 'knowledge', projectId, `${kid}.txt`), { force: true });
+  if (!p) return undefined;
+  const k = p.knowledge.find((x) => x.id === kid);
+  p.knowledge = p.knowledge.filter((x) => x.id !== kid);
   saveProjects();
+  if (!k) return undefined;
+  return putInTrash('knowledge', k.name, { move: [path.join(DATA_DIR, 'knowledge', projectId, `${kid}.txt`)], meta: { projectId, project: p.name, entry: k }, detail: p.name });
 }
 export function knowledgeText(projectId: string, kid: string): string {
   try {
@@ -374,3 +382,49 @@ export function attachmentText(a: Attachment): string | undefined {
     return undefined;
   }
 }
+
+// Recently Deleted: put records back together when something comes back from the trash.
+onTrash('conversation', {
+  restore(item) {
+    const id = item.meta?.id;
+    if (!id) return;
+    convCache.delete(id);
+    const c = getConversation(id);
+    if (!c) return;
+    if (c.projectId && !getProject(c.projectId)) c.projectId = null; // its project was deleted meanwhile
+    saveConversation(c, false);
+  },
+});
+onTrash('project', {
+  restore(item) {
+    const p = item.meta?.project as Project | undefined;
+    if (!p) return;
+    if (!getProject(p.id)) {
+      listProjects().unshift({ ...p, updatedAt: Date.now() });
+      saveProjects();
+    }
+    let n = 0;
+    for (const cid of (item.meta.convIds ?? []) as string[]) {
+      const c = getConversation(cid);
+      if (c && !c.projectId) {
+        c.projectId = p.id;
+        saveConversation(c, false);
+        n++;
+      }
+    }
+    return n ? `Its ${n} chat${n > 1 ? 's are' : ' is'} back in the project.` : undefined;
+  },
+});
+onTrash('knowledge', {
+  check(item) {
+    if (!getProject(item.meta?.projectId)) throw new Error(`Its project “${item.meta?.project ?? ''}” was deleted. Restore the project first.`);
+  },
+  restore(item) {
+    const p = getProject(item.meta?.projectId);
+    const k = item.meta?.entry as Knowledge | undefined;
+    if (!p || !k || p.knowledge.some((x) => x.id === k.id)) return;
+    p.knowledge.push(k);
+    p.updatedAt = Date.now();
+    saveProjects();
+  },
+});

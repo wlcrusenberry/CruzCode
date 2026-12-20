@@ -5,6 +5,7 @@ import clsx from 'clsx';
 import { Plus, FolderKanban, FileText, Trash2, Folder, ChevronLeft, Star, Upload, Code2, MessageSquare, Pencil } from 'lucide-react';
 import { useStore } from '../store';
 import { api, fileToBase64, reveal } from '../api';
+import { deletedToast, HOLD_NOTE } from '../lib/trash';
 import { Button, Modal, Field, inputCls, fmtBytes, Spinner } from './ui';
 import { Composer } from './Composer';
 
@@ -177,7 +178,7 @@ export function ProjectPage({ id }: { id: string }) {
                 <div className="truncate text-[12.5px]">{k.name}</div>
                 <div className="text-[11px] text-muted">{fmtBytes(k.size)} · {k.chars.toLocaleString()} chars</div>
               </div>
-              <button onClick={() => api(`/api/projects/${p.id}/knowledge/${k.id}`, {})} className="rounded p-1 text-muted opacity-0 group-hover:opacity-100 hover:bg-hover hover:text-err" title="Remove">
+              <button onClick={async () => deletedToast(`“${k.name}”`, (await api(`/api/projects/${p.id}/knowledge/${k.id}`, {})).trashed)} className="rounded p-1 text-muted opacity-0 group-hover:opacity-100 hover:bg-hover hover:text-err" title="Remove">
                 <Trash2 size={13} />
               </button>
             </div>
@@ -207,9 +208,10 @@ export function ProjectPage({ id }: { id: string }) {
             variant="ghost"
             className="text-err"
             onClick={async () => {
-              if (!confirm(`Delete the project “${p.name}”? Its chats are kept and moved out of the project.`)) return;
-              await api(`/api/projects/${p.id}/delete`, {});
+              if (!confirm(`Delete the project “${p.name}”? Its chats are kept and moved out of the project. ${HOLD_NOTE}`)) return;
+              const r = await api(`/api/projects/${p.id}/delete`, {});
               useStore.getState().setView({ kind: 'projects' });
+              deletedToast(`The project “${p.name}”`, r.trashed, { reopen: true });
             }}
           >
             <Trash2 size={13} /> Delete project

@@ -5,6 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import * as G from '../engine/git.ts';
 
+// deletes go to Recently Deleted: keep this test's trash out of the real data folder
+process.env.CRUZ_DATA ??= fs.mkdtempSync(path.join(os.tmpdir(), 'cruz-trash-data-'));
+
 test('git: init, stage, commit, branch, merge, push, pull, clone', async () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'cruz-git-'));
   const remote = path.join(base, 'remote.git');

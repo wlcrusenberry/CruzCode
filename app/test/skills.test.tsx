@@ -22,7 +22,7 @@ describe('Skills', () => {
     await tick();
     expect(calls.find((c) => c.path === '/api/skills/toggle')?.body).toEqual({ name: 'release-notes', enabled: false });
     fireEvent.click(screen.getByTitle('Remove'));
-    expect(screen.getByText(/deletes the skill’s folder/)).toBeTruthy();
+    expect(screen.getByText(/removes the skill’s folder.*restore it from Recently Deleted for 7 days/)).toBeTruthy();
     expect(calls.some((c) => c.path === '/api/skills/delete')).toBe(false);
     fireEvent.click(screen.getAllByRole('button', { name: 'Remove' }).at(-1)!);
     await tick();
