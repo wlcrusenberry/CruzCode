@@ -18,7 +18,7 @@
     "build:cli": "node scripts/build-engine.mjs --cli",
     "icons": "node scripts/icons.mjs",
     "check": "node scripts/check-no-anthropic.mjs && tsc --noEmit -p app && tsc --noEmit -p engine",
-    "test": "CRUZ_VAULT=file node --test test/",
+    "test": "node scripts/test.mjs",
     "tauri": "tauri",
     "build": "node scripts/release.mjs",
     "test:ui": "vitest run --config vitest.config.ts"
