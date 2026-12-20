@@ -14,6 +14,7 @@ import { spawnSync } from 'node:child_process';
 import { HOME, VERSION, loadConfig, loadGlobalConfig, saveGlobalConfig, DEFAULT_CONFIG } from './config.ts';
 import type { Config, Profile } from './config.ts';
 import { Provider, friendly, notChatError } from './provider.ts';
+import { openInstaller } from './installer.ts';
 import type { ContentPart, ModelInfo } from './provider.ts';
 import { Agent } from './agent.ts';
 import { deviceAccess } from './devices.ts';
@@ -1103,7 +1104,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     // phones and tablets were already checked (host, network, paired device) in engine/devices.ts
     if (!remote && req.headers.host !== `127.0.0.1:${port}` && req.headers.host !== `localhost:${port}`) return json(res, 403, { error: 'bad host' });
     const p = url.pathname;
-    if (remote && (p.startsWith('/u/') || p.startsWith('/api/devices'))) return json(res, 403, { error: 'Only the Cruz app on this computer can do that.' });
+    if (remote && (p.startsWith('/u/') || p.startsWith('/api/devices') || p === '/api/github/install')) return json(res, 403, { error: 'Only the Cruz app on this computer can do that.' });
 
     // the update manifest for the app's updater: the user's feed, with relative download links made absolute
     if (p === `/u/${updateToken}/latest.json`) {
@@ -1486,7 +1487,16 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           return json(res, 200, target === 'windows' ? scaffoldWindows(root, { name: b.name, bundleId: b.bundleId, version: b.version }) : scaffold(root, { name: b.name, bundleId: b.bundleId, version: b.version, route: b.route }));
         }
         case 'GET /api/github': {
-          return json(res, 200, { github: githubPublic(), ghCli: !!G.ghCliToken(), git: G.gitAvailable() });
+          return json(res, 200, { github: githubPublic(), ghCli: !!G.ghCliToken(), ghInstalled: G.ghInstalled(), git: G.gitAvailable(), platform: process.platform });
+        }
+        case 'POST /api/github/install': {
+          // opens a visible Terminal / PowerShell window with the install steps; Settings re-checks until it's there
+          const b = await readBody(req);
+          const tool = b.tool === 'git' || b.tool === 'gh' || b.tool === 'gh-login' ? b.tool : null;
+          if (!tool) return json(res, 400, { error: 'Unknown tool' });
+          const r = openInstaller(tool, path.join(HOME, 'tmp'));
+          log('info', `opened the ${tool} installer in a terminal`);
+          return json(res, 200, { ok: true, file: r.file });
         }
         case 'POST /api/github/connect': {
           const b = await readBody(req);

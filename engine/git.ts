@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { widenPath, hasTool } from './installer.ts';
 
 export type GitHubAuth = { token?: string; login?: string; name?: string; avatar?: string };
 export type GitResult = { ok: boolean; code: number; out: string; err: string };
@@ -13,8 +14,11 @@ const GH_API = 'https://api.github.com';
 const isGitHub = (url: string) => /^(https:\/\/|git@|ssh:\/\/git@)(www\.)?github\.com[/:]/i.test(url.trim());
 
 export function gitAvailable(): boolean {
-  return spawnSync('git', ['--version'], { encoding: 'utf8' }).status === 0;
+  return hasTool('git');
 }
+
+/** The GitHub CLI is installed (signed in or not). */
+export const ghInstalled = (): boolean => hasTool('gh');
 
 /** Runs git in `cwd`. With a GitHub token, HTTPS auth to github.com uses it (and nothing else does). */
 export function git(cwd: string, args: string[], o: { token?: string; input?: string; timeoutMs?: number } = {}): Promise<GitResult> {
@@ -310,7 +314,8 @@ async function gh(token: string, p: string, init: RequestInit = {}) {
 
 /** The token from the GitHub CLI, if it is installed and signed in. */
 export function ghCliToken(): string | null {
-  const r = spawnSync('gh', ['auth', 'token', '--hostname', 'github.com'], { encoding: 'utf8', env: { ...process.env, PATH: [process.env.PATH, ...(process.platform === 'win32' ? [] : ['/opt/homebrew/bin', '/usr/local/bin'])].filter(Boolean).join(path.delimiter) }, windowsHide: true });
+  widenPath();
+  const r = spawnSync('gh', ['auth', 'token', '--hostname', 'github.com'], { encoding: 'utf8', windowsHide: true, timeout: 15_000 });
   const t = r.status === 0 ? r.stdout.trim() : '';
   return t || null;
 }

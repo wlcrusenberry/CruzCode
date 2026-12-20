@@ -10,6 +10,7 @@ import { Devices } from './Devices';
 import { Help } from './Help';
 import { Skills } from './Skills';
 import { GitHubRepos } from './GitHubRepos';
+import { GitTools, type ToolsInfo } from './GitTools';
 import { Benchmark } from './Benchmark';
 import { useStore } from '../store';
 import { api, reveal, openUrl, token } from '../api';
@@ -853,11 +854,14 @@ function Updates() {
 
 function GitHubTab() {
   const toast = useStore((s) => s.toast);
-  const [info, setInfo] = useState<{ github: { login: string; name?: string; avatar?: string } | null; ghCli: boolean; git: boolean } | null>(null);
+  const [info, setInfo] = useState<({ github: { login: string; name?: string; avatar?: string } | null } & ToolsInfo) | null>(null);
   const [token, setToken] = useState('');
   const [busy, setBusy] = useState('');
   const [cloneUrl, setCloneUrl] = useState('');
-  const load = () => api('/api/github').then(setInfo).catch((e) => toast(e.message, 'err'));
+  const load = () =>
+    api<NonNullable<typeof info>>('/api/github')
+      .then((i) => (setInfo(i), i))
+      .catch((e) => void toast(e.message, 'err'));
   useEffect(() => void load(), []);
   const connect = async (body: any) => {
     setBusy('connect');
@@ -895,7 +899,7 @@ function GitHubTab() {
         <h2 className="text-[17px] font-semibold">GitHub</h2>
         <p className="mt-1 text-[13px] text-fg-2">Push, pull, clone and publish from the Git panel in Project mode. Your token is kept in {useStore.getState().server?.secretStore ?? 'your settings'} on {THIS_COMPUTER} and is only ever sent to github.com.</p>
       </div>
-      {!info.git && <div className="rounded-xl border border-warn/40 bg-warn/10 p-3 text-[13px]">Git isn't installed. Run <code>xcode-select --install</code> in Terminal.</div>}
+      <GitTools info={info} reload={load} />
       {info.github ? (
         <div className="flex items-center gap-3 rounded-xl border border-line p-4">
           {info.github.avatar ? <img src={info.github.avatar} className="h-10 w-10 rounded-full" alt="" /> : <Github size={28} />}

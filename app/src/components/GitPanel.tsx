@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import clsx from 'clsx';
 import {
-  GitBranch, GitCommitHorizontal, GitMerge, ArrowUp, ArrowDown, RefreshCw, Plus, Minus, Undo2, Check, ChevronDown, ChevronRight, Sparkles, Github, Trash2, Upload, Cloud, FolderGit2, X,
+  GitBranch, GitCommitHorizontal, GitMerge, ArrowUp, ArrowDown, RefreshCw, Plus, Minus, Undo2, Check, ChevronDown, ChevronRight, Sparkles, Github, Trash2, Upload, Cloud, FolderGit2, X, Download,
 } from 'lucide-react';
 import { useStore } from '../store';
 import { api, openUrl } from '../api';
@@ -113,7 +113,12 @@ export function GitPanel() {
   if (st.gitMissing)
     return (
       <Empty icon={<FolderGit2 size={22} />} title="Git isn't installed">
-        Install the Xcode command line tools (run <code>xcode-select --install</code> in Terminal), then reopen this panel.
+        <p>Cruz needs Git for commits, push and pull.</p>
+        <div className="mt-4 flex justify-center">
+          <Button variant="primary" onClick={() => api('/api/github/install', { tool: 'git' }).then(() => useStore.getState().toast('Follow the steps in the window that opened. Then reopen this panel.', 'info')).catch((e) => useStore.getState().toast(e.message, 'err'))}>
+            <Download size={14} /> Install Git
+          </Button>
+        </div>
       </Empty>
     );
   if (!st.repo)

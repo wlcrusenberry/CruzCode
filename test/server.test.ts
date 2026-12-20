@@ -14,6 +14,7 @@ process.env.CRUZ_DATA = tmp('cruz-srv-data-');
 process.env.CRUZ_PROJECTS_DIR = tmp('cruz-srv-proj-');
 process.env.CRUZ_GUI_TOKEN = 'test-token';
 process.env.CRUZ_GUI_PORT = '0';
+process.env.CRUZ_INSTALLER_DRY = '1'; // never open a real Terminal from tests
 
 test('connect lists models; a chat message streams a reply with an artifact and is saved', async () => {
   const mock = await startMock({
@@ -256,6 +257,7 @@ test('phones and tablets: off by default; pair with a one-time code; each device
     assert.equal((await dev('/api/state', { cookie })).status, 200);
     assert.equal((await dev('/api/state', { cookie, host: `rebind.example:${port}` })).status, 403);
     assert.equal((await dev('/api/devices', { cookie })).status, 403, 'a phone cannot change device access');
+    assert.equal((await dev('/api/github/install', { cookie, method: 'POST', header: true, body: '{"tool":"gh"}' })).status, 403, 'a phone cannot start installs on this computer');
     assert.equal((await dev('/api/conversations/x/update', { cookie, method: 'POST' })).status, 403, 'writes need the page header');
     assert.notEqual((await dev('/api/conversations/x/update', { cookie, method: 'POST', header: true })).status, 403);
     // the key is stored only as a hash
@@ -375,5 +377,29 @@ test('Auto skips models that cannot chat, and if one slips through it retries wi
     ac.abort();
     srv.close();
     mock.close();
+  }
+});
+
+test('Settings can open the Git and GitHub CLI installers; a paired phone cannot', async () => {
+  const { startGuiServer } = await import('../engine/server.ts');
+  const out = process.stdout.write;
+  process.stdout.write = (() => true) as any;
+  const srv = await startGuiServer({});
+  process.stdout.write = out;
+  const base = `http://127.0.0.1:${srv.port}`;
+  const call = async (p: string, body?: any) => {
+    const r = await fetch(base + p, { method: body ? 'POST' : 'GET', headers: { 'x-cruz-token': 'test-token', 'x-cruz-client': '1', 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+    return { status: r.status, json: (await r.json()) as any };
+  };
+  try {
+    const info = (await call('/api/github')).json;
+    for (const k of ['git', 'ghInstalled', 'ghCli']) assert.equal(typeof info[k], 'boolean', k);
+    assert.equal(info.platform, process.platform);
+    assert.equal((await call('/api/github/install', { tool: 'rm -rf /' })).status, 400);
+    const ok = await call('/api/github/install', { tool: 'gh' });
+    assert.equal(ok.status, 200);
+    assert.ok(ok.json.file.startsWith(process.env.CRUZ_HOME!), ok.json.file);
+  } finally {
+    srv.close();
   }
 });
