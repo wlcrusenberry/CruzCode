@@ -36,5 +36,5 @@ test('streams a slow reply, sends the body, and stops on abort', async () => {
   }
   await assert.rejects(longFetch('http://127.0.0.1:9/', { signal: AbortSignal.abort() }), /abort/i);
   const err = await longFetch('http://127.0.0.1:9/').catch((e) => e);
-  assert.match(friendly(err), /connection refused/);
+  assert.match(friendly(err), /connection was refused \(ECONNREFUSED\)/);
 });

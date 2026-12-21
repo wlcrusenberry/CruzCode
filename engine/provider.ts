@@ -10,6 +10,7 @@ import { longFetch } from './longfetch.ts';
 import { endpointOf } from './config.ts';
 import { ollamaModels, ollamaShow, ollamaBody } from './ollama.ts';
 import type { Profile, ToolCallMode } from './config.ts';
+import { cloudService, cloudModelList, serviceStopped } from './cloud.ts';
 import { repairJson } from './assist.ts';
 
 export type ContentPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
@@ -126,7 +127,11 @@ export class Provider {
 
   private async getJson(url: string, timeoutMs = 10000): Promise<any> {
     const res = await fetch(url, { headers: this.headers(), signal: AbortSignal.timeout(timeoutMs) });
-    if (!res.ok) throw new ProviderError(`${res.status} ${res.statusText} from ${url}`, res.status);
+    if (!res.ok) {
+      // the server's own words, not just the status
+      const body = await res.text().catch(() => '');
+      throw new ProviderError(`${explainStatus(res.status, body, !!this.deviceUrl)} (${url})`, res.status);
+    }
     return res.json();
   }
 
@@ -150,6 +155,12 @@ export class Provider {
 
   private async listRaw(): Promise<ModelInfo[]> {
     if (this.isOllama) return ollamaModels(this.baseUrl, this.headers());
+    if (this.profile.cloud) {
+      const own = await cloudModelList(this.profile.cloud, this.profile.apiKey, AbortSignal.timeout(20000)).catch((e) => {
+        throw new ProviderError(e.message, e.status);
+      });
+      if (own) return own.map((m) => ({ id: m.id, chat: true, tools: true, vision: true }) as ModelInfo);
+    }
     const models = new Map<string, ModelInfo>();
     let v1Err: any;
     try {
@@ -297,9 +308,11 @@ export class Provider {
     };
     const maxTokens = opts.maxTokens ?? this.profile.maxTokens;
     if (maxTokens) b.max_tokens = maxTokens;
-    const temp = opts.temperature ?? this.profile.temperature ?? opts.sampling?.temperature;
+    // cloud services: only what the owner set (their newer models reject tuned sampling values)
+    const tuned = this.profile.cloud ? undefined : opts.sampling;
+    const temp = opts.temperature ?? this.profile.temperature ?? tuned?.temperature;
     if (temp !== undefined) b.temperature = temp;
-    const topP = this.profile.topP ?? opts.sampling?.topP;
+    const topP = this.profile.topP ?? tuned?.topP;
     if (topP !== undefined) b.top_p = topP;
     if (this.toolMode === 'native' && tools.length) {
       b.tools = tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } }));
@@ -308,7 +321,7 @@ export class Provider {
     if (!this.dropExtras) {
       b.stream_options = { include_usage: true };
       const th = this.profile.thinking ?? 'default';
-      if (th !== 'default') {
+      if (th !== 'default' && !this.profile.cloud) {
         if (this.thinkingMode === 'always') b.reasoning_effort = th === 'on' ? 'medium' : 'low';
         else b.chat_template_kwargs = { enable_thinking: th === 'on' };
       }
@@ -369,7 +382,7 @@ export class Provider {
     const maxTokens = opts.maxTokens ?? 2000;
     const plain = messages.map((m) => (m.role === 'tool' ? { role: 'user' as const, content: `Result of ${m.name}:\n${m.content}` } : m.role === 'assistant' ? { role: 'assistant' as const, content: [m.content, ...(m.tool_calls ?? []).map((c) => `${c.function.name}(${c.function.arguments})`)].filter(Boolean).join('\n') || '(no reply)' } : m));
     const send = async (body: any) => {
-      const res = await longFetch(this.isOllama ? `${this.baseUrl}/api/chat` : `${this.baseUrl}/chat/completions`, { method: 'POST', headers: this.headers(), body: JSON.stringify(body), signal: opts.signal ?? AbortSignal.timeout(300_000) });
+      const res = await longFetch(this.isOllama ? `${this.baseUrl}/api/chat` : `${this.baseUrl}/chat/completions`, { method: 'POST', headers: this.headers(), body: JSON.stringify(body), signal: opts.signal });
       return res;
     };
     if (this.isOllama) {
@@ -479,7 +492,8 @@ export class Provider {
     if (!ctype.includes('event-stream') && ctype.includes('application/json') && !this.isOllama) {
       handle(await res.json()); // a server that ignored stream:true
     } else {
-      const idleMs = (this.profile.idleTimeout ?? 600) * 1000;
+      // no limit unless the owner set one: a slow local model is still working, and Stop always works
+      const idleMs = (this.profile.idleTimeout ?? 0) * 1000;
       const reader = res.body!.getReader();
       const dec = new TextDecoder();
       let buf = '';
@@ -487,10 +501,12 @@ export class Provider {
       try {
       while (!done) {
         let timer: NodeJS.Timeout | undefined;
-        const chunk = await Promise.race([
-          reader.read(),
-          new Promise<never>((_, rej) => (timer = setTimeout(() => rej(new ProviderError(`No response from the model for ${idleMs / 1000}s`)), idleMs))),
-        ]).finally(() => clearTimeout(timer));
+        const chunk = idleMs
+          ? await Promise.race([
+              reader.read(),
+              new Promise<never>((_, rej) => (timer = setTimeout(() => rej(new ProviderError(`The model sent nothing for ${idleMs / 1000} seconds, the limit set in this connection's Advanced settings (Wait limit), so CruzCode stopped waiting.`)), idleMs))),
+            ]).finally(() => clearTimeout(timer))
+          : await reader.read();
         if (chunk.done) break;
         buf += dec.decode(chunk.value, { stream: true });
         let nl: number;
@@ -541,6 +557,11 @@ export class Provider {
 
     let content = filter.visible;
     reasoning += filter.reasoning;
+    const stopped = this.profile.cloud ? serviceStopped(finishReason, cloudService(this.profile.cloud)?.company ?? 'The service') : null;
+    if (stopped) {
+      this.onNotice?.(stopped);
+      if (!content.trim() && !slots.size) throw new ProviderError(stopped);
+    }
     if (looped) {
       // the model was stuck repeating itself: the stream was cut, and the repeated tail is dropped
       finishReason = 'loop';
@@ -667,11 +688,14 @@ function mergeContent(a: string | ContentPart[], b: string | ContentPart[]): str
 
 export function friendly(e: any): string {
   const c = e?.cause;
-  if (c?.code === 'ECONNREFUSED') return 'connection refused (is the server running and the address right?)';
-  if (c?.code === 'ENOTFOUND') return `unknown host ${c.hostname ?? ''}`.trim();
-  if (c?.code === 'EHOSTUNREACH' || c?.code === 'ENETUNREACH') return 'host unreachable (same network? Tiiny on?)';
-  if (e?.name === 'TimeoutError') return 'timed out';
-  return c?.message ?? e?.message ?? String(e);
+  const code = c?.code ? ` (${c.code})` : '';
+  if (c?.code === 'ECONNREFUSED') return `the connection was refused${code}: nothing is answering at that address. Is the server running, and is the address right?`;
+  if (c?.code === 'ENOTFOUND') return `the address ${c.hostname ?? ''} doesn't exist on this network${code}. Check the spelling, or that the device is on.`.replace('  ', ' ');
+  if (c?.code === 'EHOSTUNREACH' || c?.code === 'ENETUNREACH') return `the device can't be reached${code}. Is it on, and on the same network?`;
+  if (c?.code === 'ECONNRESET' || c?.code === 'EPIPE' || c?.code === 'UND_ERR_SOCKET') return `the server closed the connection in the middle of the reply${code}. It may have crashed or run out of memory; its own log says why.`;
+  if (c?.code === 'ETIMEDOUT') return `the network gave up reaching the server${code}. Is it on, and on the same network?`;
+  if (e?.name === 'TimeoutError') return 'it took longer than the time allowed for that check';
+  return c?.message ? `${c.message}${code}` : (e?.message ?? String(e));
 }
 
 function explainStatus(status: number, body: string, tiiny: boolean): string {
@@ -681,7 +705,8 @@ function explainStatus(status: number, body: string, tiiny: boolean): string {
     msg = j.error?.message ?? j.detail ?? j.message ?? body;
   } catch {}
   msg = String(msg).slice(0, 500);
-  if (status === 401 || status === 403) return `The endpoint rejected the API key (HTTP ${status}). ${tiiny ? 'Copy it again from TiinyOS → Settings → API Key.' : ''}`.trim();
+  if (status === 401 || status === 403) return `The server rejected the API key (HTTP ${status})${msg ? `: ${msg}` : '.'} ${tiiny ? 'Copy it again from TiinyOS → Settings → API Key.' : ''}`.trim();
+  if (status === 429) return `The server says too many requests, or your account's limit or credit is used up (HTTP 429)${msg ? `: ${msg}` : '.'}`;
   if (status === 502 && tiiny) return 'The Tiiny answered 502: its services are not up yet. Open the TiinyOS app (or turn on its Auto Start) and try again.';
   if (status === 404) return `HTTP 404: ${msg || 'not found'}. Check the base URL and that the model id exists (/models lists them).`;
   return `HTTP ${status}: ${msg || 'request failed'}`;

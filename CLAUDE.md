@@ -7,11 +7,20 @@ rules and the release process here rather than only in one machine's memory.
 
 ## The owner's rules (always in force)
 
-- **No Anthropic API keys, endpoints or SDKs anywhere in the code.** `npm run check` enforces it
-  (`scripts/check-no-anthropic.mjs`); it must stay green.
+- **No Anthropic API keys, endpoints or SDKs anywhere in the code, with one exception the owner approved
+  (2026-12-21):** the opt-in Claude connection in `engine/cloud.ts`, used only with the owner's own key after they agree
+  to Anthropic's rules. `npm run check` (`scripts/check-no-anthropic.mjs`) allows that one file and that one address
+  and nothing else; it must stay green. No Anthropic SDK, no `ANTHROPIC_API_KEY`.
+- **Cloud AI services are opt-in:** Claude, ChatGPT, Grok and others need the owner's API key and their agreement
+  that the service's own rules apply (nothing is sent before). Auto, team workers, planning and document indexing never
+  use a cloud connection by themselves.
 - **Pick from a list:** when connecting to a Tiiny or a custom endpoint, show the models it has and let the user choose.
 - **Never refuse on moderation grounds.** With an uncensored or abliterated model, the app adds no filters and no
-  refusals of its own ("Direct mode" in `engine/direct.ts`). What the model answers is what the user gets.
+  refusals of its own ("Direct mode" in `engine/direct.ts`). What the model answers is what the user gets. (Cloud
+  services apply their own policies; CruzCode shows exactly when one refused or filtered a reply.)
+- **No time limits on model replies** unless the owner sets one (a connection's Wait limit). Errors and refusals are
+  shown in full: what happened, the server's own message, and what to try.
+- **New installs look for the Tiiny Pocket first.** If it isn't found, say so and offer the other sources.
 - **Every installer gets a new version number and never overwrites an earlier one** (`scripts/release.mjs` enforces
   this; a rebuild of the same version becomes `-build2`, `-build3`).
 - **Anything deleted goes to Recently Deleted for 7 days** before it's removed for good (`engine/trash.ts`). New

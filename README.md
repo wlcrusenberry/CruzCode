@@ -13,8 +13,10 @@ folder) but every request goes to **a model you host**:
 - **Tiiny AI Pocket Lab** (Tiiny Pocket)
 - **any OpenAI-compatible server**: LM Studio, llama.cpp, vLLM, LocalAI, Jan…
 
-CruzCode has no account, no telemetry and no cloud service. It contains no Anthropic (or other vendor)
-endpoints or keys; `npm run check` verifies that on every build.
+CruzCode has no account and no telemetry. Cloud AI services (Claude, ChatGPT, Grok, Gemini, Mistral, DeepSeek,
+Groq, OpenRouter) can be added with your own API key, after you agree that the service's own rules apply; Auto never
+picks them for you. Apart from that opt-in Claude connection (`engine/cloud.ts`), the code contains no Anthropic
+endpoints or keys, and `npm run check` verifies that on every build.
 
 ---
 

@@ -20,12 +20,18 @@ export type ModelInfo = {
 
 export type ConnStatus = { ok: boolean; error: string; checking: boolean; models: ModelInfo[]; baseUrl: string; checkedAt: number };
 export type ProfileType = 'ollama' | 'tiiny' | 'openai';
-export type ProfileSummary = { name: string; type: ProfileType; url: string; label: string; model: string; hasKey: boolean };
+export type ProfileSummary = { name: string; type: ProfileType; url: string; label: string; model: string; hasKey: boolean; cloud?: string };
 
 export type Profile = {
   type: ProfileType;
   url: string;
   apiKey?: string;
+  /** A cloud AI service (Claude, ChatGPT, Grok…) connected with your own key. */
+  cloud?: string;
+  /** When you agreed that the service's own rules apply. */
+  cloudAgreed?: string;
+  /** Seconds without a reply before giving up; empty means no limit. */
+  idleTimeout?: number;
   model?: string;
   label?: string;
   contextWindow?: number;

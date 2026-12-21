@@ -47,7 +47,7 @@ const FEATURES: { icon: any; title: string; text: string }[] = [
 
 const PROMISES: { title: string; text: string }[] = [
   { title: 'Your models, your rules.', text: 'CruzCode adds no filters and no refusals of its own. What your model answers is what you get.' },
-  { title: 'Nothing leaves.', text: 'No accounts, no telemetry, no cloud service. It talks only to models you run, and to sites you ask it to visit.' },
+  { title: 'Nothing leaves unless you say so.', text: 'No accounts, no telemetry. It talks to models you run, to sites you ask it to visit, and to a cloud AI only if you add one with your own key.' },
   { title: 'Nothing is gone for 7 days.', text: 'Every delete is a pause, not an ending.' },
   { title: 'Every version is kept.', text: 'Each installer is numbered and never overwrites the last one.' },
 ];
@@ -122,9 +122,10 @@ function Loop({ turbo }: { turbo: boolean }) {
           <path d="M-6,30 a14,14 0 0 1 4,-27 a18,18 0 0 1 33,4 a12,12 0 0 1 1,23 z" fill="none" stroke="var(--muted)" strokeWidth="1.5" />
           <line x1="-8" y1="38" x2="34" y2="-6" stroke="var(--err)" strokeWidth="2" />
           <text x="13" y="56" textAnchor="middle" fontSize="9.5" fill="var(--muted)">no cloud</text>
+          <text x="13" y="68" textAnchor="middle" fontSize="8.5" fill="var(--muted)">unless you add one</text>
         </g>
       </svg>
-      <p className="mt-1 text-center text-[12px] text-muted">Every request goes around this loop and nowhere else.</p>
+      <p className="mt-1 text-center text-[12px] text-muted">Every request goes around this loop, and to a cloud AI only if you add one.</p>
     </div>
   );
 }

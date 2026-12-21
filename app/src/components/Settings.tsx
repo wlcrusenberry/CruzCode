@@ -4,7 +4,7 @@ import { exportDiagnostics } from '../lib/diagnostics';
 import { checkForUpdates } from '../lib/updates';
 import { useEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
-import { Plug, ScrollText, Palette, Code2, Database, Keyboard, Info, Plus, Trash2, RefreshCw, Check, Server, Cpu, Laptop, Globe2, ChevronLeft, Search, Loader2, Github, GitBranch, Lock, Gauge, Sparkles, LifeBuoy, Smartphone } from 'lucide-react';
+import { Plug, ScrollText, Palette, Code2, Database, Keyboard, Info, Plus, Trash2, RefreshCw, Check, Server, Cpu, Laptop, Globe2, ChevronLeft, Search, Loader2, Github, GitBranch, Lock, Gauge, Sparkles, LifeBuoy, Smartphone, Cloud } from 'lucide-react';
 import { Devices } from './Devices';
 import { Help } from './Help';
 import { Skills } from './Skills';
@@ -19,6 +19,7 @@ import { ModelBadges } from './Composer';
 import type { ModelInfo, Profile, ProfileType } from '../types';
 import { confirmAutoApprove } from '../lib/autoapprove';
 import { AboutPage } from './About';
+import { CloudEditor } from './CloudConnect';
 import { kbd, THIS_COMPUTER, IS_MAC } from '../lib/platform';
 
 const TABS = [
@@ -85,26 +86,109 @@ function useConfig() {
 // ---------- connections ----------
 
 const KINDS: { type: ProfileType; title: string; desc: string; icon: any; url: string; name: string; local?: boolean }[] = [
+  { type: 'tiiny', title: 'Tiiny Pocket', desc: 'Your Tiiny AI Pocket Lab, on the network or through TiinyOS.', icon: Cpu, url: 'http://openai.api.tiiny', name: 'Tiiny Pocket' },
   { type: 'ollama', title: `Ollama on ${THIS_COMPUTER}`, desc: 'Models you pulled with Ollama, running here.', icon: Laptop, url: 'http://127.0.0.1:11434', name: 'Ollama', local: true },
   { type: 'ollama', title: 'Ollama on another computer', desc: 'A Windows, Linux or Mac machine on your network.', icon: Server, url: 'http://192.168.1.', name: 'Ollama (remote)' },
-  { type: 'tiiny', title: 'Tiiny Pocket', desc: 'Your Tiiny AI Pocket Lab, on the network or through TiinyOS.', icon: Cpu, url: 'http://openai.api.tiiny', name: 'Tiiny Pocket' },
   { type: 'openai', title: 'OpenAI-compatible server', desc: 'LM Studio, vLLM, llama.cpp, LocalAI, Jan… any /v1 endpoint.', icon: Globe2, url: 'http://127.0.0.1:1234/v1', name: 'Custom' },
 ];
+const TIINY = 0;
+
+type Found = { type: string; url: string; models: number };
+
+/** New installs: look for the Tiiny Pocket first; if it isn't there, say so and offer the other sources. */
+function FindTiiny({ onTiiny, onOther, found, setFound, autoOpen }: { onTiiny: (auto: boolean) => void; onOther: () => void; found: Found[] | null; setFound: (f: Found[] | null) => void; autoOpen: boolean }) {
+  const [tiiny, setTiiny] = useState<boolean | null>(null);
+  const look = () => {
+    setTiiny(null);
+    setFound(null);
+    api('/api/discover')
+      .then((r) => {
+        setFound(r.found);
+        setTiiny(!!r.tiiny);
+        if (r.tiiny && autoOpen) onTiiny(true);
+      })
+      .catch(() => (setFound([]), setTiiny(false)));
+  };
+  useEffect(look, []);
+  const ollama = found?.find((f) => f.type === 'ollama');
+  if (tiiny === null)
+    return (
+      <div className="flex items-center gap-3 rounded-xl border border-line p-5 text-[13.5px]" role="status">
+        <Loader2 size={18} className="spin text-accent" />
+        <div className="flex-1">
+          <div className="font-medium">Looking for your Tiiny Pocket…</div>
+          <div className="text-[12.5px] text-muted">Checking TiinyOS on {THIS_COMPUTER}.</div>
+        </div>
+        <button onClick={onOther} className="text-[12.5px] text-muted hover:text-fg">
+          Use a different source
+        </button>
+      </div>
+    );
+  if (tiiny) {
+    const t = found?.find((f) => f.type === 'tiiny');
+    return (
+      <div className="flex items-center gap-3 rounded-xl border border-ok/50 bg-ok/10 p-5 text-[13.5px]">
+        <Cpu size={18} className="text-ok" />
+        <div className="flex-1">
+          <div className="font-medium">Tiiny Pocket found</div>
+          <div className="text-[12.5px] text-fg-2">Through TiinyOS on {THIS_COMPUTER}{t ? `, with ${t.models} models` : ''}.</div>
+        </div>
+        <Button variant="primary" onClick={() => onTiiny(false)}>
+          Connect to it
+        </Button>
+        <Button variant="ghost" onClick={onOther}>
+          Use a different source
+        </Button>
+      </div>
+    );
+  }
+  return (
+    <div className="rounded-xl border border-warn/50 bg-warn/10 p-5 text-[13.5px]" role="alert">
+      <div className="flex items-center gap-2 text-[14.5px] font-semibold">
+        <Cpu size={17} className="text-warn" /> Tiiny Pocket not detected
+      </div>
+      <p className="mt-2 text-fg-2">CruzCode looked for a Tiiny Pocket through TiinyOS on {THIS_COMPUTER} and didn't find one. If you have one:</p>
+      <ul className="mt-1.5 ml-4 list-disc space-y-0.5 text-fg-2">
+        <li>Make sure it's turned on and connected to {THIS_COMPUTER}.</li>
+        <li>Open the TiinyOS app and wait for it to say it's ready, then look again.</li>
+        <li>If it's on your network instead, enter its address (for example http://192.168.1.50).</li>
+      </ul>
+      <p className="mt-2 text-fg-2">
+        Or use a different source: Ollama, another server, or a cloud service like Claude or ChatGPT.
+        {ollama && <span className="text-ok"> Ollama is running on {THIS_COMPUTER} with {ollama.models} models.</span>}
+      </p>
+      <div className="mt-4 flex flex-wrap gap-2">
+        <Button variant="primary" onClick={onOther}>
+          Use a different source
+        </Button>
+        <Button variant="outline" onClick={look}>
+          <RefreshCw size={13} /> Look again
+        </Button>
+        <Button variant="ghost" onClick={() => onTiiny(false)}>
+          Enter its address
+        </Button>
+      </div>
+    </div>
+  );
+}
 
 function Connections() {
   const server = useStore((s) => s.server);
   const { cfg, reload } = useConfig();
-  const [editing, setEditing] = useState<string | null>(null); // profile name, or "new:<index>"
-  const [found, setFound] = useState<{ type: string; url: string; models: number }[] | null>(null);
-  useEffect(() => {
-    if (server && !server.profiles.length) api('/api/discover').then((r) => setFound(r.found)).catch(() => setFound([]));
-  }, [server?.profiles.length]);
+  const [editing, setEditing] = useState<string | null>(null); // profile name, "new:<index>", or "cloud"
+  const [found, setFound] = useState<Found[] | null>(null);
+  const [others, setOthers] = useState(false);
+  const [opened, setOpened] = useState(false); // the Tiiny opens by itself once; after Back you choose
   if (!cfg || !server) return <Spinner />;
-  if (editing) return <ProfileEditor key={editing} name={editing.startsWith('new:') ? null : editing} preset={editing.startsWith('new:') ? KINDS[Number(editing.slice(4))] : undefined} existing={editing.startsWith('new:') ? undefined : cfg.profiles[editing]} onDone={() => (setEditing(null), reload())} />;
+  const done = () => (setEditing(null), reload());
+  if (editing === 'cloud') return <CloudEditor name={null} onDone={done} />;
+  if (editing && !editing.startsWith('new:') && cfg.profiles[editing]?.cloud) return <CloudEditor key={editing} name={editing} existing={cfg.profiles[editing]} onDone={done} />;
+  if (editing) return <ProfileEditor key={editing} name={editing.startsWith('new:') ? null : editing} preset={editing.startsWith('new:') ? KINDS[Number(editing.slice(4))] : undefined} existing={editing.startsWith('new:') ? undefined : cfg.profiles[editing]} onDone={done} />;
+  const fresh = !server.profiles.length;
   return (
     <div>
       <h2 className="text-[17px] font-semibold">Connections</h2>
-      <p className="mt-1 mb-5 text-[13px] text-fg-2">CruzCode talks only to the model servers you add here. Nothing goes anywhere else.</p>
+      <p className="mt-1 mb-5 text-[13px] text-fg-2">CruzCode talks only to the model servers you add here. Cloud services are used only when you pick them; Auto never chooses them.</p>
       {server.profiles.length > 0 && (
         <div className="mb-6 space-y-2">
           {server.profiles.map((p) => {
@@ -117,9 +201,10 @@ function Connections() {
                   <div className="flex items-center gap-2 text-[14px] font-medium">
                     {p.label}
                     {active && <span className="rounded-full bg-accent-soft px-2 py-px text-[10.5px] font-semibold text-accent">DEFAULT</span>}
+                    {p.cloud && <span className="rounded-full bg-warn/20 px-2 py-px text-[10.5px] font-semibold text-warn">CLOUD</span>}
                   </div>
                   <div className="truncate text-[12px] text-muted">
-                    {p.type === 'ollama' ? 'Ollama' : p.type === 'tiiny' ? 'Tiiny Pocket' : 'OpenAI-compatible'} · {p.url} · {c?.ok ? `${c.models.length} models` : c?.checking ? 'connecting…' : c?.error || 'not connected'}
+                    {p.cloud ? "Cloud service · its provider's rules apply" : `${p.type === 'ollama' ? 'Ollama' : p.type === 'tiiny' ? 'Tiiny Pocket' : 'OpenAI-compatible'} · ${p.url}`} · {c?.ok ? `${c.models.length} models` : c?.checking ? 'connecting…' : c?.error || 'not connected'}
                   </div>
                   <div className="truncate text-[12px] text-fg-2">Model: {p.model || 'auto'}</div>
                 </div>
@@ -139,28 +224,42 @@ function Connections() {
           })}
         </div>
       )}
-      <div className="mb-2 text-[12.5px] font-medium text-fg-2">{server.profiles.length ? 'Add another' : 'Choose what to connect'}</div>
-      {found && found.length > 0 && !server.profiles.length && (
-        <div className="mb-3 rounded-xl border border-ok/40 bg-ok/10 px-4 py-2.5 text-[13px]">
-          Found on {THIS_COMPUTER}: {found.map((f) => `${f.type === 'ollama' ? 'Ollama' : 'TiinyOS'} (${f.models} models)`).join(', ')}. Pick it below.
-        </div>
-      )}
-      <div className="grid grid-cols-2 gap-2.5">
-        {KINDS.map((k, i) => {
-          const detected = found?.some((f) => f.type === k.type && (k.local ? f.url.includes('127.0.0.1') : k.type === 'tiiny'));
-          return (
-            <button key={i} onClick={() => setEditing(`new:${i}`)} className={clsx('flex items-start gap-3 rounded-xl border p-3.5 text-left hover:bg-hover', detected ? 'border-ok/60' : 'border-line')}>
-              <k.icon size={18} className="mt-0.5 shrink-0 text-accent" />
+      {fresh && !others && <FindTiiny found={found} setFound={setFound} autoOpen={!opened} onTiiny={() => (setOpened(true), setEditing(`new:${TIINY}`))} onOther={() => setOthers(true)} />}
+      {(!fresh || others) && (
+        <>
+          <div className="mb-2 text-[12.5px] font-medium text-fg-2">{server.profiles.length ? 'Add another' : 'Choose what to connect'}</div>
+          {found && found.length > 0 && fresh && (
+            <div className="mb-3 rounded-xl border border-ok/40 bg-ok/10 px-4 py-2.5 text-[13px]">
+              Found on {THIS_COMPUTER}: {found.map((f) => `${f.type === 'ollama' ? 'Ollama' : 'TiinyOS'} (${f.models} models)`).join(', ')}. Pick it below.
+            </div>
+          )}
+          <div className="grid grid-cols-2 gap-2.5">
+            {KINDS.map((k, i) => {
+              const detected = found?.some((f) => f.type === k.type && (k.local ? f.url.includes('127.0.0.1') : k.type === 'tiiny'));
+              return (
+                <button key={i} onClick={() => setEditing(`new:${i}`)} className={clsx('flex items-start gap-3 rounded-xl border p-3.5 text-left hover:bg-hover', detected ? 'border-ok/60' : 'border-line')}>
+                  <k.icon size={18} className="mt-0.5 shrink-0 text-accent" />
+                  <span>
+                    <span className="flex items-center gap-2 text-[13.5px] font-medium">
+                      {k.title} {detected && <span className="rounded-full bg-ok/20 px-1.5 text-[10.5px] text-ok">found</span>}
+                    </span>
+                    <span className="block text-[12px] text-muted">{k.desc}</span>
+                  </span>
+                </button>
+              );
+            })}
+            <button onClick={() => setEditing('cloud')} className="col-span-2 flex items-start gap-3 rounded-xl border border-line p-3.5 text-left hover:bg-hover">
+              <Cloud size={18} className="mt-0.5 shrink-0 text-accent" />
               <span>
                 <span className="flex items-center gap-2 text-[13.5px] font-medium">
-                  {k.title} {detected && <span className="rounded-full bg-ok/20 px-1.5 text-[10.5px] text-ok">found</span>}
+                  Cloud AI service <span className="rounded-full bg-warn/20 px-1.5 text-[10.5px] text-warn">your API key</span>
                 </span>
-                <span className="block text-[12px] text-muted">{k.desc}</span>
+                <span className="block text-[12px] text-muted">Claude, ChatGPT, Grok, Gemini, Mistral, DeepSeek, Groq or OpenRouter. Their own rules apply.</span>
               </span>
             </button>
-          );
-        })}
-      </div>
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -191,7 +290,7 @@ function ProfileEditor({ name, existing, preset, onDone }: { name: string | null
     }
   };
   useEffect(() => {
-    if (!name || preset?.local) void connect();
+    if (!name || preset?.local || preset?.type === 'tiiny') void connect();
   }, []);
 
   const save = async () => {
@@ -320,6 +419,9 @@ function ProfileEditor({ name, existing, preset, onDone }: { name: string | null
               <input className={inputCls} value={p.keepAlive ?? ''} onChange={(e) => set('keepAlive', e.target.value || undefined)} placeholder="5m" />
             </Field>
           )}
+          <Field label="Wait limit" hint="Seconds without a reply before giving up. Empty: no limit (Stop always works)">
+            <input className={inputCls} type="number" min="0" step="30" value={p.idleTimeout || ''} onChange={(e) => set('idleTimeout', e.target.value === '' || Number(e.target.value) <= 0 ? undefined : Number(e.target.value))} placeholder="no limit" />
+          </Field>
           <Field label="Images" hint="Can the model see images?">
             <select className={inputCls} value={p.vision === undefined ? '' : p.vision ? 'yes' : 'no'} onChange={(e) => set('vision', e.target.value === '' ? undefined : e.target.value === 'yes')}>
               <option value="">Detect</option>

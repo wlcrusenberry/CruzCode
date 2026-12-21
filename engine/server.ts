@@ -58,6 +58,7 @@ import type { TrashItem } from './trash.ts';
 import { beforeTurn, afterTurn, needsFirstCopy, sweepGuards } from './guard.ts';
 import { routeStats, recordOutcome, resetRouteStats } from './routestats.ts';
 import { knowledgeTool, needsSearch, embedKnowledge, embeddingModel } from './knowledge.ts';
+import { CLOUD_SERVICES, cloudService } from './cloud.ts';
 import { startLog, log, tailLog, logFile, redact } from './log.ts';
 
 const MIME: Record<string, string> = {
@@ -420,7 +421,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       github: githubPublic(),
       autoRoute: g.autoRoute !== false,
       autoValidate: g.autoValidate !== false,
-      profiles: Object.entries(g.profiles).map(([name, p]) => ({ name, type: p.type, url: p.url, label: p.label ?? name, model: p.model ?? '', hasKey: !!p.apiKey })),
+      profiles: Object.entries(g.profiles).map(([name, p]) => ({ name, type: p.type, url: p.url, label: p.label ?? name, model: p.model ?? '', hasKey: !!p.apiKey, cloud: p.cloud })),
       conn: Object.fromEntries(conn),
       conversations: store.listConversations(),
       projects: store.listProjects(),
@@ -436,7 +437,8 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
   const queryVector = async (profileName: string, projectId: string, text: string): Promise<number[] | null> => {
     const model = embeddingModel(conn.get(profileName)?.models ?? []);
     const prof = globalCfg().profiles[profileName];
-    if (!model || !prof || !text.trim()) return null;
+    // never upload a project's files to a cloud service to index them: keyword search instead
+    if (!model || !prof || prof.cloud || !text.trim()) return null;
     try {
       const p = new Provider({ ...prof });
       await embedKnowledge(projectId, p, model);
@@ -460,7 +462,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     const mainB = paramsB(main.info ?? ({ id: main.model } as any));
     const cands: Candidate[] = [];
     for (const [name, st] of conn)
-      if (st.ok && g.profiles[name])
+      if (st.ok && g.profiles[name] && !g.profiles[name].cloud)
         for (const m of st.models) if (m.id !== main.model && m.tools !== false && paramsB(m) > 0 && paramsB(m) < mainB) cands.push({ profile: name, profileType: g.profiles[name].type, model: m });
     const r = routeTask(cands, { kind: 'code', label: 'team work', needsTools: true });
     return r ? providerFor(r.profile, r.model) : null;
@@ -482,7 +484,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       return at > 0 && g.profiles[prof] && model ? providerFor(prof, model) : null;
     }
     const cands: Candidate[] = [];
-    for (const [name, st] of conn) if (st.ok && g.profiles[name]) for (const m of st.models) cands.push({ profile: name, profileType: g.profiles[name].type, model: m });
+    for (const [name, st] of conn) if (st.ok && g.profiles[name] && !g.profiles[name].cloud) for (const m of st.models) cands.push({ profile: name, profileType: g.profiles[name].type, model: m });
     const r = routeTask(cands, { kind: 'reasoning', label: 'planning', needsTools: false });
     if (!r || r.model === worker.model) return null;
     const best = cands.find((c) => c.profile === r.profile && c.model.id === r.model)!.model;
@@ -625,7 +627,8 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       mode,
       folder: b.folder ?? (mode === 'project' && proj ? projectFolder(proj) : (proj?.folder ?? null)),
       profile: b.profile ?? g.activeProfile,
-      model: b.model ?? (g.autoRoute !== false ? AUTO : g.profiles[g.activeProfile]?.model),
+      // Auto chooses among your own devices only: with nothing but cloud connections, start on your default model
+      model: b.model ?? (g.autoRoute !== false && Object.values(g.profiles).some((p) => !p.cloud) ? AUTO : g.profiles[g.activeProfile]?.model),
       webSearch: !!b.webSearch,
       permissionMode: ['default', 'acceptEdits', 'plan', 'yolo'].includes(b.permissionMode) ? b.permissionMode : (g.permissionMode ?? 'default'),
     });
@@ -652,7 +655,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
   const anyChatModel = (): Provider | null => {
     const g = globalCfg();
     const cands: Candidate[] = [];
-    for (const [name, st] of conn) if (st.ok && g.profiles[name]) for (const m of st.models) cands.push({ profile: name, profileType: g.profiles[name].type, model: m });
+    for (const [name, st] of conn) if (st.ok && g.profiles[name] && !g.profiles[name].cloud) for (const m of st.models) cands.push({ profile: name, profileType: g.profiles[name].type, model: m });
     const r = routeTask(cands, { kind: 'chat', label: 'skill draft', needsTools: false });
     return r ? providerFor(r.profile, r.model) : null;
   };
@@ -671,7 +674,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     if (c && c.model && c.model !== AUTO) prov = providerFor(c.profile ?? g.activeProfile, c.model);
     else {
       const cands: Candidate[] = [];
-      for (const [name, s] of conn) if (s.ok && g.profiles[name]) for (const m of s.models) cands.push({ profile: name, profileType: g.profiles[name].type, model: m });
+      for (const [name, s] of conn) if (s.ok && g.profiles[name] && !g.profiles[name].cloud) for (const m of s.models) cands.push({ profile: name, profileType: g.profiles[name].type, model: m });
       const r = routeTask(cands, { kind: 'chat', label: 'commit message', needsTools: false });
       if (!r) throw new Error('Connect a model first.');
       prov = providerFor(r.profile, r.model);
@@ -831,9 +834,14 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       const task = classifyTask({ text, mode: c.mode, hasImages: atts.some((a) => a.kind === 'image'), attachedChars });
       if (![...conn.values()].some((x) => x.ok)) await Promise.all(Object.keys(g0.profiles).map((n) => checkConnection(n)));
       const cands: Candidate[] = [];
-      for (const [name, st] of conn) if (st.ok && g0.profiles[name]) for (const m of st.models) cands.push({ profile: name, profileType: g0.profiles[name].type, model: m });
+      for (const [name, st] of conn) if (st.ok && g0.profiles[name] && !g0.profiles[name].cloud) for (const m of st.models) cands.push({ profile: name, profileType: g0.profiles[name].type, model: m });
       routed = routeTask(cands, task, { stats: routeStats(), prefs: g0.routePrefs, skip: noChat });
-      if (!routed) throw new Error('Auto needs a connected model server. Check Settings → Connections.');
+      if (!routed)
+        throw new Error(
+          cands.length || !Object.values(g0.profiles).some((p) => p.cloud)
+            ? 'Auto needs a connected model server. Check Settings → Connections.'
+            : 'Auto only uses models on your own devices, and none is connected. To use a cloud service, pick its model from the model menu.',
+        );
     }
     const agent = await agentFor(routed ? { ...c, profile: routed.profile, model: routed.model } : c);
     const provider = agent.provider;
@@ -1505,6 +1513,13 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
               }
               const old = g.profiles[n];
               const next: Profile = { ...(old ?? {}), ...pr };
+              if (next.cloud) {
+                const svc = cloudService(next.cloud);
+                if (!svc) return json(res, 400, { error: `Unknown cloud service: ${next.cloud}` });
+                if (!next.cloudAgreed) return json(res, 400, { error: `Agree that ${svc.company}'s rules apply before connecting ${svc.name}.` });
+                next.type = 'openai';
+                next.url = svc.url;
+              }
               if (typeof pr.apiKey === 'string' && pr.apiKey.startsWith('••••')) next.apiKey = old?.apiKey;
               for (const k of Object.keys(next) as (keyof Profile)[]) if (next[k] === '' || next[k] === null) delete next[k];
               g.profiles[n] = next;
@@ -1574,11 +1589,15 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           if (key?.startsWith('••••')) {
             // the saved key only goes back to the server it was saved for, never to a new address
             const saved = globalCfg().profiles[b.name];
-            const same = saved && saved.type === type && endpointOf(saved).baseUrl === endpointOf({ type, url: String(b.url ?? '') }).baseUrl;
+            const same = saved && (b.cloud ? saved.cloud === b.cloud : saved.type === type && endpointOf(saved).baseUrl === endpointOf({ type, url: String(b.url ?? '') }).baseUrl);
             key = same ? saved.apiKey : undefined;
             if (!same) return json(res, 200, { ok: false, error: 'The address changed, so enter the API key again (the saved key only goes to the server it was saved for).' });
           }
-          const prof: Profile = { type, url: String(b.url ?? ''), apiKey: key || undefined };
+          const svc = b.cloud ? cloudService(String(b.cloud)) : undefined;
+          if (b.cloud && !svc) return json(res, 200, { ok: false, error: `Unknown cloud service: ${b.cloud}` });
+          if (svc && !b.agreed) return json(res, 200, { ok: false, error: `Agree that ${svc.company}'s rules apply first. Nothing is sent to ${svc.company} until you do.` });
+          if (svc && !key) return json(res, 200, { ok: false, error: `Enter your ${svc.company} API key. Get one at ${svc.keyUrl}` });
+          const prof: Profile = svc ? { type: 'openai', url: svc.url, apiKey: key, cloud: svc.id } : { type, url: String(b.url ?? ''), apiKey: key || undefined };
           const prov = new Provider(prof);
           try {
             return json(res, 200, { ok: true, models: await prov.listModels(), baseUrl: prov.baseUrl });
@@ -1591,6 +1610,8 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           await checkConnection(String(b.profile ?? globalCfg().activeProfile));
           return json(res, 200, { ok: true });
         }
+        case 'GET /api/cloud-services':
+          return json(res, 200, { services: CLOUD_SERVICES.map(({ id, name, company, keyUrl, suggested }) => ({ id, name, company, keyUrl, suggested })) });
         case 'GET /api/discover': {
           // first run: look for Ollama on this Mac and TiinyOS's local proxy
           const probe = async (type: Profile['type'], u: string) => {
@@ -1601,8 +1622,9 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
               return { type, url: u, ok: false, models: 0 };
             }
           };
-          const found = await Promise.all([probe('ollama', 'http://127.0.0.1:11434'), probe('tiiny', 'http://openai.api.tiiny')]);
-          return json(res, 200, { found: found.filter((f) => f.ok) });
+          // the Tiiny Pocket comes first: new installs look for it before anything else
+          const found = await Promise.all([probe('tiiny', 'http://openai.api.tiiny'), probe('ollama', 'http://127.0.0.1:11434')]);
+          return json(res, 200, { found: found.filter((f) => f.ok), tiiny: found[0].ok });
         }
         case 'POST /api/pick-folder': {
           const b = await readBody(req);
@@ -2182,7 +2204,11 @@ function friendlyConn(e: any, prof: Profile): string {
     return /127\.0\.0\.1|localhost/.test(prof.url)
       ? 'Ollama is not running on this Mac. Start the Ollama app (or run `ollama serve`) and try again.'
       : `Couldn't reach Ollama at ${prof.url}. On that computer set OLLAMA_HOST=0.0.0.0, restart Ollama, and allow port 11434 through its firewall.`;
-  if (prof.type === 'tiiny' && /refused|unreachable|unknown host|timed out/i.test(msg))
-    return `Couldn't reach the Tiiny at ${prof.url}. Check that it is on and on the same network, and that TiinyOS is open.`;
+  if (prof.type === 'tiiny' && /refused|reached|reaching|doesn't exist|longer than/i.test(msg))
+    return `Couldn't reach the Tiiny at ${prof.url}: ${msg} Check that it's on and on the same network, and that TiinyOS is open.`;
+  const svc = cloudService(prof.cloud);
+  if (svc && (e?.status === 401 || e?.status === 403 || /HTTP 40[13]/.test(msg)))
+    return `${svc.company} rejected the API key. ${svc.company} said: "${msg.replace(/^.*?HTTP 40[13]\)?:?\s*/, '') || 'not authorized'}". Check that you copied the whole key, or make a new one at ${svc.keyUrl}`;
+  if (svc) return `${svc.company}: ${msg}`;
   return msg;
 }

@@ -360,7 +360,7 @@ function ConnectPrompt() {
   return (
     <div className="rounded-2xl border border-line bg-card p-6 text-center shadow-pop">
       <div className="text-[17px] font-semibold">Connect your model to start</div>
-      <p className="mx-auto mt-2 max-w-md text-[13.5px] text-fg-2">CruzCode runs entirely on models you host: Ollama on {THIS_COMPUTER} or another computer, a Tiiny Pocket, or any OpenAI-compatible server. Nothing is sent anywhere else.</p>
+      <p className="mx-auto mt-2 max-w-md text-[13.5px] text-fg-2">Connect your Tiiny Pocket, Ollama on {THIS_COMPUTER} or another computer, or any OpenAI-compatible server. You can also add a cloud AI like Claude or ChatGPT with your own key; nothing goes to one unless you add it.</p>
       <Button variant="primary" className="mt-5" onClick={() => useStore.getState().setModal({ kind: 'settings', tab: 'connections' })}>
         Connect a model
       </Button>

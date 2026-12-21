@@ -45,8 +45,13 @@ export type Profile = {
   /** The model accepts images (Read on a picture shows it to the model). */
   vision?: boolean;
   headers?: Record<string, string>;
-  /** Seconds to wait without receiving a byte before giving up on a request. */
+  /** Seconds to wait without receiving a byte before giving up on a request. Unset or 0: no limit (the default; a
+   *  local model can take a long time to load or read a long prompt, and Stop always works). */
   idleTimeout?: number;
+  /** A cloud AI service (engine/cloud.ts id, e.g. "anthropic", "openai"), connected with the owner's own key. */
+  cloud?: string;
+  /** When the owner agreed that the cloud service's own rules apply (ISO time). Required for a cloud connection. */
+  cloudAgreed?: string;
 };
 
 export type McpServerConfig = {
