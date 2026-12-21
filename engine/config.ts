@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-export const VERSION = '0.0.4';
+export const VERSION = '0.0.5';
 /** CruzCode's releases: a public repository that holds only installers and signed update files (the code is private). */
 export const RELEASES_REPO = 'wlcrusenberry/CruzCode-releases';
 export const DEFAULT_UPDATE_FEED = process.env.CRUZ_DEFAULT_UPDATE_FEED || `https://github.com/${RELEASES_REPO}/releases/latest/download/latest.json`;
