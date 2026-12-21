@@ -915,7 +915,10 @@ function DataTab() {
       <p className="text-[13px] text-fg-2">CruzCode keeps a log of errors and of each reply (no message text, no keys). A diagnostics file has the log, versions and connection status, with every secret removed, to look at or to share when something goes wrong.</p>
       {server.logFile && <Row label="Engine log" value={server.logFile} onOpen={() => reveal(server.logFile!)} />}
       <div className="flex gap-2">
-        <Button onClick={() => void exportDiagnostics()}>Export diagnostics…</Button>
+        <Button onClick={() => useStore.getState().setModal({ kind: 'feedback', tab: 'problem' })}>Report a problem…</Button>
+        <Button variant="outline" onClick={() => useStore.getState().setModal({ kind: 'feedback', tab: 'idea' })}>Suggest a feature…</Button>
+        <Button variant="outline" onClick={() => useStore.getState().setModal({ kind: 'feedback', tab: 'message' })}>Message the developer…</Button>
+        <Button variant="ghost" onClick={() => void exportDiagnostics()}>Export diagnostics…</Button>
       </div>
     </div>
   );

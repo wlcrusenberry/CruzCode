@@ -17,6 +17,7 @@ import { copyText } from './components/ui';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Tour, startTour, tourDone } from './components/Tour';
 import { exportDiagnostics } from './lib/diagnostics';
+import { FeedbackModal } from './components/ReportProblem';
 import { AutoApproveHost } from './lib/autoapprove';
 import { UpdateDialog } from './components/UpdateDialog';
 import { kbd } from './lib/platform';
@@ -115,6 +116,7 @@ export function App() {
       {modal?.kind === 'newProject' && <NewProjectModal />}
       {modal?.kind === 'publish' && <PublishModal />}
       {modal?.kind === 'update' && <UpdateDialog update={modal.update} />}
+      {modal?.kind === 'feedback' && <FeedbackModal kind={modal.tab} />}
       <AutoApproveHost />
       <Toasts />
       <Tour />
@@ -145,6 +147,12 @@ function runCommand(cmd: string) {
       return stopConversation();
     case 'diagnostics':
       return exportDiagnostics();
+    case 'report':
+      return st.setModal({ kind: 'feedback', tab: 'problem' });
+    case 'suggest':
+      return st.setModal({ kind: 'feedback', tab: 'idea' });
+    case 'message':
+      return st.setModal({ kind: 'feedback', tab: 'message' });
     case 'updates':
       return checkForUpdates();
     case 'toggleSidebar': {

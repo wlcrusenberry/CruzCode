@@ -369,7 +369,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         app,
         "Help",
         true,
-        &[&item("tour", "Take the Tour", None)?, &item("help", "CruzCode Help", None)?, &sep()?, &item("shortcuts", "Keyboard Shortcuts", Some("CmdOrCtrl+/"))?, &sep()?, &item("diagnostics", "Export Diagnostics…", None)?, #[cfg(not(target_os = "macos"))] &item("updates", "Check for Updates…", None)?],
+        &[&item("tour", "Take the Tour", None)?, &item("help", "CruzCode Help", None)?, &sep()?, &item("shortcuts", "Keyboard Shortcuts", Some("CmdOrCtrl+/"))?, &sep()?, &item("report", "Report a Problem…", None)?, &item("suggest", "Suggest a Feature…", None)?, &item("message", "Message the Developer…", None)?, &item("diagnostics", "Export Diagnostics…", None)?, #[cfg(not(target_os = "macos"))] &item("updates", "Check for Updates…", None)?],
     )?;
     Menu::with_items(app, &[&app_menu, &file, &edit, &view, &chat, &window, &help])
 }

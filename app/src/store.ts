@@ -29,7 +29,7 @@ type S = {
   checkpointsTick: number;
   panel: { open: boolean; tab: PanelTab; artifactKey: string | null; adhoc: Artifact | null; file: string | null; width: number };
   sidebarOpen: boolean;
-  modal: null | { kind: 'settings'; tab?: string } | { kind: 'search' } | { kind: 'shortcuts' } | { kind: 'package' } | { kind: 'newProject' } | { kind: 'publish' } | { kind: 'update'; update: import('./lib/updates').UpdateInfo };
+  modal: null | { kind: 'settings'; tab?: string } | { kind: 'search' } | { kind: 'shortcuts' } | { kind: 'package' } | { kind: 'newProject' } | { kind: 'publish' } | { kind: 'feedback'; tab?: import('./components/ReportProblem').FeedbackKind } | { kind: 'update'; update: import('./lib/updates').UpdateInfo };
   toasts: Toast[];
   /** The guided tour is showing. */
   tour: boolean;

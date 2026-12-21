@@ -372,6 +372,34 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     );
   };
 
+  /** For Report a problem: short and safe to post publicly (no addresses, paths, settings or chat text), shown to
+   *  the user to read and edit before anything is sent. */
+  const reportSummary = () => {
+    const home = os.homedir();
+    const tidy = (t: string) => redact(t.split(home).join('~')).replace(/https?:\/\/[^\s"')]+/g, '<address>').replace(/\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b/g, '<address>');
+    const g = globalCfg();
+    const conns = Object.entries(g.profiles ?? {}).map(([n, p]) => {
+      const s = conn.get(n);
+      return `- ${p.cloud ? `cloud (${p.cloud})` : p.type}: ${s?.ok ? `connected, ${s.models.length} models` : `not connected${s?.error ? ` (${tidy(s.error).slice(0, 160)})` : ''}`}`;
+    });
+    const problems = tailLog(3000)
+      .split('\n')
+      .filter((l) => /^\S+ (WARN|ERROR) /.test(l))
+      .slice(-25)
+      .map((l) => tidy(l).slice(0, 300));
+    return [
+      `**CruzCode ${VERSION}** on ${{ darwin: 'macOS', win32: 'Windows', linux: 'Linux' }[process.platform as string] ?? process.platform} ${os.release()} (${process.arch})${process.env.CRUZ_IN_DOCKER ? ', in Docker' : ''}`,
+      '',
+      '**Connections**',
+      ...(conns.length ? conns : ['- none']),
+      '',
+      `**Recent warnings and errors** (${problems.length})`,
+      '```',
+      ...(problems.length ? problems : ['none']),
+      '```',
+    ].join('\n');
+  };
+
   // ---------- updates ----------
   // your own feed when Settings → About has one, else CruzCode's public releases on GitHub
   const updateFeed = () => {
@@ -1876,6 +1904,8 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           pushState();
           return json(res, 200, { ok: true });
         }
+        case 'GET /api/report-summary':
+          return json(res, 200, { text: reportSummary(), version: VERSION, platform: process.platform });
         case 'GET /api/update':
           try {
             return json(res, 200, await checkForUpdate());
