@@ -121,7 +121,7 @@ test('trash: Git discard and branch delete can be undone', async () => {
   fs.writeFileSync(path.join(a, 'app.js'), 'my work\n');
   fs.writeFileSync(path.join(a, 'new.js'), 'brand new\n');
   const d = await G.action(a, 'discard', { all: true });
-  assert.equal(fs.readFileSync(path.join(a, 'app.js'), 'utf8'), 'v1\n', 'reverted');
+  assert.equal(fs.readFileSync(path.join(a, 'app.js'), 'utf8').replace(/\r\n/g, '\n'), 'v1\n', 'reverted'); // line ends may follow core.autocrlf
   assert.equal(fs.existsSync(path.join(a, 'new.js')), false, 'new file removed');
   await T.restoreFromTrash(d.trashed);
   assert.equal(fs.readFileSync(path.join(a, 'app.js'), 'utf8'), 'my work\n', 'my changes are back in place');

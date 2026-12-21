@@ -796,7 +796,8 @@ function fileList(root: string): string {
     for (const e of ents) {
       if (out.length >= 150) return;
       if (e.name.startsWith('.') || SKIP_DIRS.has(e.name)) continue;
-      const rel = path.relative(root, path.join(dir, e.name));
+      // forward slashes on every system: models read and write paths that way (src/a.js, not src\a.js)
+      const rel = path.relative(root, path.join(dir, e.name)).split(path.sep).join('/');
       if (e.isDirectory()) {
         if (depth < 5) walk(path.join(dir, e.name), depth + 1);
       } else out.push(rel);

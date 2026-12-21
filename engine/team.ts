@@ -101,7 +101,7 @@ export function fileList(root: string, max = 200): string {
       const full = path.join(dir, e.name);
       if (e.isDirectory()) {
         if (depth < 5) walk(full, depth + 1);
-      } else out.push(path.relative(root, full));
+      } else out.push(path.relative(root, full).split(path.sep).join('/')); // forward slashes on every system
     }
   };
   walk(root, 0);

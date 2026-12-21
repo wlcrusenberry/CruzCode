@@ -37,7 +37,8 @@ test('git: init, stage, commit, branch, merge, push, pull, clone', async () => {
   fs.writeFileSync(path.join(a, 'app.js'), 'console.log(2)\n');
   assert.match((await G.action(a, 'diff', { path: 'app.js' })).diff, /\+console\.log\(2\)/);
   await G.action(a, 'discard', { paths: ['app.js'] });
-  assert.equal(fs.readFileSync(path.join(a, 'app.js'), 'utf8'), 'console.log(1)\n');
+  // git may convert line endings on checkout (core.autocrlf, as on Windows): compare the text, not the line ends
+  assert.equal(fs.readFileSync(path.join(a, 'app.js'), 'utf8').replace(/\r\n/g, '\n'), 'console.log(1)\n');
 
   // branch, commit, merge back
   await G.action(a, 'checkout', { branch: 'feature/x', create: true });
