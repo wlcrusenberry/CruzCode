@@ -104,11 +104,25 @@ const updates = { platforms: {} };
 const addUpdate = (platform, dir, file) => {
   const sigFile = `${file}.sig`;
   if (!fs.existsSync(file) || !fs.existsSync(sigFile)) fail(`The update bundle or its signature is missing: ${file}`);
+  if (Math.min(fs.statSync(file).mtimeMs, fs.statSync(sigFile).mtimeMs) < BUILD_STARTED - 1000) fail(`The update bundle ${file} (or its signature) is older than this build`);
   const name = path.basename(file).replace(/\s+/g, '_');
   const dest = path.join(DIST, 'updates', dir);
   fs.mkdirSync(dest, { recursive: true });
   fs.copyFileSync(file, path.join(dest, name), fs.constants.COPYFILE_EXCL);
   updates.platforms[platform] = { signature: fs.readFileSync(sigFile, 'utf8').trim(), url: `${dir}/${encodeURIComponent(name)}` };
+};
+
+// The bundle this build just made: its exact name, and written after the build started. Old bundles stay in the
+// same folders (Cruz_0.0.5_x64-setup.exe from an earlier app name once got shipped as CruzCode 0.0.5's installer,
+// because a "contains the version" match sorted it last), so a name match alone is never enough.
+const BUILD_STARTED = Date.now();
+const freshBundle = (dir, name) => {
+  const p = path.join(dir, name);
+  if (!fs.existsSync(p)) fail(`The build did not make ${name} in ${dir}`);
+  if (fs.statSync(p).mtimeMs < BUILD_STARTED - 1000) fail(`${name} in ${dir} is older than this build: it's a leftover, not what was just built`);
+  const sig = `${p}.sig`;
+  if (fs.existsSync(sig) && fs.statSync(sig).mtimeMs < BUILD_STARTED - 1000) fail(`${name}.sig is older than this build`);
+  return name;
 };
 
 // ---------- gates: nothing is built or bumped unless the code passes ----------
@@ -230,8 +244,7 @@ if (MAC) {
   const sig = spawnSync('codesign', ['--verify', '--deep', '--strict', app], { encoding: 'utf8' });
   if (sig.status !== 0) fail(`CruzCode.app's signature does not verify: ${sig.stderr}`);
   const dmgDir = path.join(bundleDir, 'dmg');
-  const dmg = fs.readdirSync(dmgDir).filter((f) => f.endsWith('.dmg') && f.includes(VERSION)).pop();
-  if (!dmg) fail(`No ${VERSION} DMG in ${dmgDir}`);
+  const dmg = freshBundle(dmgDir, `CruzCode_${VERSION}_${arch}.dmg`);
   const ver = spawnSync('hdiutil', ['verify', path.join(dmgDir, dmg)], { encoding: 'utf8' });
   if (ver.status !== 0) fail(`The DMG does not verify: ${ver.stderr}`);
   console.log('  ✓ app contents, version, signature and DMG checksum');
@@ -287,8 +300,7 @@ if (WIN) {
   console.log('\n▸ Verifying the Windows installer');
   const rel = path.join(ROOT, 'src-tauri', 'target', WIN_TARGET, 'release');
   const nsisDir = path.join(rel, 'bundle', 'nsis');
-  const setup = fs.readdirSync(nsisDir).filter((f) => f.endsWith('-setup.exe') && f.includes(VERSION)).pop();
-  if (!setup) fail(`No ${VERSION} installer in ${nsisDir}`);
+  const setup = freshBundle(nsisDir, `CruzCode_${VERSION}_x64-setup.exe`);
   const buf = fs.readFileSync(path.join(nsisDir, setup));
   if (buf.toString('latin1', 0, 2) !== 'MZ' || !buf.includes(Buffer.from('NullsoftInst'))) fail('The installer is not an NSIS Windows program');
   const script = fs.readFileSync(path.join(rel, 'nsis', 'x64', 'installer.nsi'), 'utf8');

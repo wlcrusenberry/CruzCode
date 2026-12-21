@@ -49,7 +49,8 @@ jobs:
           set -e
           ENGINE=src-tauri/binaries/cruz-engine-x86_64-pc-windows-msvc.exe
           export CRUZ_DATA="$RUNNER_TEMP/data" CRUZ_HOME="$RUNNER_TEMP/home" CRUZ_GUI_TOKEN=ci CRUZ_RESOURCES="$PWD"
-          "$ENGINE" --gui-server > engine.log 2>&1 &
+          # the engine exits when its input closes (that's how it goes away with the app), so keep it open
+          sleep 600 | "$ENGINE" --gui-server > engine.log 2>&1 &
           for i in $(seq 1 60); do
             URL=$(grep -o 'http://127.0.0.1:[0-9]*' engine.log | head -1 || true)
             [ -n "$URL" ] && break
@@ -57,7 +58,7 @@ jobs:
           done
           cat engine.log
           [ -n "$URL" ] || { echo "The engine never printed its address"; exit 1; }
-          curl -fsS -H 'x-cruz-token: ci' "$URL/api/state" | head -c 300
+          curl -fsS --retry 5 --retry-connrefused --retry-delay 1 -H 'x-cruz-token: ci' "$URL/api/state" | head -c 300
           echo
           kill %1 || true
 
