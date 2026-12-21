@@ -95,6 +95,8 @@ export type PromptInput = {
   /** The model runs on this machine or the private network. */
   local?: boolean;
   directMode?: boolean;
+  /** Shared memory is on: the other chats and projects, and any this message names. */
+  shared?: string;
 };
 
 export function systemPromptFor(o: PromptInput): string {
@@ -106,6 +108,7 @@ export function systemPromptFor(o: PromptInput): string {
   const pc = projectContext(conv, knowledgeBudget, o.userText, o.queryVec);
   if (pc) extra.push(pc);
   const guide = packagingGuide(o.userText);
+  if (o.shared) extra.push(o.shared);
 
   if (conv.mode === 'project') {
     const base = buildSystemPrompt({

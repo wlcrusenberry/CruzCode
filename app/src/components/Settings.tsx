@@ -399,6 +399,71 @@ function Instructions() {
         <textarea className={inputCls + ' h-28 resize-y font-mono text-[12.5px]'} value={cfg.systemPrompt} onChange={(e) => ch('systemPrompt', e.target.value)} />
       </Field>
       <SaveBar dirty={dirty} onSave={async () => (await api('/api/config', { aboutMe: cfg.aboutMe, appendSystemPrompt: cfg.appendSystemPrompt, systemPrompt: cfg.systemPrompt }), setDirty(false), void reload())} />
+      <SharedMemory on={!!cfg.crossChat} onSaved={(v) => setCfg({ ...cfg, crossChat: v })} />
+    </div>
+  );
+}
+
+/** Shared memory across chats: off by default; turning it on takes agreeing to a notice. Saves at once. */
+export function SharedMemory({ on, onSaved }: { on: boolean; onSaved: (v: boolean) => void }) {
+  const [asking, setAsking] = useState(false);
+  const [agreed, setAgreed] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const save = async (v: boolean) => {
+    setSaving(true);
+    try {
+      await api('/api/config', { crossChat: v });
+      onSaved(v);
+      useStore.getState().toast(v ? 'Shared memory is on: chats can see your other chats and projects.' : 'Shared memory is off: each chat sees only itself and its project.', 'ok');
+    } catch (e: any) {
+      useStore.getState().toast(e.message, 'err');
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <div className="rounded-xl border border-line p-4">
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <div className="text-[14px] font-semibold">Let chats see each other</div>
+          <p className="mt-1 text-[12.5px] text-fg-2">
+            When this is on, you can refer to another chat or project (“like in my budget chat”, “use the API from my Weather project”) and Cruz-Vibe finds it and reads it. Off by default.
+          </p>
+        </div>
+        <Toggle on={on} onChange={(v) => (v ? (setAgreed(false), setAsking(true)) : void save(false))} label={on ? 'On' : 'Off'} />
+      </div>
+      {asking && (
+        <Modal
+          title="Let chats see each other?"
+          onClose={() => setAsking(false)}
+          width={520}
+          footer={
+            <>
+              <Button variant="ghost" onClick={() => setAsking(false)}>
+                Cancel
+              </Button>
+              <Button variant="primary" disabled={!agreed || saving} onClick={async () => (await save(true), setAsking(false))}>
+                Turn on
+              </Button>
+            </>
+          }
+        >
+          <div className="space-y-3 p-5 text-[13.5px] text-fg-2">
+            <p>With shared memory on, every chat and project can see the others:</p>
+            <ul className="list-disc space-y-1.5 pl-5">
+              <li>The model in any chat gets a list of your chats and projects, and can read their messages, instructions and knowledge files.</li>
+              <li>Something private you wrote in one chat can come up in another, including chats in Code mode.</li>
+              <li>The text is sent to whichever model the chat uses. If a chat uses a model on another computer, that computer receives it.</li>
+              <li>Longer prompts take more of the model's context and can make replies slower.</li>
+            </ul>
+            <p>Nothing leaves your own model servers, and you can turn this off at any time.</p>
+            <label className="flex cursor-pointer items-start gap-2 pt-1 text-fg">
+              <input type="checkbox" className="mt-0.5" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
+              <span>I understand that my chats and projects will be shared between each other.</span>
+            </label>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }

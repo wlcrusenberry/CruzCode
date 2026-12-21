@@ -111,6 +111,9 @@ export type Config = {
   autoRoute?: boolean;
   /** Models on this machine or the private network are told to carry out every request. Default true. */
   directMode?: boolean;
+  /** Shared memory: every chat can see the user's other chats and projects (Settings → Instructions). Default off;
+   *  turned on only after the user agrees to the notice. */
+  crossChat?: boolean;
   /** Keep a local record of what requests are about, to recommend skills (Settings → Skills). Default on. */
   learnActivity?: boolean;
   /** The guided tour was finished or skipped. */

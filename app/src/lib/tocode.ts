@@ -36,6 +36,12 @@ export async function enterCode(conv: { id: string; folder?: string | null; titl
     await chatToCode(conv.id, false);
     return;
   }
+  // a new chat in a project: it works in the project's folder (made on the first message if the project has none)
+  if (st.draft.projectId) {
+    const proj = st.server?.projects.find((p) => p.id === st.draft.projectId);
+    useStore.setState({ draft: { ...st.draft, mode: 'project', folder: proj?.folder ?? null } as any });
+    return;
+  }
   // a new chat that hasn't been sent yet: give the draft a folder
   try {
     const r = await api<{ folder: string }>('/api/project-folder', { name: 'project' });

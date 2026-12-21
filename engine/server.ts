@@ -19,6 +19,7 @@ import type { ContentPart, ModelInfo } from './provider.ts';
 import { Agent } from './agent.ts';
 import { deviceAccess } from './devices.ts';
 import { Permissions, realish } from './permissions.ts';
+import { crossChatContext, crossChatTools } from './crosschat.ts';
 import { builtinTools } from './tools/index.ts';
 import { WebFetch, WebSearch } from './tools/web.ts';
 import { discoverSkills, makeSkillTool } from './tools/misc.ts';
@@ -32,7 +33,7 @@ import type { AskRequest } from './ui.ts';
 import { applyEvent, finishBlocks, blocksText } from './blocks.ts';
 import type { Block } from './blocks.ts';
 import * as store from './store.ts';
-import type { Conversation, Node, Attachment } from './store.ts';
+import type { Conversation, Node, Attachment, Project } from './store.ts';
 import { systemPromptFor } from './chat.ts';
 import { classify as classifyTask, route as routeTask, isLocalUrl, paramsB } from './router.ts';
 import { assistOf } from './assist.ts';
@@ -494,7 +495,8 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     if (c.mode === 'project' && (!folder || !fs.existsSync(folder))) throw new Error('Choose a folder for this project first: Project mode works in a folder on disk.');
     const hasKnowledge = !!store.getProject(c.projectId)?.knowledge.length;
     const skillKey = discoverSkills(c.mode === "project" ? (folder ?? null) : null).map((s) => s.name).join(',');
-    const key = `${c.mode}|${folder}|${profileName}|${provider.model}|${c.webSearch ? 1 : 0}|${hasKnowledge ? 1 : 0}|${skillKey}|${JSON.stringify(g.profiles[profileName])}`;
+    const shared = g.crossChat === true;
+    const key = `${c.mode}|${folder}|${profileName}|${provider.model}|${c.webSearch ? 1 : 0}|${shared ? 1 : 0}|${hasKnowledge ? 1 : 0}|${skillKey}|${JSON.stringify(g.profiles[profileName])}`;
     const cached = agents.get(c.id);
     if (cached?.key === key) return cached.agent;
 
@@ -504,6 +506,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     let mcp: McpClient[] = cached?.mcp ?? [];
     if (c.mode === 'project' && !cached && Object.keys(cfg.mcpServers ?? {}).length) mcp = await startMcpServers(cfg.mcpServers, root);
     const tools = c.mode === 'project' ? [...builtinTools(cfg, skills), ...mcp.flatMap((m) => m.tools)] : [...(c.webSearch ? [WebSearch, WebFetch] : []), ...(skills.length ? [makeSkillTool(skills)] : [])];
+    if (shared) tools.push(...crossChatTools(c.id));
     if (hasKnowledge && c.projectId) {
       const pid = c.projectId;
       tools.push(knowledgeTool(pid, (q) => queryVector(profileName, pid, q)));
@@ -538,6 +541,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           queryVec,
           local: isLocalUrl(globalCfg().profiles[profileName]?.url ?? ''),
           directMode: globalCfg().directMode !== false,
+          shared: globalCfg().crossChat === true ? crossChatContext(c.id, userText, Math.floor(provider.contextWindow * 3.5 * 0.2)) : undefined,
         }),
     });
     if (cached && c.mode === 'project' && cached.agent.cwd.startsWith(root)) agent.cwd = cached.agent.cwd;
@@ -599,13 +603,22 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     return (words.length > 60 ? words.slice(0, 57) + '…' : words).replace(/[.?!:,;]+$/, '');
   };
 
+  /** The project's folder; a project without one gets a new folder named after it, linked to the project. */
+  const projectFolder = (proj: Project): string => {
+    if (proj.folder && fs.existsSync(proj.folder)) return proj.folder;
+    const folder = makeProjectFolder(proj.name);
+    store.updateProject(proj.id, { folder });
+    log('info', `project ${proj.id} → new folder ${folder}`);
+    return folder;
+  };
   const newConversation = (b: any) => {
     const g = globalCfg();
     const proj = store.getProject(b.projectId);
+    const mode = b.mode === 'project' ? 'project' : 'chat';
     return store.createConversation({
       projectId: proj?.id ?? null,
-      mode: b.mode === 'project' ? 'project' : 'chat',
-      folder: b.folder ?? proj?.folder ?? null,
+      mode,
+      folder: b.folder ?? (mode === 'project' && proj ? projectFolder(proj) : (proj?.folder ?? null)),
       profile: b.profile ?? g.activeProfile,
       model: b.model ?? (g.autoRoute !== false ? AUTO : g.profiles[g.activeProfile]?.model),
       webSearch: !!b.webSearch,
@@ -1260,7 +1273,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
         return json(res, 200, out);
       }
       const m = p.match(/^\/api\/(conversations|projects)\/([\w-]+)(?:\/([\w-]+))?(?:\/([\w-]+))?$/);
-      if (m) return await entityRoute(req, res, m[1], m[2], m[3], m[4]);
+      if (m) return await entityRoute(req, res, m[1], m[2], m[3], m[4], remote);
       const route = `${req.method} ${p}`;
       switch (route) {
         case 'GET /events': {
@@ -1448,6 +1461,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
             permissionMode: g.permissionMode ?? 'default',
             autoRoute: g.autoRoute !== false,
             directMode: g.directMode !== false,
+            crossChat: g.crossChat === true,
             learnActivity: g.learnActivity !== false,
             autoValidate: g.autoValidate !== false,
             runCheck: g.runCheck !== false,
@@ -1488,7 +1502,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
               else delete (g as any)[k];
             }
           if (typeof b.webFetch === 'boolean') g.webFetch = b.webFetch;
-          for (const k of ['autoRoute', 'directMode', 'autoValidate', 'runCheck', 'learnActivity', 'tourDone'] as const) if (typeof b[k] === 'boolean') g[k] = b[k];
+          for (const k of ['autoRoute', 'directMode', 'crossChat', 'autoValidate', 'runCheck', 'learnActivity', 'tourDone'] as const) if (typeof b[k] === 'boolean') g[k] = b[k];
           if (b.routePrefs && typeof b.routePrefs === 'object') {
             const prefs: Record<string, string> = {};
             for (const k of ['code', 'vision', 'reasoning', 'long', 'chat']) if (typeof b.routePrefs[k] === 'string' && b.routePrefs[k]) prefs[k] = b.routePrefs[k];
@@ -1957,7 +1971,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
   }
 
   // /api/conversations/:id[/action] and /api/projects/:id[/action[/sub]]
-  async function entityRoute(req: http.IncomingMessage, res: http.ServerResponse, kind: string, id: string, action?: string, sub?: string) {
+  async function entityRoute(req: http.IncomingMessage, res: http.ServerResponse, kind: string, id: string, action?: string, sub?: string, remote = false) {
     if (kind === 'conversations') {
       const c = store.getConversation(id);
       if (!c) return json(res, 404, { error: 'No such conversation' });
@@ -1978,7 +1992,9 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
         const b = await readBody(req).catch(() => ({}));
         if (runs.has(id) || starting.has(id)) return json(res, 409, { error: 'Cruz-Vibe is still answering in this chat. Stop it first, or wait.' });
         const created = !c.folder || !fs.existsSync(c.folder);
-        if (created) c.folder = makeProjectFolder(c.title && c.title !== 'New chat' ? c.title : 'project');
+        const proj = store.getProject(c.projectId);
+        // a chat in a project works in the project's folder; any other gets a folder of its own
+        if (created) c.folder = proj ? projectFolder(proj) : makeProjectFolder(c.title && c.title !== 'New chat' ? c.title : 'project');
         c.mode = 'project';
         store.saveConversation(c, false);
         broadcast({ type: 'conv', conv: c });
@@ -2013,7 +2029,20 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       pushState();
       return json(res, 200, { project: out });
     }
+    if (req.method === 'GET' && action === 'delete-plan') return json(res, 200, { plan: store.projectDeletePlan(id) });
     if (req.method === 'POST' && action === 'delete') {
+      const b = await readBody(req).catch(() => ({}));
+      if (b.everything && remote) return json(res, 403, { error: 'Deleting a project with its files can only be done in the Cruz-Vibe app on the computer.' });
+      if (b.everything) {
+        // everything that belongs to the project goes: first make sure none of its chats is working
+        const chats = store.listConversations().filter((m) => m.projectId === id);
+        if (chats.some((m) => runs.has(m.id) || starting.has(m.id))) return json(res, 409, { error: 'A chat in this project is still working. Stop it first, or wait.' });
+        for (const m of chats) dropAgent(m.id);
+        const t = store.deleteProjectEverything(id);
+        log('info', `project ${id} deleted with everything (${chats.length} chats)`);
+        pushState();
+        return json(res, 200, { ok: true, trashed: t?.id, everything: true });
+      }
       const t = store.deleteProject(id);
       pushState();
       return json(res, 200, { ok: true, trashed: t?.id });

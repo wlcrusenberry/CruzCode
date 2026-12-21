@@ -61,11 +61,16 @@ export function ProjectPage({ id }: { id: string }) {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState('');
   const [desc, setDesc] = useState('');
+  const [deleting, setDeleting] = useState(false);
   const fileIn = useRef<HTMLInputElement>(null);
-  // a chat started from this page belongs to the project (and works in its folder, if it has one)
+  // a chat started from this page belongs to the project and starts in Code mode, working in the project's folder
+  // (made for it on the first message if it has none). The Chat/Code switch still changes it.
   useEffect(() => {
-    if (p) useStore.setState({ conv: null, convId: null, draft: { ...useStore.getState().draft, projectId: p.id, folder: p.folder ?? null, mode: 'chat' } });
-  }, [p?.id, p?.folder]);
+    if (p) useStore.setState({ conv: null, convId: null, draft: { ...useStore.getState().draft, projectId: p.id, folder: p.folder ?? null, mode: 'project' } });
+  }, [p?.id]);
+  useEffect(() => {
+    if (p) useStore.setState({ draft: { ...useStore.getState().draft, folder: p.folder ?? null } });
+  }, [p?.folder]);
   if (!server) return null;
   if (!p) return <div className="p-10 text-muted">This project no longer exists.</div>;
   const chats = server.conversations.filter((c) => c.projectId === p.id);
@@ -207,18 +212,110 @@ export function ProjectPage({ id }: { id: string }) {
             size="sm"
             variant="ghost"
             className="text-err"
-            onClick={async () => {
-              if (!confirm(`Delete the project “${p.name}”? Its chats are kept and moved out of the project. ${HOLD_NOTE}`)) return;
-              const r = await api(`/api/projects/${p.id}/delete`, {});
-              useStore.getState().setView({ kind: 'projects' });
-              deletedToast(`The project “${p.name}”`, r.trashed, { reopen: true });
-            }}
+            onClick={() => setDeleting(true)}
           >
             <Trash2 size={13} /> Delete project
           </Button>
+          {deleting && <DeleteProjectDialog id={p.id} name={p.name} onClose={() => setDeleting(false)} />}
         </div>
       </div>
     </div>
+  );
+}
+
+type DeletePlan = { chats: { id: string; title: string }[]; knowledge: number; attachments: number; folders: { path: string; kept?: string }[] };
+
+/** Deleting a project: just the project (its chats stay, out of the project), or everything that belongs to it. */
+export function DeleteProjectDialog({ id, name, onClose }: { id: string; name: string; onClose: () => void }) {
+  const remote = useStore((s) => s.remote);
+  const [plan, setPlan] = useState<DeletePlan | null>(null);
+  const [everything, setEverything] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api<{ plan: DeletePlan }>(`/api/projects/${id}/delete-plan`).then((r) => setPlan(r.plan), (e) => useStore.getState().toast(e.message, 'err'));
+  }, [id]);
+  const going = plan?.folders.filter((f) => !f.kept) ?? [];
+  const kept = plan?.folders.filter((f) => f.kept) ?? [];
+  const run = async () => {
+    setBusy(true);
+    try {
+      const r = await api<{ trashed?: string }>(`/api/projects/${id}/delete`, { everything });
+      onClose();
+      useStore.getState().setView({ kind: 'projects' });
+      deletedToast(everything ? `The project “${name}” and everything in it` : `The project “${name}”`, r.trashed, { reopen: true });
+    } catch (e: any) {
+      useStore.getState().toast(e.message, 'err');
+      setBusy(false);
+    }
+  };
+  const n = (k: number, one: string, many = one + 's') => `${k} ${k === 1 ? one : many}`;
+  return (
+    <Modal
+      title={`Delete “${name}”?`}
+      onClose={onClose}
+      width={540}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="danger" disabled={busy || !plan} onClick={run}>
+            {busy ? <Spinner /> : <Trash2 size={13} />} {everything ? 'Delete everything' : 'Delete project'}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3 p-5 text-[13.5px]">
+        {!plan ? (
+          <Spinner />
+        ) : (
+          <>
+            <p className="text-fg-2">Do you also want to delete all the data and files that belong to this project?</p>
+            <label className={clsx('flex cursor-pointer gap-3 rounded-xl border p-3', !everything ? 'border-accent bg-accent-soft/40' : 'border-line')}>
+              <input type="radio" name="del" className="mt-1" checked={!everything} onChange={() => setEverything(false)} />
+              <span>
+                <span className="block font-medium">No, just the project</span>
+                <span className="block text-[12.5px] text-fg-2">
+                  Its instructions and knowledge files go. {plan.chats.length ? `Its ${n(plan.chats.length, 'chat')} stay, moved out of the project.` : ''} Files on disk are not touched.
+                </span>
+              </span>
+            </label>
+            {!remote && (
+              <label className={clsx('flex cursor-pointer gap-3 rounded-xl border p-3', everything ? 'border-err bg-err/10' : 'border-line')}>
+                <input type="radio" name="del" className="mt-1" checked={everything} onChange={() => setEverything(true)} />
+                <span className="min-w-0">
+                  <span className="block font-medium">Yes, delete everything</span>
+                  <span className="block text-[12.5px] text-fg-2">
+                    The project, {n(plan.chats.length, 'chat')}, {n(plan.knowledge, 'knowledge file')}
+                    {plan.attachments ? `, ${n(plan.attachments, 'attachment')} only its chats use` : ''}
+                    {going.length ? ', and these folders with all their files:' : '.'}
+                  </span>
+                  {going.length > 0 && (
+                    <ul className="mt-1.5 space-y-0.5">
+                      {going.map((f) => (
+                        <li key={f.path} className="truncate font-mono text-[12px] text-err" title={f.path}>
+                          {f.path}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {kept.length > 0 && (
+                    <ul className="mt-1.5 space-y-0.5 text-[12px] text-muted">
+                      {kept.map((f) => (
+                        <li key={f.path} className="truncate" title={f.path}>
+                          Kept: <span className="font-mono">{f.path}</span>, because {f.kept}.
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </span>
+              </label>
+            )}
+            <p className="text-[12.5px] text-muted">{everything ? 'All of it goes to Recently Deleted together, and can be restored together for 7 days.' : HOLD_NOTE}</p>
+          </>
+        )}
+      </div>
+    </Modal>
   );
 }
 

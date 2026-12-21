@@ -77,7 +77,8 @@ export function Composer({ conv, editing, onCancelEdit, onEditLast, autoFocus, p
     const atts = files.filter((f) => f.att).map((f) => f.att!.id);
     if ((!t && !atts.length) || busy || files.some((f) => f.uploading)) return;
     const st = useStore.getState();
-    if (mode === 'project' && !folder) {
+    // a new chat in a project gets the project's folder, made on first send if the project has none
+    if (mode === 'project' && !folder && !(!conv && draft.projectId)) {
       st.toast('Choose a project folder first (the folder button below).', 'err');
       return;
     }
@@ -207,7 +208,7 @@ export function Composer({ conv, editing, onCancelEdit, onEditLast, autoFocus, p
         {mode === 'project' ? (
           <button onClick={chooseFolder} className="flex min-w-0 items-center gap-1 rounded-lg px-2 py-1.5 text-[12.5px] text-fg-2 hover:bg-hover" title={folder ?? 'Choose a folder'}>
             <Folder size={14} className="shrink-0" />
-            <span className="max-w-[160px] truncate @max-[540px]:max-w-[70px]">{folder ? folder.split('/').pop() : 'Choose folder…'}</span>
+            <span className="max-w-[160px] truncate @max-[540px]:max-w-[70px]">{folder ? folder.split('/').pop() : !conv && draft.projectId ? 'New project folder' : 'Choose folder…'}</span>
           </button>
         ) : (
           <IconBtn title={webSearch ? 'Web search is on' : 'Web search is off'} onClick={() => setOpt({ webSearch: !webSearch })} active={webSearch}>

@@ -325,6 +325,93 @@ export function deleteProject(id: string): TrashItem | undefined {
   }
   return putInTrash('project', p.name, { move: [path.join(DATA_DIR, 'knowledge', id)], meta: { project: p, convIds }, detail: convIds.length ? `${convIds.length} chat${convIds.length > 1 ? 's' : ''}` : undefined });
 }
+export type DeletePlan = {
+  chats: { id: string; title: string }[];
+  knowledge: number;
+  attachments: number;
+  /** Folders on disk that go too; `kept` ones stay, with the reason. */
+  folders: { path: string; kept?: string }[];
+};
+
+// folders never deleted with a project: they hold far more than one project's files
+const BIG_FOLDERS = ['Desktop', 'Documents', 'Downloads', 'Library', 'Applications', 'Pictures', 'Music', 'Movies', 'Public', 'Projects', 'Developer', 'Code', 'src', 'repos', 'OneDrive', 'iCloud Drive'];
+const within = (child: string, parent: string) => {
+  const r = path.relative(parent, child);
+  return r === '' || (!r.startsWith('..') && !path.isAbsolute(r));
+};
+
+/** Why `folder` must not be deleted along with a project, or undefined when it may. */
+function folderKeepReason(folder: string, projectId: string, convIds: Set<string>): string | undefined {
+  const f = path.resolve(folder);
+  if (!fs.existsSync(f)) return 'it no longer exists';
+  const home = os.homedir();
+  for (const special of [home, DATA_DIR, PROJECTS_DIR, path.parse(f).root]) if (within(special, f)) return 'it holds more than this project';
+  if (path.dirname(f) === home && BIG_FOLDERS.some((b) => b.toLowerCase() === path.basename(f).toLowerCase())) return 'it is one of your main folders';
+  if (f.split(path.sep).filter(Boolean).length < 3) return 'it is too close to the top of the disk';
+  for (const p of listProjects()) if (p.id !== projectId && p.folder && (within(path.resolve(p.folder), f) || within(f, path.resolve(p.folder)))) return `the project “${p.name}” uses it`;
+  for (const m of listConversations()) {
+    if (convIds.has(m.id) || !m.folder || m.mode !== 'project') continue;
+    if (within(path.resolve(m.folder), f) || within(f, path.resolve(m.folder))) return `the chat “${m.title}” uses it`;
+  }
+  return undefined;
+}
+
+/** What deleting a project with everything in it would take: its chats, knowledge, attachments and folders. */
+export function projectDeletePlan(id: string): DeletePlan | undefined {
+  const p = getProject(id);
+  if (!p) return undefined;
+  const chats = listConversations().filter((m) => m.projectId === id);
+  const ids = new Set(chats.map((m) => m.id));
+  const cand = [p.folder, ...chats.map((m) => (m.mode === 'project' ? m.folder : null))].filter((f): f is string => !!f).map((f) => path.resolve(f));
+  const uniq = [...new Set(cand)].filter((f, _, all) => !all.some((o) => o !== f && within(f, o))); // a folder inside another goes with it
+  return {
+    chats: chats.map((m) => ({ id: m.id, title: m.title })),
+    knowledge: p.knowledge.length,
+    attachments: ownAttachments(ids).length,
+    folders: uniq.map((f) => ({ path: f, kept: folderKeepReason(f, id, ids) })),
+  };
+}
+
+/** Attachments used by these chats and no other. */
+function ownAttachments(ids: Set<string>): Attachment[] {
+  const mine = new Map<string, Attachment>();
+  const others = new Set<string>();
+  for (const m of listConversations()) {
+    const c = getConversation(m.id);
+    if (!c) continue;
+    for (const n of Object.values(c.nodes)) for (const a of n.attachments ?? []) (ids.has(m.id) ? mine.set(a.id, a) : others.add(a.id));
+  }
+  return [...mine.values()].filter((a) => !others.has(a.id));
+}
+
+/**
+ * Deletes a project with everything that belongs to it: its chats, knowledge files, the attachments only its chats
+ * used, and its folders on disk (except ones that hold more than this project). All of it goes to Recently Deleted
+ * as one item, so it can come back together for 7 days.
+ */
+export function deleteProjectEverything(id: string): TrashItem | undefined {
+  const p = getProject(id);
+  const plan = projectDeletePlan(id);
+  if (!p || !plan) return undefined;
+  const ids = new Set(plan.chats.map((c) => c.id));
+  const atts = ownAttachments(ids);
+  projects = listProjects().filter((x) => x.id !== id);
+  saveProjects();
+  for (const cid of ids) {
+    convCache.delete(cid);
+    metaCache?.delete(cid);
+  }
+  const folders = plan.folders.filter((f) => !f.kept).map((f) => f.path);
+  const move = [
+    path.join(DATA_DIR, 'knowledge', id),
+    ...[...ids].map((cid) => convFile(cid)),
+    ...atts.flatMap((a) => [attachmentPath(a), attachmentPath(a) + '.txt', attachmentPath(a) + '.json']),
+    ...folders,
+  ];
+  const bits = [plan.chats.length && `${plan.chats.length} chat${plan.chats.length > 1 ? 's' : ''}`, p.knowledge.length && `${p.knowledge.length} file${p.knowledge.length > 1 ? 's' : ''}`, folders.length && `${folders.length} folder${folders.length > 1 ? 's' : ''}`].filter(Boolean);
+  return putInTrash('project', p.name, { move, meta: { project: p, convIds: [...ids], everything: true, folders }, detail: `Everything${bits.length ? `: ${bits.join(', ')}` : ''}` });
+}
+
 export function addKnowledge(projectId: string, name: string, text: string, size: number): Knowledge {
   const p = getProject(projectId);
   if (!p) throw new Error('No such project');
@@ -405,12 +492,17 @@ onTrash('project', {
     }
     let n = 0;
     for (const cid of (item.meta.convIds ?? []) as string[]) {
+      convCache.delete(cid); // deleted with everything: the file just came back
       const c = getConversation(cid);
-      if (c && !c.projectId) {
+      if (c && (!c.projectId || item.meta.everything)) {
         c.projectId = p.id;
         saveConversation(c, false);
         n++;
       }
+    }
+    if (item.meta.everything) {
+      const folders = (item.meta.folders ?? []) as string[];
+      return [n ? `Its ${n} chat${n > 1 ? 's are' : ' is'} back.` : '', folders.length ? `${folders.length > 1 ? 'Its folders are' : 'Its folder is'} back on disk.` : ''].filter(Boolean).join(' ') || undefined;
     }
     return n ? `Its ${n} chat${n > 1 ? 's are' : ' is'} back in the project.` : undefined;
   },
