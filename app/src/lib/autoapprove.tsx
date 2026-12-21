@@ -1,0 +1,89 @@
+// Auto-approve (permission mode "yolo") in Code mode: Cruz-Vibe writes, deletes and runs commands without asking,
+// so it can work while you're away. Turning it on always goes through this notice.
+import { useEffect, useState } from 'react';
+import { ShieldAlert } from 'lucide-react';
+import { api } from '../api';
+import { Button, Modal } from '../components/ui';
+import type { PermissionMode } from '../types';
+
+let open: ((resolve: (ok: boolean) => void) => void) | null = null;
+
+/** Shows the notice; resolves true only when the user ticks the box and clicks Turn on. */
+export function confirmAutoApprove(): Promise<boolean> {
+  return new Promise((resolve) => (open ? open(resolve) : resolve(false)));
+}
+
+const prevKey = (id: string) => `cruz.prevMode.${id}`;
+
+/** Switch a conversation's Auto-approve on (after the notice) or off (back to the mode it had before). */
+export async function setAutoApprove(conv: { id: string; permissionMode?: PermissionMode }, on: boolean, update?: (patch: any) => Promise<any>): Promise<boolean> {
+  const save = update ?? ((patch: any) => api(`/api/conversations/${conv.id}/update`, patch));
+  if (on) {
+    if (!(await confirmAutoApprove())) return false;
+    const was = conv.permissionMode ?? 'default';
+    if (was !== 'yolo') localStorage.setItem(prevKey(conv.id), was);
+    await save({ permissionMode: 'yolo' });
+    return true;
+  }
+  const back = (localStorage.getItem(prevKey(conv.id)) as PermissionMode | null) ?? 'default';
+  localStorage.removeItem(prevKey(conv.id));
+  await save({ permissionMode: back === 'yolo' ? 'default' : back });
+  return true;
+}
+
+/** Mounted once (in App): the notice itself. */
+export function AutoApproveHost() {
+  const [pending, setPending] = useState<((ok: boolean) => void) | null>(null);
+  const [agreed, setAgreed] = useState(false);
+  useEffect(() => {
+    open = (resolve) => {
+      setAgreed(false);
+      setPending(() => resolve);
+    };
+    return () => {
+      open = null;
+    };
+  }, []);
+  if (!pending) return null;
+  const done = (ok: boolean) => {
+    pending(ok);
+    setPending(null);
+  };
+  return (
+    <Modal
+      title={
+        <span className="flex items-center gap-2">
+          <ShieldAlert size={17} className="text-err" /> Turn on Auto-approve?
+        </span>
+      }
+      onClose={() => done(false)}
+      width={560}
+      footer={
+        <>
+          <Button variant="ghost" onClick={() => done(false)}>
+            Cancel
+          </Button>
+          <Button variant="danger" disabled={!agreed} onClick={() => done(true)}>
+            Turn on Auto-approve
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3 p-5 text-[13.5px] text-fg-2">
+        <p>With Auto-approve on, Cruz-Vibe works in this chat without asking you first, so you can start a task and walk away:</p>
+        <ul className="list-disc space-y-1.5 pl-5">
+          <li>It writes, changes and deletes files, and runs any command: installing software, building, starting programs, using the network, committing and pushing with Git.</li>
+          <li>When it would normally ask you a question, it decides by itself and tells you what it chose at the end.</li>
+          <li>A model can misunderstand or make mistakes, and commands can reach outside the project folder. Your other files, accounts and systems can be affected.</li>
+          <li>Files the AI deletes inside the project folder are kept in Recently Deleted for 7 days. Changes to files, and anything outside the folder, can't be undone by Cruz-Vibe.</li>
+          <li>Your computer is kept awake while it works. Deny rules in your settings still apply, and you can press Stop at any time.</li>
+        </ul>
+        <p>Use it with models and projects you trust, and keep backups (for example, commit to Git first).</p>
+        <label className="flex cursor-pointer items-start gap-2 pt-1 text-fg">
+          <input type="checkbox" className="mt-0.5" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
+          <span>I understand that Cruz-Vibe will make changes and run commands on my computer without asking me.</span>
+        </label>
+      </div>
+    </Modal>
+  );
+}

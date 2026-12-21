@@ -190,11 +190,11 @@ export function PackageModal() {
             )}
             {d.target === 'windows' ? (
               <p className="text-[12px] text-muted">
-                Cruz-Vibe writes <code>packaging\build-installer.ps1</code> and helper scripts into the project, then runs them in this chat and fixes any errors. You approve each command unless the chat is in Full auto. With Inno Setup installed you get a setup.exe, otherwise a .zip. The installer is unsigned, so Windows SmartScreen warns on first run; to sign it, set <code>SIGNTOOL_CMD</code> (see packaging\make-installer.ps1).
+                Cruz-Vibe writes <code>packaging\build-installer.ps1</code> and helper scripts into the project, then runs them in this chat and fixes any errors. You approve each command unless Auto-approve is on. With Inno Setup installed you get a setup.exe, otherwise a .zip. The installer is unsigned, so Windows SmartScreen warns on first run; to sign it, set <code>SIGNTOOL_CMD</code> (see packaging\make-installer.ps1).
               </p>
             ) : (
             <p className="text-[12px] text-muted">
-              Cruz-Vibe writes <code>packaging/build-dmg.sh</code> and helper scripts into the project, then runs them in this chat and fixes any errors. You approve each command unless the chat is in Full auto. The result is ad-hoc signed: it opens on other Macs with right-click → Open. For public distribution, set <code>SIGN_IDENTITY</code> and <code>NOTARY_PROFILE</code> (see packaging/make-dmg.sh).
+              Cruz-Vibe writes <code>packaging/build-dmg.sh</code> and helper scripts into the project, then runs them in this chat and fixes any errors. You approve each command unless Auto-approve is on. The result is ad-hoc signed: it opens on other Macs with right-click → Open. For public distribution, set <code>SIGN_IDENTITY</code> and <code>NOTARY_PROFILE</code> (see packaging/make-dmg.sh).
             </p>
             )}
           </>

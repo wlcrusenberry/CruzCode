@@ -2,25 +2,49 @@
 // Built-in skills ship with Cruz-Vibe; yours live in ~/.cruz/skills and work in every chat and project; a project's own
 // are in .cruz/skills or .claude/skills inside it. Add one from a .zip, a folder, a SKILL.md file, or write it here.
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import os from 'node:os';
 import path from 'node:path';
 import { HOME } from './config.ts';
 import { skillsDir } from './paths.ts';
 import { readZip } from './docread.ts';
 import { putInTrash } from './trash.ts';
+import { splitFrontmatter, skillMeta, renderSkillBody, skillMessage } from './skillformat.ts';
+import type { SkillMeta, RenderEnv } from './skillformat.ts';
 
-export type SkillSource = 'built-in' | 'yours' | 'project';
-export type SkillEntry = { name: string; description: string; source: SkillSource; dir: string; file: string; enabled: boolean; files: number };
+export type SkillSource = 'built-in' | 'yours' | 'project' | 'claude' | 'command';
+export type SkillEntry = {
+  name: string;
+  description: string;
+  source: SkillSource;
+  dir: string;
+  file: string;
+  enabled: boolean;
+  files: number;
+  whenToUse?: string;
+  argumentHint?: string;
+  argNames: string[];
+  modelInvocable: boolean;
+  userInvocable: boolean;
+  allowedTools: string[];
+  fork: boolean;
+};
 
 export const userSkillsDir = () => path.join(HOME, 'skills');
+/** Claude Code's personal skills and commands: used as they are, so skills you have for Claude work here too. */
+export const claudeHome = () => process.env.CRUZ_CLAUDE_HOME || path.join(os.homedir(), '.claude');
 
 const MAX_FILES = 500;
 const MAX_BYTES = 20 * 1024 * 1024;
 
-export function parseSkill(text: string, fallbackName: string): { name: string; description: string; body: string } {
-  const fm = text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
-  const get = (k: string) => fm?.[1].match(new RegExp(`^${k}:\\s*(.*)$`, 'm'))?.[1].trim().replace(/^["']|["']$/g, '');
-  return { name: get('name') || fallbackName, description: get('description') || '', body: fm ? text.slice(fm[0].length) : text };
+export function parseSkill(text: string, fallbackName: string): { name: string; description: string; body: string; meta: SkillMeta } {
+  const { data, body } = splitFrontmatter(text);
+  const meta = skillMeta(data);
+  return { name: meta.name || fallbackName, description: meta.description || firstLine(body), body, meta };
 }
+
+/** A skill with no description is described by the first line of its text, as Claude does. */
+const firstLine = (body: string) => body.split('\n').map((l) => l.replace(/^#+\s*/, '').trim()).find(Boolean)?.slice(0, 200) ?? '';
 
 export function skillMarkdown(name: string, description: string, body: string): string {
   const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
@@ -46,28 +70,82 @@ function countFiles(dir: string): number {
   return n;
 }
 
-/** Every skill Cruz-Vibe can see from this folder, later sources overriding earlier ones with the same name. */
+/** The SKILL.md in a folder, whatever its case (claude.ai's guide writes skill.md). */
+function skillFileIn(dir: string): string | null {
+  try {
+    const f = fs.readdirSync(dir).find((n) => n.toLowerCase() === 'skill.md');
+    return f ? path.join(dir, f) : null;
+  } catch {
+    return null;
+  }
+}
+
+function entryFrom(file: string, dir: string, fallback: string, source: SkillSource, disabled: string[]): SkillEntry | null {
+  let text: string;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch {
+    return null;
+  }
+  const s = parseSkill(text, fallback);
+  const m = s.meta;
+  return {
+    name: s.name,
+    description: s.description,
+    source,
+    dir,
+    file,
+    enabled: !disabled.includes(s.name),
+    files: source === 'command' ? 1 : countFiles(dir),
+    whenToUse: m.whenToUse,
+    argumentHint: m.argumentHint,
+    argNames: m.argNames,
+    // a legacy command is something you run; the model only picks it up when it says what it's for
+    modelInvocable: m.modelInvocable && (source !== 'command' || !!m.description),
+    userInvocable: m.userInvocable,
+    allowedTools: m.allowedTools,
+    fork: m.fork,
+  };
+}
+
+/**
+ * Every skill Cruz-Vibe can see from this folder. Later sources override earlier ones with the same name, in
+ * Claude's order (personal over project), and a skill always wins over a legacy command of the same name:
+ * commands (.claude/commands, .cruz/commands), built-in, the project's .claude/skills and .cruz/skills, your
+ * Claude skills (~/.claude/skills), then yours (~/.cruz-vibe/skills).
+ */
 export function listSkills(projectRoot: string | null, disabled: string[] = []): SkillEntry[] {
-  const roots: [string, SkillSource][] = [[skillsDir(), 'built-in'], [userSkillsDir(), 'yours']];
-  if (projectRoot) roots.push([path.join(projectRoot, '.cruz', 'skills'), 'project'], [path.join(projectRoot, '.claude', 'skills'), 'project']);
   const found = new Map<string, SkillEntry>();
+  const commandDirs = [path.join(claudeHome(), 'commands'), path.join(HOME, 'commands')];
+  if (projectRoot) commandDirs.push(path.join(projectRoot, '.claude', 'commands'), path.join(projectRoot, '.cruz', 'commands'));
+  for (const d of commandDirs) {
+    let names: string[] = [];
+    try {
+      names = fs.readdirSync(d).filter((n) => /\.md$/i.test(n)).sort();
+    } catch {
+      continue;
+    }
+    for (const n of names) {
+      const e = entryFrom(path.join(d, n), d, n.replace(/\.md$/i, ''), 'command', disabled);
+      if (e) found.set(e.name, e);
+    }
+  }
+  const roots: [string, SkillSource][] = [[skillsDir(), 'built-in']];
+  if (projectRoot) roots.push([path.join(projectRoot, '.claude', 'skills'), 'project'], [path.join(projectRoot, '.cruz', 'skills'), 'project']);
+  roots.push([path.join(claudeHome(), 'skills'), 'claude'], [userSkillsDir(), 'yours']);
   for (const [root, source] of roots) {
     let dirs: string[] = [];
     try {
-      dirs = fs.readdirSync(root).sort();
+      dirs = fs.readdirSync(root).filter((d) => !d.startsWith('.') && !d.endsWith('.part')).sort();
     } catch {
       continue;
     }
     for (const d of dirs) {
-      const file = path.join(root, d, 'SKILL.md');
-      let text: string;
-      try {
-        text = fs.readFileSync(file, 'utf8');
-      } catch {
-        continue;
-      }
-      const s = parseSkill(text, d);
-      found.set(s.name, { name: s.name, description: s.description, source, dir: path.join(root, d), file, enabled: !disabled.includes(s.name), files: countFiles(path.join(root, d)) });
+      const dir = path.join(root, d);
+      const file = skillFileIn(dir);
+      if (!file) continue;
+      const e = entryFrom(file, dir, d, source, disabled);
+      if (e) found.set(e.name, e);
     }
   }
   return [...found.values()];
@@ -97,26 +175,50 @@ export function createSkill(name: string, description: string, body: string): Sk
   return listSkills(null).find((s) => s.dir === dir)!;
 }
 
-/** Install from uploaded bytes: a .zip with a SKILL.md (at the top or in one folder), or a markdown file. */
+/** Install from uploaded bytes: a .zip or .skill (one skill, or several in folders), or a SKILL.md / markdown file. */
 export function installSkillFile(fileName: string, data: Buffer): SkillEntry {
-  if (data.length > MAX_BYTES) throw new Error('That file is larger than 20 MB.');
+  return installSkillFiles(fileName, data)[0];
+}
+
+/** Like installSkillFile, returning every skill the file held (a zip of a plugin or a skills repository has several). */
+export function installSkillFiles(fileName: string, data: Buffer): SkillEntry[] {
+  if (data.length > MAX_BYTES * 4) throw new Error('That file is larger than 80 MB.');
   if (/\.(md|markdown|txt)$/i.test(fileName)) {
     const text = data.toString('utf8');
     const s = parseSkill(text, fileName.replace(/\.(md|markdown|txt)$/i, '').replace(/^SKILL$/i, 'my-skill'));
     if (!s.body.trim()) throw new Error('The file is empty.');
-    return createSkill(s.name, s.description || `Use for: ${s.name}`, s.body);
+    // keep the frontmatter exactly as written (arguments, allowed-tools…), adding only what is missing
+    const hasFm = /^\uFEFF?---[ \t]*\r?\n/.test(text);
+    const md = hasFm && s.meta.name && s.meta.description ? text : skillMarkdown(s.name, s.description || `Use for: ${s.name}`, s.body);
+    const prev = existingNamed(s.name);
+    const dir = prev?.dir ?? freeDir(s.name);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'SKILL.md'), md);
+    return [listSkills(null).find((x) => x.dir === dir)!];
   }
   let zip: Map<string, () => Buffer>;
   try {
     zip = readZip(data);
   } catch {
-    throw new Error('Choose a .zip that contains a SKILL.md, or a SKILL.md file itself.');
+    throw new Error('Choose a .zip or .skill file that contains a SKILL.md, or a SKILL.md file itself.');
   }
   const names = zipNames(zip);
-  const skillMd = names.filter((n) => /(^|\/)SKILL\.md$/i.test(n)).sort((a, b) => a.split('/').length - b.split('/').length)[0];
-  if (!skillMd) throw new Error('The .zip has no SKILL.md.');
-  if (names.length > MAX_FILES) throw new Error(`The .zip has more than ${MAX_FILES} files.`);
-  return installFromZip(zip, names, skillMd.slice(0, skillMd.length - 'SKILL.md'.length), fileName.replace(/\.zip$/i, ''));
+  if (names.length > MAX_FILES * 4) throw new Error(`The file has more than ${MAX_FILES * 4} files.`);
+  const prefixes = skillPrefixes(names);
+  if (!prefixes.length) throw new Error('The file has no SKILL.md.');
+  const base = fileName.replace(/\.(zip|skill)$/i, '');
+  return prefixes.map((pre) => installFromZip(zip, names, pre, base));
+}
+
+/** The folders in a zip that hold a skill (a SKILL.md), outermost first; a skill's own subfolders aren't skills. */
+function skillPrefixes(names: string[]): string[] {
+  const all = names
+    .filter((n) => /(^|\/)skill\.md$/i.test(n) && !/(^|\/)(node_modules|\.git)\//.test(n))
+    .map((n) => n.slice(0, n.length - 'SKILL.md'.length))
+    .sort((a, b) => a.split('/').length - b.split('/').length);
+  const out: string[] = [];
+  for (const p of all) if (!out.some((o) => p.startsWith(o))) out.push(p);
+  return out;
 }
 
 const zipNames = (zip: Map<string, () => Buffer>) => [...zip.keys()].filter((n) => !n.endsWith('/') && !/(^|\/)(__MACOSX|\.DS_Store)/.test(n));
@@ -124,6 +226,7 @@ const zipNames = (zip: Map<string, () => Buffer>) => [...zip.keys()].filter((n) 
 /** Install the skill whose SKILL.md is at `prefix` in the zip, with every file under it. Staged, so a failure leaves nothing. */
 function installFromZip(zip: Map<string, () => Buffer>, names: string[], prefix: string, fallbackName: string): SkillEntry {
   const md = names.find((n) => n.toLowerCase() === (prefix + 'SKILL.md').toLowerCase())!;
+  const mdRel = md.slice(prefix.length);
   const s = parseSkill(zip.get(md)!().toString('utf8'), prefix.replace(/\/$/, '').split('/').pop() || fallbackName);
   const mine = names.filter((n) => n.startsWith(prefix));
   if (mine.length > MAX_FILES) throw new Error(`The skill has more than ${MAX_FILES} files.`);
@@ -134,7 +237,7 @@ function installFromZip(zip: Map<string, () => Buffer>, names: string[], prefix:
   let total = 0;
   try {
     for (const n of mine) {
-      const rel = n.slice(prefix.length);
+      const rel = n.slice(prefix.length) === mdRel ? 'SKILL.md' : n.slice(prefix.length);
       const dest = path.resolve(tmp, rel);
       if (!dest.startsWith(path.resolve(tmp) + path.sep)) throw new Error(`The .zip has an unsafe path: ${n}`);
       const bytes = zip.get(n)!();
@@ -224,14 +327,15 @@ export async function installSkillFromGitHub(
   const top = names[0]?.split('/')[0] + '/'; // GitHub puts everything in one owner-repo-sha/ folder
   const base = top + (r.path ? r.path + '/' : '');
   const repoName = `${r.owner}/${r.repo}`;
-  if (zip.has(base + 'SKILL.md')) return { installed: [installFromZip(zip, names, base, r.path.split('/').pop() || r.repo)], repo: repoName };
-  const found = names
-    .filter((n) => n.startsWith(base) && /\/SKILL\.md$/.test('/' + n.slice(base.length)) && !/(^|\/)(node_modules|\.git)\//.test(n))
-    .map((n) => n.slice(0, -'SKILL.md'.length));
+  if (names.some((n) => n.toLowerCase() === (base + 'skill.md').toLowerCase())) return { installed: [installFromZip(zip, names, base, r.path.split('/').pop() || r.repo)], repo: repoName };
+  // every skill under the link: plain skills repositories, Claude plugins (skills/<name>/SKILL.md) and
+  // plugin marketplaces (plugins/<plugin>/skills/<name>/SKILL.md) alike
+  const found = skillPrefixes(names.filter((n) => n.startsWith(base)));
   if (!found.length) throw new Error(`There's no SKILL.md ${r.path ? `in ${r.path}` : 'in that repository'}.`);
   const choice = (prefix: string): SkillChoice => {
     const rel = prefix.slice(top.length).replace(/\/$/, '');
-    const s = parseSkill(zip.get(prefix + 'SKILL.md')!().toString('utf8'), rel.split('/').pop() || r.repo);
+    const md = names.find((n) => n.toLowerCase() === (prefix + 'skill.md').toLowerCase())!;
+    const s = parseSkill(zip.get(md)!().toString('utf8'), rel.split('/').pop() || r.repo);
     return { path: rel, name: s.name, description: s.description };
   };
   if (found.length === 1) return { installed: [installFromZip(zip, names, found[0], r.repo)], repo: repoName };
@@ -244,9 +348,10 @@ export async function installSkillFromGitHub(
 
 /** Install by copying a folder that has a SKILL.md. */
 export function installSkillFolder(src: string): SkillEntry {
-  if (!fs.existsSync(path.join(src, 'SKILL.md'))) throw new Error('That folder has no SKILL.md.');
+  const md = skillFileIn(src);
+  if (!md) throw new Error('That folder has no SKILL.md.');
   if (countFiles(src) > MAX_FILES) throw new Error(`The folder has more than ${MAX_FILES} files.`);
-  const s = parseSkill(fs.readFileSync(path.join(src, 'SKILL.md'), 'utf8'), path.basename(src));
+  const s = parseSkill(fs.readFileSync(md, 'utf8'), path.basename(src));
   const prev = existingNamed(s.name);
   const dir = prev?.dir ?? freeDir(s.name);
   // reinstalling a skill from its own folder changes nothing (removing the old copy first would delete it)
@@ -256,6 +361,9 @@ export function installSkillFolder(src: string): SkillEntry {
   fs.rmSync(part, { recursive: true, force: true });
   fs.cpSync(src, part, { recursive: true, filter: (f) => !/(^|[\\/])(\.git|node_modules|\.DS_Store)$/.test(f) });
   if (prev) fs.rmSync(prev.dir, { recursive: true, force: true });
+  // claude.ai's guide names the file skill.md; installed skills always use SKILL.md
+  const copied = skillFileIn(part);
+  if (copied && path.basename(copied) !== 'SKILL.md') fs.renameSync(copied, path.join(part, 'SKILL.md'));
   fs.renameSync(part, dir);
   return listSkills(null).find((x) => x.dir === dir)!;
 }
@@ -287,16 +395,34 @@ export function deleteSkill(name: string) {
   return putInTrash('skill', s.name, { move: [s.dir] });
 }
 
-/** "/name rest of message" → the skill's instructions and the rest; null when the message starts with no skill. */
-export function expandSkillCommand(text: string, skills: { name: string; file: string }[]): { name: string; text: string } | null {
-  const m = text.match(/^\/([\w.-]+)(?:\s+([\s\S]*))?$/);
+/** "/name args" (or "/plugin:name args") → the skill loaded with those arguments; null when no skill has that name or
+ *  it can't be run by hand (user-invocable: false). */
+export function expandSkillCommand(
+  text: string,
+  skills: { name: string; file: string; argNames?: string[]; userInvocable?: boolean; allowedTools?: string[] }[],
+  env: Omit<RenderEnv, 'dir' | 'args' | 'argNames'> = {},
+): { name: string; text: string; allowedTools: string[] } | null {
+  const m = text.match(/^\/([\w.:-]+)(?:\s+([\s\S]*))?$/);
   if (!m) return null;
-  const s = skills.find((k) => k.name === m[1] || slug(k.name) === m[1].toLowerCase());
+  const want = m[1].replace(/^[\w.-]+:/, ''); // a plugin's skills are run as /plugin:skill
+  const s = skills.find((k) => k.userInvocable !== false && (k.name === m[1] || k.name === want || slug(k.name) === want.toLowerCase()));
   if (!s) return null;
-  const body = parseSkill(fs.readFileSync(s.file, 'utf8'), s.name).body.trim();
-  const task = (m[2] ?? '').trim();
-  return {
-    name: s.name,
-    text: `Use the skill "${s.name}" (its files are in ${path.dirname(s.file)}). Its instructions:\n\n<skill name="${s.name}">\n${body}\n</skill>\n\n${task ? `Task: ${task}` : 'Follow the skill now.'}`,
-  };
+  const args = (m[2] ?? '').trim();
+  return { name: s.name, text: loadSkillText(s, args, env) + (args ? '' : '\n\nFollow the skill now.'), allowedTools: s.allowedTools ?? [] };
+}
+
+/** Run one of a skill's !`command` lines (in the user's shell, 60 s at most) and return its output. */
+export function runSkillCommand(command: string, cwd: string): { ok: boolean; out: string } {
+  const win = process.platform === 'win32';
+  const r = spawnSync(win ? 'powershell.exe' : process.env.SHELL || '/bin/bash', win ? ['-NoProfile', '-Command', command] : ['-c', command], { cwd, encoding: 'utf8', timeout: 60_000, maxBuffer: 4 * 1024 * 1024 });
+  const out = `${r.stdout ?? ''}${r.stderr ? (r.stdout ? '\n' : '') + r.stderr : ''}`.slice(0, 40_000);
+  return { ok: !r.error && r.status === 0, out: r.error ? String(r.error.message) : out };
+}
+
+/** The text a skill puts in front of the model: arguments filled in, commands run, its folder named. */
+export function loadSkillText(entry: { name: string; file: string; argNames?: string[] }, args: string, env: Omit<RenderEnv, 'dir' | 'args' | 'argNames'> = {}): string {
+  const { body } = splitFrontmatter(fs.readFileSync(entry.file, 'utf8'));
+  const dir = path.dirname(entry.file);
+  const rendered = renderSkillBody(body, { ...env, dir, args, argNames: entry.argNames ?? [] });
+  return skillMessage(entry.name, dir, rendered);
 }

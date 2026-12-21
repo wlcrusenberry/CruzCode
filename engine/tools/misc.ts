@@ -5,7 +5,8 @@ import { obj, ToolError } from './types.ts';
 import type { Tool, Todo } from './types.ts';
 import { color, println, choose, canAsk, ask, renderMarkdown, emit, guiMode } from '../ui.ts';
 import { loadGlobalConfig } from '../config.ts';
-import { listSkills } from '../skillstore.ts';
+import { listSkills, loadSkillText } from '../skillstore.ts';
+import { listingText } from '../skillformat.ts';
 
 export function renderTodos(todos: Todo[]) {
   if (guiMode()) return emit({ type: 'todos', todos });
@@ -70,8 +71,11 @@ export const AskUserQuestion: Tool = {
   parameters: obj({ question: { type: 'string' }, options: { type: 'array', items: { type: 'string' } } }, ['question']),
   readOnly: true,
   summarize: (i) => i.question,
-  async run(i) {
+  async run(i, ctx) {
     if (!canAsk()) return 'The user is not available to answer. Make the most reasonable choice, and say which one you made.';
+    // Auto-approve: the user may have walked away and expects the work to go on without waiting for them
+    if (ctx.mode() === 'yolo')
+      return 'Auto-approve is on: the user may be away and asked you not to wait for answers. Make the most reasonable choice yourself, keep going, and list the choices you made in your final summary.';
     const opts: string[] = Array.isArray(i.options) ? i.options.map(String).slice(0, 6) : [];
     if (!opts.length) {
       const a = await ask(`${color.cyan('?')} ${i.question}\n${color.cyan('›')} `);
@@ -111,30 +115,66 @@ export const ExitPlanMode: Tool = {
 
 // ---------- skills: folders with a SKILL.md, as in Claude Code ----------
 
-export type SkillInfo = { name: string; description: string; file: string };
+export type SkillInfo = {
+  name: string;
+  description: string;
+  file: string;
+  whenToUse?: string;
+  argumentHint?: string;
+  argNames?: string[];
+  modelInvocable?: boolean;
+  userInvocable?: boolean;
+  allowedTools?: string[];
+  fork?: boolean;
+};
 
-/** Skills Cruz-Vibe can use from this folder (built-in, yours, the project's), minus the ones turned off in Settings.
- *  With no folder (Chat mode), only yours: built-in skills are about projects on disk. */
+/** Skills Cruz-Vibe can use from this folder (built-in, yours, your Claude skills, the project's), minus the ones
+ *  turned off in Settings. With no folder (Chat mode), built-in skills are left out: they are about projects on disk. */
 export function discoverSkills(cwd: string | null, o: { includeBuiltIn?: boolean } = {}): SkillInfo[] {
   const disabled = loadGlobalConfig()?.disabledSkills ?? [];
   return listSkills(cwd, disabled)
     .filter((s) => s.enabled && (cwd || o.includeBuiltIn || s.source !== 'built-in'))
-    .map((s) => ({ name: s.name, description: s.description, file: s.file }));
+    .map((s) => ({
+      name: s.name,
+      description: s.description,
+      file: s.file,
+      whenToUse: s.whenToUse,
+      argumentHint: s.argumentHint,
+      argNames: s.argNames,
+      modelInvocable: s.modelInvocable,
+      userInvocable: s.userInvocable,
+      allowedTools: s.allowedTools,
+      fork: s.fork,
+    }));
 }
 
-export function makeSkillTool(skills: SkillInfo[]): Tool {
+/** Skills the model may pick by itself (disable-model-invocation: true ones only run when you type /name). */
+export const modelSkills = (skills: SkillInfo[]) => skills.filter((s) => s.modelInvocable !== false);
+
+export function makeSkillTool(all: SkillInfo[]): Tool {
+  const skills = modelSkills(all);
   return {
     name: 'Skill',
-    description: 'Load a skill: a set of instructions for a kind of task. Call it before doing a task that a listed skill covers, then follow what it says. Skills: ' +
-      skills.map((s) => `"${s.name}" (${s.description})`).join('; '),
-    parameters: obj({ name: { type: 'string' } }, ['name']),
+    description:
+      'Load a skill: instructions (and often scripts and reference files) for a kind of task. When a task matches a listed skill, call this first, then follow what it says. Pass args when the skill takes arguments. Skills: ' +
+      skills.map((s) => `"${s.name}"${s.argumentHint ? ` ${s.argumentHint}` : ''} (${listingText({ description: s.description, whenToUse: s.whenToUse })})`).join('; '),
+    parameters: obj({ name: { type: 'string' }, args: { type: 'string', description: 'Arguments for the skill, if it takes any' } }, ['name']),
     readOnly: true,
-    summarize: (i) => i.name,
-    async run(i) {
-      const s = skills.find((k) => k.name === i.name);
+    summarize: (i) => [i.name, i.args].filter(Boolean).join(' '),
+    async run(i, ctx) {
+      const want = String(i.name ?? '').replace(/^\//, '');
+      const s = skills.find((k) => k.name === want) ?? skills.find((k) => k.name === want.replace(/^[\w.-]+:/, '') || k.name.toLowerCase() === want.toLowerCase());
       if (!s) throw new ToolError(`No skill "${i.name}". Available: ${skills.map((k) => k.name).join(', ')}`);
-      const body = fs.readFileSync(s.file, 'utf8').replace(/^---\n[\s\S]*?\n---\n?/, '');
-      return `Skill "${s.name}" (files in ${path.dirname(s.file)}):\n\n${body}`;
+      if (s.allowedTools?.length) ctx.skillAccess?.allow(s.allowedTools);
+      let text: string;
+      try {
+        text = loadSkillText(s, String(i.args ?? ''), { run: ctx.skillAccess?.run, sessionId: ctx.skillAccess?.sessionId, projectDir: ctx.skillAccess?.projectDir ?? ctx.cwd });
+      } catch (e: any) {
+        throw new ToolError(e?.message ?? String(e));
+      }
+      // context: fork runs the skill in a subagent of its own and returns what it found
+      if (s.fork && !ctx.isSub) return ctx.runSubagent(text, 'general-purpose', `skill ${s.name}`);
+      return text;
     },
   };
 }

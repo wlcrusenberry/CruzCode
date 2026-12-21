@@ -176,6 +176,20 @@ export class Permissions {
     return true;
   }
 
+  /** Rules a skill's allowed-tools grants: used without asking for the rest of this session. Deny rules still win. */
+  allowForSession(rules: string[]) {
+    for (const r of rules) if (r && !this.sessionRules.includes(r)) this.sessionRules.push(r);
+  }
+
+  /** Would this call go ahead without asking anyone? (For a skill's !`command` lines, which never prompt.) */
+  allowedWithoutAsking(tool: Tool, input: any, mode: PermissionMode): boolean {
+    if (this.matchesAny(this.cfg.permissions?.deny, tool, input, true)) return false;
+    const bashSafe = tool.name === 'Bash' && isSafeBash(String(input.command ?? ''));
+    if (mode === 'plan') return bashSafe;
+    if (mode === 'yolo' || bashSafe) return true;
+    return this.matchesAny(this.cfg.permissions?.allow, tool, input) || this.matchesAny(this.sessionRules, tool, input);
+  }
+
   async check(tool: Tool, input: any, mode: PermissionMode, setMode: (m: PermissionMode) => void): Promise<Decision> {
     if (this.matchesAny(this.cfg.permissions?.deny, tool, input, true))
       return { allow: false, reason: `A deny rule in the settings blocks this ${tool.name} call.` };

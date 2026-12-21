@@ -94,7 +94,7 @@ test('"/skill-name task" expands to the skill and the task', () => {
   const r = S.expandSkillCommand('/haiku-writer about rain', skills)!;
   assert.equal(r.name, 'Haiku Writer');
   assert.match(r.text, /<skill name="Haiku Writer">\nThree lines/);
-  assert.match(r.text, /Task: about rain$/);
+  assert.match(r.text, /ARGUMENTS: about rain\n<\/skill>/); // as Claude: arguments no placeholder used go at the end
   assert.equal(S.expandSkillCommand('/unknown thing', skills), null);
   assert.equal(S.expandSkillCommand('no slash', skills), null);
 });

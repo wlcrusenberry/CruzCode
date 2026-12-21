@@ -18,6 +18,7 @@ import { deletedToast, HOLD_NOTE } from '../lib/trash';
 import { Modal, Button, Field, inputCls, Toggle, Dot, Kbd, fmtBytes, fmtCtx, Spinner } from './ui';
 import { ModelBadges } from './Composer';
 import type { ModelInfo, Profile, ProfileType } from '../types';
+import { confirmAutoApprove } from '../lib/autoapprove';
 import { kbd, THIS_COMPUTER, IS_MAC } from '../lib/platform';
 
 const TABS = [
@@ -604,11 +605,16 @@ function Coding() {
         <p className="mt-1 text-[13px] text-fg-2">How Cruz-Vibe works in Project mode, where it reads, writes and runs code in a folder.</p>
       </div>
       <Field label="Default permission mode" hint="You can change it per conversation in the header.">
-        <select className={inputCls} value={cfg.permissionMode} onChange={(e) => ch('permissionMode', e.target.value)}>
+        <select className={inputCls} value={cfg.permissionMode} onChange={async (e) => {
+          const v = e.target.value;
+          // every new Code chat would start with Auto-approve: that takes the same notice
+          if (v === 'yolo' && !(await confirmAutoApprove())) return;
+          ch('permissionMode', v);
+        }}>
           <option value="default">Ask before edits and commands</option>
           <option value="acceptEdits">Edit files freely, ask before commands</option>
           <option value="plan">Plan first (read only until you approve)</option>
-          <option value="yolo">Full auto: never ask</option>
+          <option value="yolo">Auto-approve: never ask (writes, deletes and runs commands on its own)</option>
         </select>
       </Field>
       <Field label="Web search" hint="Used by Project mode and by chats with the globe turned on. Queries go to the search engine you pick.">

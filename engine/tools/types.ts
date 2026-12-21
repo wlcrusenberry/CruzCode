@@ -34,6 +34,8 @@ export type ToolContext = {
   mode(): PermissionMode;
   setMode(m: PermissionMode): void;
   runSubagent(prompt: string, kind: string, description: string): Promise<string>;
+  /** Skills: grant a skill's allowed-tools, and run its !`command` lines when the permission rules allow them. */
+  skillAccess?: { allow(rules: string[]): void; run(command: string): { ok: boolean; out: string } | null; sessionId?: string; projectDir?: string };
 };
 
 export type ToolOutput = string | { text: string; images?: string[]; isError?: boolean };

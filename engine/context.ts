@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { HOME } from './config.ts';
 import type { PermissionMode } from './config.ts';
 import type { SkillInfo } from './tools/misc.ts';
+import { listingText } from './skillformat.ts';
 
 export const MEMORY_NAMES = ['CRUZ.md', 'AGENTS.md', 'CLAUDE.md'];
 
@@ -143,7 +144,7 @@ ${gitInfo(o.cwd)}`);
       mem.map((m) => `## ${m.file}\n${m.text}`).join('\n\n'));
 
   if (o.skills.length && !o.sub)
-    parts.push(`# Skills\nUse the Skill tool to load one of these before a task it covers:\n` + o.skills.map((s) => `- ${s.name}: ${s.description}`).join('\n'));
+    parts.push(`# Skills\nUse the Skill tool to load one of these before a task it covers:\n` + o.skills.filter((s) => s.modelInvocable !== false).map((s) => `- ${s.name}${s.argumentHint ? ` ${s.argumentHint}` : ''}: ${listingText(s)}`).join('\n'));
 
   if (o.extra) parts.push(o.extra);
   return parts.join('\n\n');

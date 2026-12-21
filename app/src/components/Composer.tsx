@@ -8,6 +8,7 @@ import { enterCode } from '../lib/tocode';
 import { useStore, activeConn, stopConversation } from '../store';
 import type { Attachment, Conversation, ModelInfo } from '../types';
 import { fmtBytes, fmtCtx, Spinner } from './ui';
+import { setAutoApprove } from '../lib/autoapprove';
 import { codeFitness, type BenchScore } from '../lib/fitness';
 
 export type Pending = { key: string; name: string; size: number; uploading: boolean; att?: Attachment; preview?: string; error?: string };
@@ -84,7 +85,7 @@ export function Composer({ conv, editing, onCancelEdit, onEditLast, autoFocus, p
     }
     const body: any = { text: t, attachments: atts };
     if (conv) body.conv = conv.id;
-    else Object.assign(body, { mode: draft.mode, folder: draft.folder, projectId: draft.projectId, webSearch: draft.webSearch, model: draft.model, profile: draft.profile });
+    else Object.assign(body, { mode: draft.mode, folder: draft.folder, projectId: draft.projectId, webSearch: draft.webSearch, model: draft.model, profile: draft.profile, permissionMode: (draft as any).permissionMode });
     if (editing) body.editOf = editing.id;
     setText('');
     setFiles([]);
@@ -215,6 +216,7 @@ export function Composer({ conv, editing, onCancelEdit, onEditLast, autoFocus, p
             <Globe size={16} />
           </IconBtn>
         )}
+        {mode === 'project' && <AutoApproveSwitch conv={conv} />}
         <div className="flex-1" />
         <ModelPicker conv={conv} />
         {busy ? (
@@ -229,6 +231,34 @@ export function Composer({ conv, editing, onCancelEdit, onEditLast, autoFocus, p
       </div>
       {drag && <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-2xl bg-accent/10 text-[13px] font-medium text-accent">Drop files to attach</div>}
     </div>
+  );
+}
+
+/** Code mode: Auto-approve on or off for this chat (or the chat about to start). Turning it on shows the notice. */
+export function AutoApproveSwitch({ conv }: { conv: Conversation | null }) {
+  const draft = useStore((s) => s.draft) as any;
+  const fallback = useStore((s) => s.server?.defaults?.permissionMode);
+  const draftMode = draft.permissionMode ?? fallback;
+  const on = (conv ? conv.permissionMode : draftMode) === 'yolo';
+  const flip = () => {
+    if (conv) return void setAutoApprove(conv, !on);
+    // a chat not started yet: remember it on the draft; it is sent with the first message
+    const target = { id: 'new', permissionMode: draftMode };
+    void setAutoApprove(target, !on, async (patch) => useStore.setState({ draft: { ...useStore.getState().draft, ...patch } as any }));
+  };
+  return (
+    <button
+      role="switch"
+      aria-checked={on}
+      onClick={flip}
+      title={on ? 'Auto-approve is on: Cruz-Vibe writes, deletes and runs commands without asking' : 'Auto-approve: let Cruz-Vibe work without asking, so you can walk away'}
+      className={clsx('flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-[12.5px]', on ? 'bg-err/15 text-err' : 'text-fg-2 hover:bg-hover hover:text-fg')}
+    >
+      <span className={clsx('relative h-4 w-7 rounded-full transition-colors', on ? 'bg-err' : 'bg-line-2')}>
+        <span className={clsx('absolute top-0.5 h-3 w-3 rounded-full bg-white transition-all', on ? 'left-[14px]' : 'left-0.5')} />
+      </span>
+      <span className="@max-[540px]:hidden">Auto-approve</span>
+    </button>
   );
 }
 

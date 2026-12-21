@@ -20,10 +20,11 @@ import { Agent } from './agent.ts';
 import { deviceAccess } from './devices.ts';
 import { Permissions, realish } from './permissions.ts';
 import { crossChatContext, crossChatTools } from './crosschat.ts';
+import { keepAwake } from './awake.ts';
 import { builtinTools } from './tools/index.ts';
 import { WebFetch, WebSearch } from './tools/web.ts';
 import { discoverSkills, makeSkillTool } from './tools/misc.ts';
-import { listSkills, createSkill, installSkillFile, installSkillFromGitHub, installSkillFolder, readSkill, updateSkill, deleteSkill, expandSkillCommand } from './skillstore.ts';
+import { listSkills, createSkill, installSkillFiles, installSkillFromGitHub, installSkillFolder, readSkill, updateSkill, deleteSkill, expandSkillCommand } from './skillstore.ts';
 import { killAllShells } from './tools/shell.ts';
 import { startMcpServers } from './mcp.ts';
 import type { McpClient } from './mcp.ts';
@@ -71,7 +72,7 @@ const mask = (k?: string) => (k ? `••••${k.slice(-4)}` : '');
 const expandHome = (p: string) => p.replace(/^~(?=$|\/)/, os.homedir());
 
 type ConnStatus = { ok: boolean; error: string; checking: boolean; models: ModelInfo[]; baseUrl: string; checkedAt: number };
-type Run = { validation?: 'pass' | 'fail'; convId: string; nodeId: string; agent: Agent; blocks: Block[]; startedAt: number; status: string | null; stopped: boolean; changed: Set<string>; worked: boolean; abort: AbortController };
+type Run = { validation?: 'pass' | 'fail'; convId: string; nodeId: string; agent: Agent; blocks: Block[]; startedAt: number; status: string | null; stopped: boolean; changed: Set<string>; worked: boolean; abort: AbortController; letSleep?: () => void };
 
 // ---------- native dialogs: through the app (Tauri) when there is one, else AppleScript ----------
 
@@ -622,7 +623,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       profile: b.profile ?? g.activeProfile,
       model: b.model ?? (g.autoRoute !== false ? AUTO : g.profiles[g.activeProfile]?.model),
       webSearch: !!b.webSearch,
-      permissionMode: b.permissionMode ?? g.permissionMode ?? 'default',
+      permissionMode: ['default', 'acceptEdits', 'plan', 'yolo'].includes(b.permissionMode) ? b.permissionMode : (g.permissionMode ?? 'default'),
     });
   };
 
@@ -854,7 +855,13 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       const parent = b.editOf ? (c.nodes[String(b.editOf)]?.parent ?? null) : c.current;
       userNode = { id: store.newId('n'), parent, role: 'user', createdAt: Date.now(), content: text, attachments: atts.length ? atts : undefined };
       // "/skill-name …" runs one of your skills on the rest of the message
-      const viaSkill = expandSkillCommand(text, discoverSkills(c.mode === 'project' ? agent.cwd : null));
+      // "/name args" runs a skill as Claude does: arguments filled in, !`commands` run when the rules allow, allowed-tools granted
+      const viaSkill = expandSkillCommand(text, discoverSkills(c.mode === 'project' ? agent.cwd : null), {
+        run: c.mode === 'project' ? (cmd) => agent.skillShell(cmd) : undefined,
+        sessionId: c.id,
+        projectDir: c.mode === 'project' ? agent.cwd : undefined,
+      });
+      if (viaSkill?.allowedTools.length && c.mode === 'project') agent.allowSkillTools(viaSkill.allowedTools);
       userNode.sent = userContent(c, viaSkill?.text ?? text, atts, provider, agent.cwd);
       if (viaSkill) userNode.skill = viaSkill.name;
       c.nodes[userNode.id] = userNode;
@@ -870,6 +877,8 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
 
     const run: Run = { convId: c.id, nodeId: asst.id, agent, blocks: routed ? [{ t: 'route', text: routed.reason }] : [], startedAt: Date.now(), status: 'Thinking…', stopped: false, changed: new Set(), worked: false, abort: new AbortController() };
     runs.set(c.id, run);
+    // Auto-approve runs unattended: keep the computer from sleeping until this turn ends
+    if (c.mode === 'project' && agent.mode === 'yolo') run.letSleep = keepAwake();
     broadcast({ type: 'conv', conv: c });
     broadcast({ type: 'turn_start', conv: c.id, node: asst.id, status: run.status, blocks: run.blocks });
     pushState();
@@ -980,6 +989,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           }
         }
         if (runs.get(c.id) === run) runs.delete(c.id);
+        run.letSleep?.();
         release();
         if (retry) {
           // drop the failed attempt without a trace and answer the same message with the next model
@@ -1868,7 +1878,11 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
             let trashed: string | undefined;
             if (route === 'POST /api/skills/create') skill = createSkill(String(b.name ?? ''), String(b.description ?? ''), String(b.body ?? ''));
             else if (route === 'POST /api/skills/install') {
-              if (typeof b.data === 'string') skill = installSkillFile(String(b.fileName ?? 'skill.zip'), Buffer.from(b.data, 'base64'));
+              if (typeof b.data === 'string') {
+                const all = installSkillFiles(String(b.fileName ?? 'skill.zip'), Buffer.from(b.data, 'base64'));
+                skill = all[0];
+                if (all.length > 1) skill = { ...skill, name: all.map((x) => x.name).join('”, “') };
+              }
               else if (typeof b.folder === 'string') skill = installSkillFolder(b.folder);
               else {
                 const dir = await pickFolder('Choose a skill folder (it has a SKILL.md)');
@@ -1978,10 +1992,17 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       if (req.method === 'GET' && !action) return json(res, 200, { conv: c, contextPct: contextPct(c) });
       if (req.method === 'POST' && action === 'update') {
         const b = await readBody(req);
+        if (b.permissionMode !== undefined && !['default', 'acceptEdits', 'plan', 'yolo'].includes(b.permissionMode)) return json(res, 400, { error: 'Unknown permission mode' });
         for (const k of ['title', 'starred', 'projectId', 'mode', 'folder', 'model', 'profile', 'permissionMode', 'webSearch'] as const) if (b[k] !== undefined) (c as any)[k] = b[k];
         if (b.current && c.nodes[b.current]) c.current = store.deepestLeaf(c, b.current);
         const agent = agents.get(c.id)?.agent;
         if (agent && b.permissionMode && c.mode === 'project') agent.mode = b.permissionMode;
+        // Auto-approve switched while a turn runs: start or stop keeping the computer awake now
+        const live = runs.get(c.id);
+        if (live && b.permissionMode) {
+          if (b.permissionMode === 'yolo' && c.mode === 'project' && !live.letSleep) live.letSleep = keepAwake();
+          else if (b.permissionMode !== 'yolo' && live.letSleep) (live.letSleep(), (live.letSleep = undefined));
+        }
         store.saveConversation(c, false);
         broadcast({ type: 'conv', conv: c });
         pushState();

@@ -14,6 +14,7 @@ import { modelTuning, isLean, LEAN_DROP } from './modeltune.ts';
 import { runTeam, teamOf, looksLikeTeamWork } from './team.ts';
 import { DIRECT_MODE, DIRECT_RETRY, isUnrestrictedModel, looksLikeRefusal } from './direct.ts';
 import type { SkillInfo } from './tools/misc.ts';
+import { runSkillCommand } from './skillstore.ts';
 import { Session } from './session.ts';
 import { runHooks } from './hooks.ts';
 import { MarkdownStream, spinner, toolLine, resultLine, color, println, truncateMiddle, thinkingText, guiMode, emit } from './ui.ts';
@@ -391,7 +392,24 @@ export class Agent {
       mode: () => this.mode,
       setMode: (m) => (this.mode = m),
       runSubagent: (p, kind, desc) => this.runSubagent(p, kind as any, desc, signal),
+      skillAccess: {
+        allow: (rules) => this.o.permissions.allowForSession(rules),
+        run: (command) => this.skillShell(command),
+        sessionId: this.o.session?.id,
+        projectDir: this.cwd,
+      },
     };
+  }
+
+  /** Runs a skill's !`command` line in the working folder when the permission rules let it go ahead without asking;
+   *  null when they don't (the skill then gets a note to run it with Bash, which asks as usual). */
+  allowSkillTools(rules: string[]) {
+    this.o.permissions.allowForSession(rules);
+  }
+
+  skillShell(command: string): { ok: boolean; out: string } | null {
+    if (!this.o.permissions.allowedWithoutAsking({ name: 'Bash', readOnly: false } as any, { command }, this.mode)) return null;
+    return runSkillCommand(command, this.cwd);
   }
 
   private resultBudget() {
@@ -597,7 +615,7 @@ export class Agent {
   /** One team worker: a fresh agent with its own context, limited to its own files. */
   private async runWorker(prompt: string, owned: (abs: string) => string | null, onTool: (s: string) => void, signal: AbortSignal) {
     const provider = this.o.team?.worker?.() ?? this.o.provider;
-    const w = new Agent({ ...this.o, provider, sub: 'general-purpose', session: undefined, quiet: true, planner: undefined, team: undefined, fileGuard: owned, onTool, state: { readFiles: new Map(), todos: [], shells: this.state.shells } });
+    const w = new Agent({ ...this.o, provider, mode: this.mode, sub: 'general-purpose', session: undefined, quiet: true, planner: undefined, team: undefined, fileGuard: owned, onTool, state: { readFiles: new Map(), todos: [], shells: this.state.shells } });
     w.cwd = this.cwd;
     const onAbort = () => w.abort();
     signal.addEventListener('abort', onAbort, { once: true });

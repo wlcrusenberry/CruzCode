@@ -12,6 +12,7 @@ import { Composer } from './Composer';
 import { Menu, Button, CruzMark, Spinner } from './ui';
 import type { Node, PermissionMode } from '../types';
 import { collectArtifacts } from '../lib/artifacts';
+import { setAutoApprove } from '../lib/autoapprove';
 import { kbd, PACKAGE, FILE_MANAGER, THIS_COMPUTER } from '../lib/platform';
 
 export function useArtifacts() {
@@ -125,7 +126,7 @@ const MODES: { id: PermissionMode; label: string; hint: string }[] = [
   { id: 'default', label: 'Ask', hint: 'Ask before edits and commands' },
   { id: 'acceptEdits', label: 'Auto-edit', hint: 'Edit files freely, ask before commands' },
   { id: 'plan', label: 'Plan', hint: 'Read only; propose a plan first' },
-  { id: 'yolo', label: 'Full auto', hint: 'Never ask (use with care)' },
+  { id: 'yolo', label: 'Auto-approve', hint: 'Never ask: writes, deletes and runs commands on its own' },
 ];
 
 function ChatHeader() {
@@ -191,7 +192,7 @@ function ChatHeader() {
               </button>
             );
           }}
-          items={MODES.map((m) => ({ label: m.label, hint: m.hint, checked: (conv.permissionMode ?? 'default') === m.id, onClick: () => update({ permissionMode: m.id }) }))}
+          items={MODES.map((m) => ({ label: m.label, hint: m.hint, checked: (conv.permissionMode ?? 'default') === m.id, onClick: () => void (m.id === 'yolo' ? setAutoApprove(conv, true, update) : update({ permissionMode: m.id })) }))}
         />
       )}
       {contextPct > 0 && (
