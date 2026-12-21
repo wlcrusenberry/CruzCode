@@ -174,7 +174,9 @@ test('deleting a project with everything: chats, knowledge, its own attachments 
   // folders that hold more than the project stay
   const home = store.createProject({ name: 'Home', folder: os.homedir() });
   assert.match(store.projectDeletePlan(home.id)!.folders[0].kept ?? '', /more than this project/);
-  const sharedDir = tmp('cruz-ps-shared-');
+  // a level down: on Linux the temp folder is /tmp, and /tmp/x alone is refused as too close to the top of the disk
+  const sharedDir = path.join(tmp('cruz-ps-shared-'), 'work');
+  fs.mkdirSync(sharedDir);
   const two = store.createProject({ name: 'Two', folder: sharedDir });
   chat('Uses it too', [['x', 'y']], { mode: 'project', folder: sharedDir });
   assert.match(store.projectDeletePlan(two.id)!.folders[0].kept ?? '', /uses it/);

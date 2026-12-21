@@ -44,5 +44,17 @@ test('opens nothing in tests, and writes the script where it was asked to', () =
   const { file } = openInstaller('gh', dir);
   assert.ok(file.startsWith(dir));
   assert.match(fs.readFileSync(file, 'utf8'), /GitHub CLI/);
+  if (process.platform === 'linux') assert.match(fs.readFileSync(file, 'utf8'), /apt-get install -y gh[\s\S]*dnf install -y gh[\s\S]*github-cli/);
   if (process.platform !== 'win32') assert.ok(fs.statSync(file).mode & 0o100, 'executable');
+});
+
+test('Linux: Git and the GitHub CLI come from the package manager, in plain sight', () => {
+  const gh = installScript('gh', 'linux');
+  assert.equal(gh.ext, 'sh');
+  for (const pm of ['apt-get install -y gh', 'dnf install -y gh', 'pacman -S --noconfirm github-cli', 'zypper install -y gh']) assert.ok(gh.text.includes(pm), pm);
+  assert.match(gh.text, /gh auth login/);
+  const git = installScript('git', 'linux').text;
+  assert.match(git, /apt-get install -y git/);
+  assert.doesNotMatch(git, /gh auth login/);
+  assert.match(installScript('gh-login', 'linux').text, /gh auth login/);
 });

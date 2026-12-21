@@ -73,6 +73,7 @@ gh auth login --hostname github.com --git-protocol https --web`;
         done,
     };
   }
+  if (platform === 'linux') return linuxScript(tool);
   const head = `#!/bin/bash
 clear
 PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
@@ -125,9 +126,41 @@ command -v gh >/dev/null 2>&1 || exit 1` +
   };
 }
 
+// Linux: the distribution's own package manager (apt, dnf, pacman, zypper), asking for the password in the open
+function linuxScript(tool: InstallTool): { ext: string; text: string } {
+  const head = `#!/bin/bash
+clear
+`;
+  if (tool === 'gh-login') return { ext: 'sh', text: head + 'echo "CruzCode: signing in to GitHub"' + MAC_SIGN_IN + MAC_DONE };
+  const [name, cmd, pkg] = tool === 'git' ? ['Git', 'git', 'git'] : ['the GitHub CLI (gh)', 'gh', 'gh'];
+  return {
+    ext: 'sh',
+    text:
+      head +
+      `echo "CruzCode: installing ${name}"
+echo
+if command -v ${cmd} >/dev/null 2>&1; then
+  echo "Already installed: $(${cmd} --version | head -1)"
+else
+  echo "Installing with your system's package manager. It will ask for your password."
+  echo
+  if command -v apt-get >/dev/null 2>&1; then sudo apt-get update && sudo apt-get install -y ${pkg}
+  elif command -v dnf >/dev/null 2>&1; then sudo dnf install -y ${pkg}
+  elif command -v pacman >/dev/null 2>&1; then sudo pacman -S --noconfirm ${tool === 'gh' ? 'github-cli' : 'git'}
+  elif command -v zypper >/dev/null 2>&1; then sudo zypper install -y ${pkg}
+  else echo "No supported package manager found. See ${tool === 'gh' ? 'https://cli.github.com' : 'https://git-scm.com/download/linux'}"; exit 1
+  fi
+fi
+command -v ${cmd} >/dev/null 2>&1 || { echo; echo "${name} was not installed."; echo "Press Enter to close."; read -r _; exit 1; }` +
+      (tool === 'gh' ? MAC_SIGN_IN : '') +
+      MAC_DONE +
+      `
+echo "Press Enter to close."; read -r _`,
+  };
+}
+
 /** Writes the script under `dir` and opens it in a terminal window the user can see. */
 export function openInstaller(tool: InstallTool, dir: string): { file: string } {
-  if (process.platform !== 'darwin' && process.platform !== 'win32') throw new Error('Install it with your package manager, e.g. sudo apt install git gh');
   const { ext, text } = installScript(tool);
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `cruz-install-${tool}.${ext}`);
@@ -135,6 +168,12 @@ export function openInstaller(tool: InstallTool, dir: string): { file: string } 
   if (process.env.CRUZ_INSTALLER_DRY) return { file }; // tests: write the script, open nothing
   if (process.platform === 'darwin') {
     spawn('open', ['-a', 'Terminal', file], { detached: true, stdio: 'ignore' }).unref();
+  } else if (process.platform === 'linux') {
+    const term = ['x-terminal-emulator', 'gnome-terminal', 'konsole', 'xfce4-terminal', 'kitty', 'alacritty', 'xterm'].find((t) => spawnSync('/bin/sh', ['-c', `command -v ${t}`]).status === 0);
+    if (!term) throw new Error(`No terminal app found. Run this in a terminal: bash ${file}`);
+    // each terminal takes the program to run its own way
+    const args = term === 'gnome-terminal' ? ['--', 'bash', file] : term === 'konsole' ? ['-e', 'bash', file] : term === 'xfce4-terminal' ? ['-x', 'bash', file] : term === 'kitty' ? ['bash', file] : ['-e', 'bash', file];
+    spawn(term, args, { detached: true, stdio: 'ignore' }).unref();
   } else {
     spawn('cmd.exe', ['/d', '/s', '/c', `start "CruzCode" powershell.exe -NoExit -ExecutionPolicy Bypass -File "${file}"`], { detached: true, stdio: 'ignore', windowsVerbatimArguments: true }).unref();
   }
