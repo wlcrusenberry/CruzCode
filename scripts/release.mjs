@@ -130,7 +130,8 @@ run('Checking for Anthropic endpoints', node, ['scripts/check-no-anthropic.mjs']
 run('Type-checking the interface', bin('tsc'), ['--noEmit', '-p', 'app']);
 run('Type-checking the engine', bin('tsc'), ['--noEmit', '-p', 'engine']);
 if (!args.includes('--skip-tests')) {
-  run('Running the engine tests', node, ['--test', 'test/'], { env: { ...process.env, CRUZ_VAULT: 'file' } });
+  // the same runner as `npm test` and the GitHub checks (its settings: file vault, time limit, no automatic model checks)
+  run('Running the engine tests', node, ['scripts/test.mjs']);
   run('Running the interface tests', bin('vitest'), ['run', '--config', 'vitest.config.ts']);
 }
 
