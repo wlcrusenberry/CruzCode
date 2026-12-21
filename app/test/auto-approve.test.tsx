@@ -24,6 +24,8 @@ describe('Auto-approve', () => {
     await tick();
     expect(screen.getByText('Turn on Auto-approve?')).toBeTruthy();
     expect(screen.getByText(/kept in Recently Deleted for 7 days/)).toBeTruthy();
+    expect(screen.getByText(/can contain hidden instructions written to trick an AI/)).toBeTruthy();
+    expect(screen.getByText(/I accept the risk and responsibility for what it does/)).toBeTruthy();
     const turnOn = screen.getByText('Turn on Auto-approve').closest('button')!;
     expect(turnOn.disabled).toBe(true);
     fireEvent.click(screen.getByLabelText(/will make changes and run commands on my computer without asking me/));

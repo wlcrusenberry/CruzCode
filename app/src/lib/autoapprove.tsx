@@ -75,13 +75,16 @@ export function AutoApproveHost() {
           <li>It writes, changes and deletes files, and runs any command: installing software, building, starting programs, using the network, committing and pushing with Git.</li>
           <li>When it would normally ask you a question, it decides by itself and tells you what it chose at the end.</li>
           <li>A model can misunderstand or make mistakes, and commands can reach outside the project folder. Your other files, accounts and systems can be affected.</li>
+          <li>
+            Web pages, files, documents and tool results it reads can contain hidden instructions written to trick an AI. While Auto-approve is on, nobody checks its actions first, so such instructions could make it run harmful commands, change or delete files, or send your data elsewhere.
+          </li>
           <li>Files the AI deletes inside the project folder are kept in Recently Deleted for 7 days. Changes to files, and anything outside the folder, can't be undone by CruzCode.</li>
           <li>Your computer is kept awake while it works. Deny rules in your settings still apply, and you can press Stop at any time.</li>
         </ul>
         <p>Use it with models and projects you trust, and keep backups (for example, commit to Git first).</p>
         <label className="flex cursor-pointer items-start gap-2 pt-1 text-fg">
           <input type="checkbox" className="mt-0.5" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
-          <span>I understand that CruzCode will make changes and run commands on my computer without asking me.</span>
+          <span>I understand that CruzCode will make changes and run commands on my computer without asking me, including because of instructions hidden in what it reads, and I accept the risk and responsibility for what it does.</span>
         </label>
       </div>
     </Modal>
