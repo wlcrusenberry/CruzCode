@@ -5,7 +5,7 @@
 > `~/CruzCode Projects`), leaves a link at each old name so nothing breaks, and copies saved keys from the old
 > Keychain entry. Settings → About (or the app menu → About CruzCode) shows what it is and does.
 
-A local-first AI chat and coding app for macOS and Windows. It works like Claude.ai and the Claude desktop app
+A local-first AI chat and coding app for macOS, Windows and Linux. It works like Claude.ai and the Claude desktop app
 (conversations, projects, artifacts with live preview, a coding mode that edits and runs code in a
 folder) but every request goes to **a model you host**:
 
@@ -34,6 +34,12 @@ so SmartScreen may say *Windows protected your PC*: click **More info** → **Ru
 the Edge WebView2 runtime that ships with Windows 10/11 (the installer fetches it if it is missing).
 For the coding tools, install [Git for Windows](https://git-scm.com/download/win): CruzCode runs shell
 commands with its Git Bash, and falls back to `cmd.exe` without it. Data lives in `%APPDATA%\CruzCode`.
+
+**Linux (x86_64):** download `CruzCode-<version>-x86_64.AppImage`, make it executable (right-click →
+Properties → *Allow executing file as program*, or `chmod +x CruzCode-*.AppImage`) and double-click it. Nothing
+is installed. It needs Ubuntu 22.04 or newer (or another distribution from 2022 on) and FUSE 2 (`libfuse2`,
+already there on most desktops; on Ubuntu 24.04: `sudo apt install libfuse2t64`). API keys are kept in the desktop
+keyring (GNOME Keyring or KWallet) when there is one. Data lives in `~/.cruzcode`.
 
 On first launch CruzCode looks for Ollama and TiinyOS on this computer and opens **Settings → Connections**.
 

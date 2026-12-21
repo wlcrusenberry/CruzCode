@@ -4,9 +4,11 @@
 //   node scripts/publish.mjs --notes release-notes.md [--version X.Y.Z] [--dry-run]
 //
 // It makes two GitHub releases, tagged vX.Y.Z:
-//   • wlcrusenberry/CruzCode (private, the code): the Mac and Windows installers.
-//   • wlcrusenberry/CruzCode-releases (public, downloads only): the installers, the signed Mac update bundle, and
-//     latest.json. Installed copies of CruzCode read that latest.json to find, check and install new versions, and show
+//   • wlcrusenberry/CruzCode (private, the code): the Mac and Windows installers and the Linux AppImage.
+//   • wlcrusenberry/CruzCode-releases (public, downloads only): the same, the signed Mac update bundle, and
+//     latest.json.
+// The AppImage can't be built on a Mac: it comes from the Linux check on GitHub for this exact commit (it waits for
+// that run, downloads what it built and signs it here with the updater key, which never leaves this computer). Installed copies of CruzCode read that latest.json to find, check and install new versions, and show
 //     the notes as "What's new".
 // Nothing is ever overwritten: if either release exists already, it stops before uploading anything. At the end it
 // downloads latest.json and checks every file the way an installed app will, without signing in.
@@ -41,6 +43,7 @@ const gh = (a, o = {}) => {
   return { ok: r.status === 0, out: (r.stdout ?? '').trim(), err: (r.stderr ?? '').trim() || String(r.error ?? '') };
 };
 const git = (a) => spawnSync('git', a, { encoding: 'utf8', cwd: ROOT }).stdout?.trim() ?? '';
+let r0;
 const sha256 = (f) => crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
 
 // ---------- what to publish ----------
@@ -78,25 +81,6 @@ const macAsset = asset(macBundle, `CruzCode-${VERSION}-aarch64.app.tar.gz`);
 // the Windows update is the installer itself (installed quietly); if this build's differ, ship the update file too
 const winSame = sha256(winBundle) === sha256(exe);
 const winAsset = winSame ? null : asset(winBundle, `CruzCode-${VERSION}-x64-update.exe`);
-const dl = (name) => `https://github.com/${RELEASES_REPO}/releases/download/${TAG}/${encodeURIComponent(name)}`;
-const manifest = {
-  version: VERSION,
-  notes,
-  pub_date: new Date().toISOString(),
-  platforms: {
-    'darwin-aarch64': { signature: mac.signature, url: dl(path.basename(macAsset)) },
-    'windows-x86_64': { signature: win.signature, url: dl(winSame ? path.basename(exe) : path.basename(winAsset)) },
-  },
-};
-const latest = path.join(stage, 'latest.json');
-fs.writeFileSync(latest, JSON.stringify(manifest, null, 2) + '\n');
-const notesPath = path.join(stage, 'notes.md');
-const sums = [dmg, exe].map((f) => `${sha256(f)}  ${path.basename(f)}`).join('\n');
-fs.writeFileSync(notesPath, notes.includes(sha256(dmg)) ? notes : `${notes}\n\n## Checksums (SHA-256)\n\n\`\`\`\n${sums}\n\`\`\`\n`);
-
-console.log(`CruzCode ${VERSION} → ${CODE_REPO} (installers) and ${RELEASES_REPO} (installers + updates)`);
-for (const f of [dmg, exe, macAsset, ...(winAsset ? [winAsset] : []), latest]) console.log(`  ${path.basename(f)}  ${(fs.statSync(f).size / 1048576).toFixed(1)} MB`);
-
 // ---------- checks before anything is uploaded ----------
 step('Checking GitHub and git');
 if (!gh(['auth', 'status']).ok) fail('The GitHub CLI is not signed in. Run: gh auth login');
@@ -107,6 +91,57 @@ if (pushed !== head) fail(`main on GitHub (${pushed.slice(0, 7) || 'none'}) isn'
 if (!gh(['repo', 'view', RELEASES_REPO, '--json', 'visibility', '-q', '.visibility']).out.match(/PUBLIC/i)) fail(`${RELEASES_REPO} must exist and be public, so installed apps can download updates.`);
 for (const repo of [CODE_REPO, RELEASES_REPO]) if (gh(['release', 'view', TAG, '-R', repo]).ok) fail(`${repo} already has a release ${TAG}. Releases are never overwritten: build a new version.`);
 console.log('  ✓ signed in, committed, pushed, nothing to overwrite');
+
+// ---------- the Linux AppImage: built by the Linux check for this commit, signed here ----------
+step('Getting the Linux AppImage from the Linux check for this commit');
+const runFor = () => JSON.parse(gh(['run', 'list', '-R', CODE_REPO, '--workflow', 'linux.yml', '--commit', head, '--limit', '1', '--json', 'databaseId,status,conclusion']).out || '[]')[0];
+let lrun = runFor();
+for (let i = 0; i < 6 && !lrun; i++) (await new Promise((res) => setTimeout(res, 10000)), (lrun = runFor()));
+if (!lrun) fail(`No Linux check has started for ${head.slice(0, 7)}. Look at Actions → Linux on GitHub.`);
+if (lrun.status !== 'completed') {
+  console.log(`  waiting for Linux check ${lrun.databaseId} to finish (it builds and opens the AppImage: about 20 minutes)…`);
+  gh(['run', 'watch', String(lrun.databaseId), '-R', CODE_REPO, '--interval', '30'], { stdio: ['ignore', 'ignore', 'ignore'] });
+  lrun = runFor();
+}
+if (lrun.conclusion !== 'success') fail(`The Linux check for this commit didn't pass (${lrun.conclusion}): https://github.com/${CODE_REPO}/actions/runs/${lrun.databaseId}`);
+const ldir = path.join(stage, 'linux');
+r0 = gh(['run', 'download', String(lrun.databaseId), '-R', CODE_REPO, '-n', 'cruz-linux-appimage', '-D', ldir]);
+if (!r0.ok) fail(`Couldn't download the AppImage from the Linux check: ${r0.err}`);
+const built0 = fs.readdirSync(ldir).filter((f) => f === `CruzCode_${VERSION}_amd64.AppImage`);
+if (built0.length !== 1) fail(`The Linux check didn't make CruzCode_${VERSION}_amd64.AppImage (found: ${fs.readdirSync(ldir).join(', ') || 'nothing'}).`);
+const appImage = path.join(stage, `CruzCode-${VERSION}-x86_64.AppImage`);
+fs.renameSync(path.join(ldir, built0[0]), appImage);
+const head4 = fs.readFileSync(appImage).subarray(0, 11);
+if (head4.toString('latin1', 1, 4) !== 'ELF' || head4.toString('latin1', 8, 10) !== 'AI') fail('The downloaded file is not an AppImage.');
+const keyFile = process.env.TAURI_SIGNING_PRIVATE_KEY_PATH || path.join(os.homedir(), '.cruz-release', 'updater.key');
+const key = process.env.TAURI_SIGNING_PRIVATE_KEY || (fs.existsSync(keyFile) ? fs.readFileSync(keyFile, 'utf8').trim() : '');
+if (!key) fail(`No updater key (${keyFile}) to sign the AppImage with.`);
+const tauriBin = path.join(ROOT, 'node_modules', '.bin', process.platform === 'win32' ? 'tauri.cmd' : 'tauri');
+const signed = spawnSync(tauriBin, ['signer', 'sign', appImage], { encoding: 'utf8', cwd: ROOT, env: { ...process.env, TAURI_SIGNING_PRIVATE_KEY: key, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD ?? '' } });
+if (signed.status !== 0 || !fs.existsSync(`${appImage}.sig`)) fail(`Signing the AppImage failed: ${signed.stderr || signed.stdout}`);
+const linuxSig = fs.readFileSync(`${appImage}.sig`, 'utf8').trim();
+console.log(`  ✓ ${path.basename(appImage)} from Linux check ${lrun.databaseId} (built, opened and checked on Linux), signed for updates`);
+
+const dl = (name) => `https://github.com/${RELEASES_REPO}/releases/download/${TAG}/${encodeURIComponent(name)}`;
+const manifest = {
+  version: VERSION,
+  notes,
+  pub_date: new Date().toISOString(),
+  platforms: {
+    'darwin-aarch64': { signature: mac.signature, url: dl(path.basename(macAsset)) },
+    'windows-x86_64': { signature: win.signature, url: dl(winSame ? path.basename(exe) : path.basename(winAsset)) },
+    'linux-x86_64': { signature: linuxSig, url: dl(path.basename(appImage)) },
+  },
+};
+const latest = path.join(stage, 'latest.json');
+fs.writeFileSync(latest, JSON.stringify(manifest, null, 2) + '\n');
+const notesPath = path.join(stage, 'notes.md');
+const sums = [dmg, exe, appImage].map((f) => `${sha256(f)}  ${path.basename(f)}`).join('\n');
+fs.writeFileSync(notesPath, notes.includes(sha256(dmg)) ? notes : `${notes}\n\n## Checksums (SHA-256)\n\n\`\`\`\n${sums}\n\`\`\`\n`);
+
+console.log(`CruzCode ${VERSION} → ${CODE_REPO} (installers) and ${RELEASES_REPO} (installers + updates)`);
+for (const f of [dmg, exe, appImage, macAsset, ...(winAsset ? [winAsset] : []), latest]) console.log(`  ${path.basename(f)}  ${(fs.statSync(f).size / 1048576).toFixed(1)} MB`);
+
 if (dry) {
   console.log(`\nDry run: nothing uploaded. Files staged in ${stage}`);
   process.exit(0);
@@ -115,11 +150,11 @@ if (dry) {
 // ---------- publish ----------
 const title = `CruzCode ${VERSION}`;
 step(`Publishing ${TAG} on ${CODE_REPO}`);
-let r = gh(['release', 'create', TAG, dmg, exe, '-R', CODE_REPO, '--target', head, '--title', title, '--notes-file', notesPath, '--latest']);
+let r = gh(['release', 'create', TAG, dmg, exe, appImage, '-R', CODE_REPO, '--target', head, '--title', title, '--notes-file', notesPath, '--latest']);
 if (!r.ok) fail(`GitHub refused the release: ${r.err}`);
 console.log(`  ✓ ${r.out}`);
 step(`Publishing ${TAG} on ${RELEASES_REPO}`);
-r = gh(['release', 'create', TAG, dmg, exe, macAsset, ...(winAsset ? [winAsset] : []), latest, '-R', RELEASES_REPO, '--title', title, '--notes-file', notesPath, '--latest']);
+r = gh(['release', 'create', TAG, dmg, exe, appImage, macAsset, ...(winAsset ? [winAsset] : []), latest, '-R', RELEASES_REPO, '--title', title, '--notes-file', notesPath, '--latest']);
 if (!r.ok) fail(`GitHub refused the downloads release: ${r.err}`);
 console.log(`  ✓ ${r.out}`);
 

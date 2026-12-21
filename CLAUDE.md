@@ -1,6 +1,6 @@
 # CruzCode: notes for Claude
 
-CruzCode (formerly Cruz, then Cruz-Vibe) is a local-first AI chat and coding desktop app for macOS and Windows. It
+CruzCode (formerly Cruz, then Cruz-Vibe) is a local-first AI chat and coding desktop app for macOS, Windows and Linux (AppImage). It
 works like the Claude desktop app, but every request goes to a model the owner runs: Ollama, a Tiiny AI Pocket Lab,
 or any OpenAI-compatible server. This file is read on every computer the repository is cloned to, so keep the owner's
 rules and the release process here rather than only in one machine's memory.
@@ -72,8 +72,9 @@ Node 22.18 or newer (the owner's Mac uses Node 26 at `~/.local/node/bin`; Rust a
 
 ## Releasing (on the Mac)
 
-Releases are built on the owner's Mac, which builds **both** installers (Windows is cross-built from
-`~/.local/cruz-toolchain`). Mac installers can't be built on Windows.
+Releases are built on the owner's Mac, which builds the Mac and Windows installers (Windows is cross-built from
+`~/.local/cruz-toolchain`). Mac installers can't be built on Windows. The Linux AppImage can't be built on a Mac: the
+**Linux** GitHub workflow builds it for every push, and `publish.mjs` takes the one from the release commit's run.
 
 1. `node scripts/release.mjs` (next patch version; `--minor`, `--major` or `--version X.Y.Z` to choose). It runs every
    check and test first, bumps the version in 5 files, builds, smoke-tests the engine and verifies both installers.
@@ -86,7 +87,9 @@ Releases are built on the owner's Mac, which builds **both** installers (Windows
    ```
    It creates release `vX.Y.Z` on **wlcrusenberry/CruzCode** (private, the installers) and on
    **wlcrusenberry/CruzCode-releases** (public, downloads only: installers, the signed update bundle, `latest.json`).
-   It refuses to overwrite an existing release, and at the end checks the update the way an installed app will.
+   It waits for the Linux check on the release commit, downloads its AppImage and signs it locally (the updater key
+   never goes to GitHub). It refuses to overwrite an existing release, and at the end checks the update the way an
+   installed app will.
 
 ### Automatic updates
 
@@ -96,8 +99,8 @@ opens a window with the release notes and **Update** / **Later**. Update downloa
 the key built into the app, installs it in place (on Windows, the installer runs quietly) and restarts. The release
 repository is public so the app needs no sign-in; the code repository stays private. Never put code in it.
 
-Every push to `main` also runs the **Windows** GitHub Actions workflow, which builds and launches the app on a real
-Windows machine. Check it with `gh run list -R wlcrusenberry/CruzCode`.
+Every push to `main` also runs the **Windows** and **Linux** GitHub Actions workflows, which build and launch the
+app on a real Windows and Linux machine. Check it with `gh run list -R wlcrusenberry/CruzCode`.
 
 ## GitHub
 
