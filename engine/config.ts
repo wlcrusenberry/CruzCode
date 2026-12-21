@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-export const VERSION = '0.0.6';
+export const VERSION = '0.0.7';
 /** CruzCode's releases: a public repository that holds only installers and signed update files (the code is private). */
 export const RELEASES_REPO = 'wlcrusenberry/CruzCode-releases';
 /** The wording of the Auto-approve notice. Raise it whenever the notice changes: anyone who agreed to an older
