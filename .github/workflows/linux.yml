@@ -1,0 +1,98 @@
+# Builds the Linux AppImage on a real Linux machine and checks that it runs there: the tests, the engine, and the
+# AppImage itself opened on a virtual screen. An AppImage can't be built on a Mac, so CruzCode's releases take the
+# AppImage this makes (scripts/publish.mjs downloads it from the run for the release commit and signs it locally).
+# Runs on every push to main and by hand (Actions → Linux → Run workflow).
+name: Linux
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  linux:
+    # the oldest supported Ubuntu: an AppImage runs on Linux versions as new as or newer than the one it was built on
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Linux libraries for the app window
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf file xvfb libfuse2
+
+      - name: Install
+        run: npm ci
+
+      - name: No Anthropic endpoints, and type checks
+        run: npm run check
+
+      - name: Engine tests
+        run: npm test
+
+      - name: Interface tests
+        run: npm run test:ui
+
+      # the icons are committed (drawing them needs macOS's sips and iconutil)
+      - name: Build the interface
+        run: npx vite build
+
+      - name: Build the Linux engine
+        run: node scripts/build-engine.mjs
+
+      - name: The engine starts and answers on Linux
+        run: |
+          set -e
+          ENGINE=src-tauri/binaries/cruz-engine-x86_64-unknown-linux-gnu
+          export CRUZ_DATA="$RUNNER_TEMP/data" CRUZ_HOME="$RUNNER_TEMP/home" CRUZ_GUI_TOKEN=ci CRUZ_RESOURCES="$PWD"
+          # the engine exits when its input closes (that's how it goes away with the app), so keep it open
+          sleep 600 | "$ENGINE" --gui-server > engine.log 2>&1 &
+          for i in $(seq 1 60); do
+            URL=$(grep -o 'http://127.0.0.1:[0-9]*' engine.log | head -1 || true)
+            [ -n "$URL" ] && break
+            sleep 1
+          done
+          cat engine.log
+          [ -n "$URL" ] || { echo "The engine never printed its address"; exit 1; }
+          curl -fsS --retry 5 --retry-connrefused --retry-delay 1 -H 'x-cruz-token: ci' "$URL/api/state" | head -c 300
+          echo
+          kill %1 || true
+
+      - name: Build the AppImage
+        run: npx tauri build --bundles appimage --config '{"bundle":{"createUpdaterArtifacts":false}}'
+
+      - name: Open the AppImage and check its engine answers
+        run: |
+          set -e
+          APP=$(ls src-tauri/target/release/bundle/appimage/*.AppImage | head -1)
+          echo "Opening $APP"
+          chmod +x "$APP"
+          export CRUZ_DATA="$RUNNER_TEMP/app-data" HOME="$RUNNER_TEMP/app-home"
+          mkdir -p "$HOME"
+          xvfb-run -a "$APP" > app.log 2>&1 &
+          for i in $(seq 1 60); do
+            ss -ltn | grep -q '127.0.0.1:47317' && break
+            sleep 1
+          done
+          cat app.log | tail -40
+          ss -ltn | grep -q '127.0.0.1:47317' || { echo 'The engine inside the AppImage is not listening on 127.0.0.1:47317'; exit 1; }
+          pgrep -f cruz-engine > /dev/null || { echo 'CruzCode is open but its engine is not running'; exit 1; }
+          pgrep -f 'CruzCode' > /dev/null || { echo 'CruzCode exited'; exit 1; }
+          curl -fsS http://127.0.0.1:47317/ | grep -q '<div id="root">' || { echo 'The engine does not serve the interface'; exit 1; }
+          echo 'CruzCode is running on Linux, with its engine answering.'
+          pkill -f 'CruzCode' || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cruz-linux-appimage
+          path: src-tauri/target/release/bundle/appimage/*.AppImage
+          if-no-files-found: ignore

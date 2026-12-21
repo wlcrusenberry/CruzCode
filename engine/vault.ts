@@ -14,15 +14,26 @@ export const VAULT_REF = '@vault';
 const SERVICE = () => process.env.CRUZ_VAULT_SERVICE || 'CruzCode';
 const cache = new Map<string, string | null>();
 
-export type VaultKind = 'keychain' | 'dpapi' | 'file';
+export type VaultKind = 'keychain' | 'dpapi' | 'secret' | 'file';
 export function vaultKind(): VaultKind {
   const forced = process.env.CRUZ_VAULT as VaultKind | undefined;
-  if (forced === 'keychain' || forced === 'dpapi' || forced === 'file') return forced;
+  if (forced === 'keychain' || forced === 'dpapi' || forced === 'secret' || forced === 'file') return forced;
   if (process.platform === 'darwin' && fs.existsSync('/usr/bin/security')) return 'keychain';
   if (process.platform === 'win32') return 'dpapi';
+  if (process.platform === 'linux' && hasSecretTool()) return 'secret';
   return 'file';
 }
-export const vaultName = () => ({ keychain: 'macOS Keychain', dpapi: 'Windows Data Protection', file: 'the config file' })[vaultKind()];
+export const vaultName = () => ({ keychain: 'macOS Keychain', dpapi: 'Windows Data Protection', secret: 'the desktop keyring', file: 'the config file' })[vaultKind()];
+
+// Linux: the desktop keyring (GNOME Keyring, KWallet) through libsecret's secret-tool, when it and a session bus exist
+let secretToolSeen: boolean | undefined;
+function hasSecretTool(): boolean {
+  if (secretToolSeen === undefined) {
+    secretToolSeen = !!process.env.DBUS_SESSION_BUS_ADDRESS && spawnSync('/bin/sh', ['-c', 'command -v secret-tool'], { encoding: 'utf8' }).status === 0;
+  }
+  return secretToolSeen;
+}
+const secretAttrs = (name: string) => ['service', SERVICE(), 'account', name];
 
 // the `security` tool's interactive mode reads commands from stdin; quote for its parser
 const sq = (s: string) => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
@@ -45,6 +56,9 @@ export function vaultSet(name: string, secret: string): boolean {
       if (/[\x00-\x1f\x7f]/.test(name + secret)) return false;
       const r = spawnSync('/usr/bin/security', ['-i'], { input: `add-generic-password -U -s ${sq(SERVICE())} -a ${sq(name)} -l ${sq(`CruzCode: ${name}`)} -w ${sq(secret)}\n`, encoding: 'utf8', timeout: 20000 });
       if (r.status !== 0 || /error|fail/i.test(r.stderr ?? '')) return false;
+    } else if (kind === 'secret') {
+      const r = spawnSync('secret-tool', ['store', `--label=CruzCode: ${name}`, ...secretAttrs(name)], { input: secret, encoding: 'utf8', timeout: 20000 });
+      if (r.status !== 0) return false; // keyring locked or unavailable: the caller keeps it in the file
     } else {
       const r = ps('[Console]::In.ReadToEnd() | ConvertTo-SecureString -AsPlainText -Force | ConvertFrom-SecureString', secret);
       const enc = (r.stdout ?? '').trim();
@@ -76,6 +90,9 @@ export function vaultGet(name: string): string | undefined {
           if (v) vaultSet(name, v);
         }
       }
+    } else if (kind === 'secret') {
+      const r = spawnSync('secret-tool', ['lookup', ...secretAttrs(name)], { encoding: 'utf8', timeout: 20000 });
+      if (r.status === 0 && r.stdout) v = r.stdout;
     } else if (kind === 'dpapi' && fs.existsSync(dpapiFile(name))) {
       const r = ps(
         '$s = [Console]::In.ReadToEnd().Trim() | ConvertTo-SecureString; [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s))',
@@ -94,6 +111,7 @@ export function vaultDelete(name: string) {
     const kind = vaultKind();
     if (kind === 'keychain') spawnSync('/usr/bin/security', ['delete-generic-password', '-s', SERVICE(), '-a', name], { encoding: 'utf8', timeout: 20000 });
     else if (kind === 'dpapi') fs.rmSync(dpapiFile(name), { force: true });
+    else if (kind === 'secret') spawnSync('secret-tool', ['clear', ...secretAttrs(name)], { encoding: 'utf8', timeout: 20000 });
   } catch {}
 }
 

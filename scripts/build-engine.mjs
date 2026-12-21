@@ -17,7 +17,9 @@ const argOf = (n) => {
   const i = process.argv.indexOf(n);
   return i > 0 ? process.argv[i + 1] : undefined;
 };
-const TARGET = argOf('--target') ?? (process.arch === 'arm64' ? 'aarch64-apple-darwin' : 'x86_64-apple-darwin');
+const HOST_TARGET =
+  process.platform === 'linux' ? (process.arch === 'arm64' ? 'aarch64-unknown-linux-gnu' : 'x86_64-unknown-linux-gnu') : process.arch === 'arm64' ? 'aarch64-apple-darwin' : 'x86_64-apple-darwin';
+const TARGET = argOf('--target') ?? HOST_TARGET;
 const WINDOWS = TARGET.includes('windows');
 const NODE_EXE = argOf('--node-exe') ?? process.env.CRUZ_WIN_NODE;
 if (WINDOWS && (!NODE_EXE || !fs.existsSync(NODE_EXE))) {
@@ -138,7 +140,7 @@ if (WINDOWS) {
   }
   step(`${path.relative(ROOT, bin)} (${(buf.length / 1e6).toFixed(0)} MB) → Windows x64, bundle ${VERSION} inside`);
 } else {
-  run('codesign', ['--sign', '-', '--force', bin]);
+  if (process.platform === 'darwin') run('codesign', ['--sign', '-', '--force', bin]);
   const ver = run(bin, ['--version']).trim();
   step(`${path.relative(ROOT, bin)} (${(fs.statSync(bin).size / 1e6).toFixed(0)} MB) → ${ver}`);
 }

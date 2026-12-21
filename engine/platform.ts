@@ -77,11 +77,15 @@ export function openWith(kind: 'url' | 'open' | 'reveal' | 'terminal' | 'vscode'
     else if (kind === 'terminal') (file = process.env.ComSpec || 'cmd.exe'), (args = ['/d', '/c', 'start', '""', '/D', target, 'cmd.exe']);
     else if (kind === 'vscode') (file = process.env.ComSpec || 'cmd.exe'), (args = ['/d', '/c', 'code', target]);
     else (file = 'rundll32.exe'), (args = ['url.dll,FileProtocolHandler', target]); // no shell parsing of & or ^ in URLs
+  } else if (kind === 'terminal') {
+    // Linux: the desktop's own terminal, opened in the folder (xdg-open would show the folder instead)
+    file = ['x-terminal-emulator', 'gnome-terminal', 'konsole', 'xfce4-terminal', 'kitty', 'alacritty', 'xterm'].find((t) => which(t)) ?? 'xdg-open';
+    args = file === 'xdg-open' ? [target] : [];
   } else {
     file = kind === 'vscode' ? 'code' : 'xdg-open';
     args = [kind === 'reveal' ? path.dirname(target) : target];
   }
-  const child = spawn(file, args, { detached: true, stdio: 'ignore', windowsHide: true });
+  const child = spawn(file, args, { detached: true, stdio: 'ignore', windowsHide: true, cwd: kind === 'terminal' && !IS_MAC && !IS_WIN ? target : undefined });
   child.on('error', (e) => console.error(`[cruz] could not open ${target}: ${e.message}`));
   child.unref();
 }
@@ -90,7 +94,12 @@ export function openWith(kind: 'url' | 'open' | 'reveal' | 'terminal' | 'vscode'
 export function zipFolder(dir: string, dest: string): { ok: boolean; error?: string } {
   const r = IS_MAC
     ? spawnSync('/usr/bin/ditto', ['-c', '-k', '--keepParent', dir, dest], { encoding: 'utf8' })
-    : spawnSync('tar', ['-a', '-c', '-f', dest, '-C', path.dirname(dir), path.basename(dir)], { encoding: 'utf8', windowsHide: true });
+    : IS_WIN
+      ? spawnSync('tar', ['-a', '-c', '-f', dest, '-C', path.dirname(dir), path.basename(dir)], { encoding: 'utf8', windowsHide: true })
+      : // Linux: GNU tar can't write .zip; zip if installed, else Python's zipfile (one of them is on nearly every desktop)
+        which('zip')
+        ? spawnSync('zip', ['-r', '-q', '-y', path.resolve(dest), path.basename(dir)], { encoding: 'utf8', cwd: path.dirname(dir) })
+        : spawnSync('python3', ['-m', 'zipfile', '-c', path.resolve(dest), path.basename(dir)], { encoding: 'utf8', cwd: path.dirname(dir) });
   return r.status === 0 ? { ok: true } : { ok: false, error: String(r.stderr || r.error?.message || 'zip failed') };
 }
 
