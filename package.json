@@ -1,6 +1,6 @@
 {
   "name": "cruz",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "Cruz-Vibe: a local-first AI chat and coding app for your own models (Ollama, Tiiny Pocket, any OpenAI-compatible server).",
   "type": "module",
   "private": true,
