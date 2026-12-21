@@ -27,7 +27,7 @@ jobs:
       - name: Linux libraries for the app window
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf file xvfb libfuse2
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf file xvfb libfuse2 imagemagick
 
       - name: Install
         run: npm ci
@@ -77,7 +77,9 @@ jobs:
           chmod +x "$APP"
           export CRUZ_DATA="$RUNNER_TEMP/app-data" HOME="$RUNNER_TEMP/app-home"
           mkdir -p "$HOME"
-          xvfb-run -a "$APP" > app.log 2>&1 &
+          Xvfb :99 -screen 0 1440x900x24 > /dev/null 2>&1 &
+          sleep 2
+          DISPLAY=:99 "$APP" > app.log 2>&1 &
           for i in $(seq 1 60); do
             ss -ltn | grep -q '127.0.0.1:47317' && break
             sleep 1
@@ -88,6 +90,8 @@ jobs:
           pgrep -f 'CruzCode' > /dev/null || { echo 'CruzCode exited'; exit 1; }
           curl -fsS http://127.0.0.1:47317/ | grep -q '<div id="root">' || { echo 'The engine does not serve the interface'; exit 1; }
           echo 'CruzCode is running on Linux, with its engine answering.'
+          sleep 12 # let the window draw, then keep a picture of it
+          DISPLAY=:99 import -window root linux-screenshot.png || true
           pkill -f 'CruzCode' || true
 
       - uses: actions/upload-artifact@v4
@@ -95,4 +99,11 @@ jobs:
         with:
           name: cruz-linux-appimage
           path: src-tauri/target/release/bundle/appimage/*.AppImage
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cruz-linux-screenshot
+          path: linux-screenshot.png
           if-no-files-found: ignore
