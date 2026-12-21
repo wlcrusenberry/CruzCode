@@ -111,6 +111,8 @@ export type ServerState = {
   defaults: { permissionMode: PermissionMode; webSearch: string };
   /** notice: the Auto-approve notice's wording number; needsAgreement: chosen somewhere but not agreed as it reads now */
   autoApprove?: { notice: number; agreed: boolean; needsAgreement: boolean };
+  /** running in Docker: the image to pull for updates, and the shared projects folder */
+  docker?: { image: string; projects: string };
   /** model check results by "profile/model": can it work in Code mode? */
   modelChecks?: Record<string, { verdict: 'code' | 'limited' | 'chat'; passed: number; at: number }>;
   /** model checks running now */

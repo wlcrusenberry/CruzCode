@@ -1,0 +1,82 @@
+# The Docker image: built and smoke-tested on every push; published to ghcr.io/wlcrusenberry/cruzcode
+# (linux/amd64 and linux/arm64) when scripts/publish.mjs runs it with push=true for a release.
+name: Docker
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to tag (e.g. 0.0.7); empty uses package.json
+        required: false
+      push:
+        description: Publish the image
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  packages: write
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      IMAGE: ghcr.io/wlcrusenberry/cruzcode
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Version
+        id: v
+        run: |
+          V="${{ inputs.version }}"
+          [ -n "$V" ] || V=$(node -p "require('./package.json').version")
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+      - name: Build (this machine's platform, for the smoke test)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: cruzcode:test
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Smoke test
+        run: |
+          set -e
+          mkdir -p "$RUNNER_TEMP/projects/demo" && sudo chown -R 1000:1000 "$RUNNER_TEMP/projects"
+          docker run -d --name cz -p 127.0.0.1:47317:47317 -v cz-data:/data -v "$RUNNER_TEMP/projects:/projects" --add-host=host.docker.internal:host-gateway cruzcode:test
+          for i in $(seq 1 60); do docker logs cz 2>&1 | grep -q 'is running' && break; sleep 1; done
+          docker logs cz
+          TOKEN=$(docker logs cz 2>&1 | grep -o 'token=[0-9a-f]*' | head -1 | cut -d= -f2)
+          [ ${#TOKEN} -eq 48 ] || { echo "no window key in the logs"; exit 1; }
+          curl -fsS -o /dev/null http://127.0.0.1:47317/
+          curl -fsS -H "x-cruz-token: $TOKEN" http://127.0.0.1:47317/api/state | tee state.json | head -c 300; echo
+          grep -q '"docker":{"image":"ghcr.io/wlcrusenberry/cruzcode"' state.json
+          curl -fsS -H "x-cruz-token: $TOKEN" "http://127.0.0.1:47317/api/dirs?path=." | grep -q '"demo"'
+          # the key stays the same when the container is replaced
+          docker rm -f cz
+          docker run -d --name cz -p 127.0.0.1:47317:47317 -v cz-data:/data cruzcode:test
+          for i in $(seq 1 60); do docker logs cz 2>&1 | grep -q 'is running' && break; sleep 1; done
+          docker logs cz 2>&1 | grep -q "token=$TOKEN"
+          # tools the AI uses in Code mode
+          docker exec cz sh -c 'git --version && python3 --version && rg --version | head -1 && whoami' | tee tools.txt
+          grep -qx node tools.txt
+          docker rm -f cz
+      - name: Sign in to GitHub's container registry
+        if: inputs.push
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish (amd64 and arm64)
+        if: inputs.push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ steps.v.outputs.version }}
+            ${{ env.IMAGE }}:latest
+          cache-from: type=gha

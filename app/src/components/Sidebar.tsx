@@ -1,4 +1,5 @@
 // Left sidebar: new chat, search, Projects, starred and recent conversations by date, connection status.
+import { pickFolder } from './FolderPicker';
 import { useMemo, useState } from 'react';
 import clsx from 'clsx';
 import { Plus, Search, FolderKanban, Star, MoreHorizontal, Pencil, Trash2, PanelLeftClose, Settings, Code2, FolderInput, MessageSquare } from 'lucide-react';
@@ -52,7 +53,7 @@ export function Sidebar() {
       <div className="space-y-0.5 px-2">
         <NavBtn icon={<Plus size={16} className="text-accent" />} label="New chat" hint={kbd('⌘N')} onClick={() => st.newChat()} strong />
         <NavBtn icon={<Code2 size={16} />} label="New coding project" onClick={async () => {
-          const r = await api<{ path: string | null }>('/api/pick-folder', { prompt: 'Choose (or create) the folder for your project' });
+          const r = await pickFolder({ prompt: 'Choose (or create) the folder for your project' });
           if (r.path) st.newChat({ mode: 'project', folder: r.path });
         }} />
         <NavBtn icon={<Search size={16} />} label="Search" hint={kbd('⌘K')} onClick={() => st.setModal({ kind: 'search' })} />

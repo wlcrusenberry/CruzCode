@@ -1,5 +1,6 @@
 // Projects, like Claude's: a name, instructions, knowledge files, its conversations, and optionally a folder on
 // disk so chats in it can switch to Project (coding) mode.
+import { pickFolder } from './FolderPicker';
 import { useEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
 import { Plus, FolderKanban, FileText, Trash2, Folder, ChevronLeft, Star, Upload, Code2, MessageSquare, Pencil } from 'lucide-react';
@@ -88,7 +89,7 @@ export function ProjectPage({ id }: { id: string }) {
     }
   };
   const chooseFolder = async () => {
-    const r = await api('/api/pick-folder', { prompt: `Choose the folder for ${p.name}` });
+    const r = await pickFolder({ prompt: `Choose the folder for ${p.name}` });
     if (r.path) await update({ folder: r.path });
   };
   const totalChars = p.knowledge.reduce((s, k) => s + k.chars, 0);
@@ -354,7 +355,7 @@ export function NewProjectModal() {
         </Field>
         <Field label="Folder on disk (optional)" hint="For coding: chats in this project can read, write and run code there.">
           <div className="flex items-center gap-2">
-            <Button size="sm" onClick={async () => setFolder((await api('/api/pick-folder', { prompt: 'Choose a folder for the project' })).path ?? folder)}>
+            <Button size="sm" onClick={async () => setFolder((await pickFolder({ prompt: 'Choose a folder for the project' })).path ?? folder)}>
               <Folder size={13} /> {folder ? 'Change…' : 'Choose…'}
             </Button>
             {folder && <span className="truncate font-mono text-[12px] text-muted">{folder}</span>}

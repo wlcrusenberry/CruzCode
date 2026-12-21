@@ -72,7 +72,10 @@ export async function fileToBase64(f: Blob): Promise<string> {
 
 export const textToBase64 = (t: string) => fileToBase64(new Blob([t]));
 
+let linksHere = false;
+/** In Docker there's no desktop to open links on: the browser showing CruzCode opens them in a new tab. */
+export const openLinksInBrowser = (v: boolean) => void (linksHere = v);
 /** Open a web link in the default browser (the app window never navigates away). */
-export const openUrl = (url: string) => api('/api/open', { kind: 'url', target: url }).catch(() => {});
+export const openUrl = (url: string) => (linksHere ? Promise.resolve(void window.open(url, '_blank', 'noopener,noreferrer')) : api('/api/open', { kind: 'url', target: url }).catch(() => {}));
 export const reveal = (target: string) => api('/api/open', { kind: 'reveal', target }).catch(() => {});
 export const openPath = (target: string, kind: 'open' | 'terminal' | 'vscode' = 'open') => api('/api/open', { kind, target }).catch(() => {});

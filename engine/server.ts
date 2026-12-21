@@ -115,6 +115,24 @@ async function pickSavePath(defaultName: string): Promise<string | null> {
 
 // ---------- the server ----------
 
+/** In Docker the server listens on the container's network (published to 127.0.0.1 on the computer); else only on 127.0.0.1. */
+const listenHost = () => process.env.CRUZ_LISTEN_HOST || '127.0.0.1';
+/** Docker: the window's key is kept in the data volume, so a bookmark keeps working when the container is replaced. */
+function dockerToken(): string {
+  const f = path.join(store.DATA_DIR, 'window-token');
+  try {
+    const t = fs.readFileSync(f, 'utf8').trim();
+    if (/^[0-9a-f]{48}$/.test(t)) return t;
+  } catch {}
+  const t = crypto.randomBytes(24).toString('hex');
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, t, { mode: 0o600 });
+  return t;
+}
+const IN_DOCKER = () => !!process.env.CRUZ_IN_DOCKER;
+/** Where Ollama usually is: on this computer, or, from inside Docker, on the computer running Docker. */
+export const ollamaDefault = () => process.env.CRUZ_OLLAMA_URL || (IN_DOCKER() ? 'http://host.docker.internal:11434' : 'http://127.0.0.1:11434');
+
 /** The app's own port, the same at every launch. */
 const appPort = () => Number(process.env.CRUZ_APP_PORT) || 47317;
 
@@ -160,7 +178,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
   log('info', `CruzCode ${VERSION} engine starting · ${process.platform} ${os.release()} ${process.arch} · Node ${process.version} · ${opts.app ? 'app' : 'browser'} mode`);
   for (const m of nameMigration) log('info', `renamed from the old name: ${m.from} → ${m.to}${m.linked ? ' (link left at the old name)' : ''}`);
   if (opts.app) adoptLoginPath();
-  const token = process.env.CRUZ_GUI_TOKEN || crypto.randomBytes(24).toString('hex');
+  const token = process.env.CRUZ_GUI_TOKEN || (IN_DOCKER() ? dockerToken() : crypto.randomBytes(24).toString('hex'));
   const previewToken = process.env.CRUZ_PREVIEW_TOKEN || crypto.randomBytes(16).toString('hex');
   const updateToken = crypto.randomBytes(16).toString('hex');
   const clients = new Set<http.ServerResponse>();
@@ -513,6 +531,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       modelChecks: Object.fromEntries(Object.entries(g.modelChecks ?? {}).map(([k, v]) => [k, { verdict: v.verdict, passed: v.passed, at: v.at }])),
       modelChecking: [...modelChecking],
       autoApprove: { notice: AUTO_APPROVE_NOTICE, agreed: autoApproveAgreed(), needsAgreement: autoApproveNeedsAgreement() },
+      docker: IN_DOCKER() ? { image: process.env.CRUZ_DOCKER_IMAGE || 'ghcr.io/wlcrusenberry/cruzcode', projects: store.PROJECTS_DIR } : undefined,
     };
   };
   const pushState = () => broadcast(state());
@@ -1343,7 +1362,9 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       return json(res, 400, { error: 'bad url' });
     }
     // phones and tablets were already checked (host, network, paired device) in engine/devices.ts
-    if (!remote && req.headers.host !== `127.0.0.1:${port}` && req.headers.host !== `localhost:${port}`) return json(res, 403, { error: 'bad host' });
+    // (in Docker, the port on the computer can be any the user published; the name must still be this computer)
+    if (!remote && req.headers.host !== `127.0.0.1:${port}` && req.headers.host !== `localhost:${port}` && !(IN_DOCKER() && /^(127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(req.headers.host ?? '')))
+      return json(res, 403, { error: 'bad host' });
     const p = url.pathname;
     if (remote && (p.startsWith('/u/') || p.startsWith('/api/devices') || p === '/api/github/install' || p === '/api/trash/purge' || p === '/api/trash/empty')) return json(res, 403, { error: 'Only the CruzCode app on this computer can do that.' });
 
@@ -1735,12 +1756,36 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
             }
           };
           // the Tiiny Pocket comes first: new installs look for it before anything else
-          const found = await Promise.all([probe('tiiny', 'http://openai.api.tiiny'), probe('ollama', 'http://127.0.0.1:11434')]);
+          const found = await Promise.all([probe('tiiny', 'http://openai.api.tiiny'), probe('ollama', ollamaDefault())]);
           return json(res, 200, { found: found.filter((f) => f.ok), tiiny: found[0].ok });
         }
         case 'POST /api/pick-folder': {
           const b = await readBody(req);
+          if (IN_DOCKER()) return json(res, 200, { path: null, browse: store.PROJECTS_DIR });
           return json(res, 200, { path: await pickFolder(String(b.prompt ?? 'Choose a folder for CruzCode')) });
+        }
+        case 'GET /api/dirs': {
+          // Docker: the in-window folder picker lists folders under the shared projects folder, and nowhere else
+          if (!IN_DOCKER()) return json(res, 404, { error: 'not found' });
+          const top = path.resolve(store.PROJECTS_DIR);
+          const want = path.resolve(top, String(url.searchParams.get('path') ?? '.'));
+          if (want !== top && !want.startsWith(top + path.sep)) return json(res, 400, { error: 'Only folders in the shared projects folder can be used.' });
+          try {
+            const dirs = fs.readdirSync(want, { withFileTypes: true }).filter((d) => d.isDirectory() && !d.name.startsWith('.')).map((d) => d.name).sort((a, b) => a.localeCompare(b));
+            return json(res, 200, { path: want, top, dirs });
+          } catch (e: any) {
+            return json(res, 400, { error: e.code === 'ENOENT' ? 'That folder no longer exists.' : e.message });
+          }
+        }
+        case 'POST /api/mkdir': {
+          if (!IN_DOCKER()) return json(res, 404, { error: 'not found' });
+          const b = await readBody(req);
+          const top = path.resolve(store.PROJECTS_DIR);
+          const name = String(b.name ?? '').trim();
+          const parent = path.resolve(top, String(b.parent ?? '.'));
+          if (!name || /[\\/\0]/.test(name) || name === '.' || name === '..' || (parent !== top && !parent.startsWith(top + path.sep))) return json(res, 400, { error: 'Pick a simple folder name.' });
+          fs.mkdirSync(path.join(parent, name), { recursive: true });
+          return json(res, 200, { path: path.join(parent, name) });
         }
         case 'POST /api/save-file': {
           // generated content saved where the user chooses (artifacts, exports, zips)
@@ -2326,7 +2371,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
 
   await new Promise<void>((resolve, reject) => {
     const listen = (p: number) =>
-      server.listen(p, '127.0.0.1', () => {
+      server.listen(p, listenHost(), () => {
         server.off('error', retry);
         resolve();
       });
@@ -2356,6 +2401,10 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
   await devices.restart();
   const url = `http://127.0.0.1:${port}/?token=${token}`;
   process.stdout.write(`CRUZ_GUI_URL=${url}\n`);
+  if (IN_DOCKER()) {
+    const shown = `http://127.0.0.1:${process.env.CRUZ_PUBLISHED_PORT || port}/?token=${token}`;
+    process.stdout.write(`\n  CruzCode ${VERSION} is running.\n  Open this address in your browser (keep it private: it is the key to this window):\n\n    ${shown}\n\n  Your projects folder in the container: ${store.PROJECTS_DIR}\n  Ollama on this computer: ${ollamaDefault()}\n\n`);
+  }
 
   if (opts.app) {
     // the app owns this process: it answers dialog requests on stdin, and when stdin closes, we exit

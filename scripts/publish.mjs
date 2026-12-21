@@ -176,5 +176,11 @@ for (const [platform, p] of Object.entries(seen.platforms)) {
   console.log(`  ✓ ${platform}: ${decodeURIComponent(p.url.split('/').pop())}`);
 }
 console.log(`  ✓ ${feed} → ${VERSION}`);
+
+// ---------- the Docker image: built and published by the Docker workflow (amd64 and arm64) ----------
+step('Starting the Docker image build');
+r = gh(['workflow', 'run', 'docker.yml', '-R', CODE_REPO, '--ref', 'main', '-f', `version=${VERSION}`, '-f', 'push=true']);
+if (r.ok) console.log(`  ✓ ghcr.io/wlcrusenberry/cruzcode:${VERSION} is building (about 10 minutes): gh run list -R ${CODE_REPO} -w Docker`);
+else console.log(`  ! Couldn't start the Docker build (${r.err}). Start it from GitHub: Actions → Docker → Run workflow, with push on.`);
 console.log(`\n✓ CruzCode ${VERSION} is published. Installed copies will offer it within 6 hours of their next check.`);
 fs.rmSync(stage, { recursive: true, force: true });

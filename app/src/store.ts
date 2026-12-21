@@ -1,6 +1,6 @@
 // App state: what the engine reports, the open conversation, the turn streaming in, and window layout.
 import { create } from 'zustand';
-import { api, connectEvents } from './api';
+import { api, connectEvents, openLinksInBrowser } from './api';
 import { applyEvent } from '@engine/blocks.ts';
 import type { Block, Conversation, ServerState, Node } from './types';
 import type { Artifact } from './lib/artifacts';
@@ -29,7 +29,7 @@ type S = {
   checkpointsTick: number;
   panel: { open: boolean; tab: PanelTab; artifactKey: string | null; adhoc: Artifact | null; file: string | null; width: number };
   sidebarOpen: boolean;
-  modal: null | { kind: 'settings'; tab?: string } | { kind: 'search' } | { kind: 'shortcuts' } | { kind: 'package' } | { kind: 'newProject' } | { kind: 'publish' } | { kind: 'feedback'; tab?: import('./components/ReportProblem').FeedbackKind } | { kind: 'update'; update: import('./lib/updates').UpdateInfo };
+  modal: null | { kind: 'settings'; tab?: string } | { kind: 'search' } | { kind: 'shortcuts' } | { kind: 'package' } | { kind: 'newProject' } | { kind: 'publish' } | { kind: 'folders'; prompt: string; done: (path: string | null) => void } | { kind: 'feedback'; tab?: import('./components/ReportProblem').FeedbackKind } | { kind: 'update'; update: import('./lib/updates').UpdateInfo };
   toasts: Toast[];
   /** The guided tour is showing. */
   tour: boolean;
@@ -162,6 +162,7 @@ export function handleEvent(e: any) {
     case 'hello': {
       const list: any[] = e.runs ?? (e.run ? [e.run] : []);
       set({ server: e.state, previewToken: e.previewToken });
+      openLinksInBrowser(!!e.state?.docker);
       setLives(() => Object.fromEntries(list.map((r) => [r.conv, { conv: r.conv, node: r.node, blocks: r.blocks ?? [], status: r.status }])));
       if (st.convId) void st.refreshConv().catch(() => {});
       break;

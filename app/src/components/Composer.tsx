@@ -1,5 +1,6 @@
 // The message box: grows with the text, takes files and images (button, drag and drop, paste), and holds the
 // model picker, Chat/Code switch, web search toggle, and send/stop.
+import { pickFolder } from './FolderPicker';
 import { useEffect, useRef, useState } from 'react';
 import { CheckBadge } from './ModelCheck';
 import clsx from 'clsx';
@@ -108,7 +109,7 @@ export function Composer({ conv, editing, onCancelEdit, onEditLast, autoFocus, p
   };
 
   const chooseFolder = async () => {
-    const r = await api<{ path: string | null }>('/api/pick-folder', { prompt: 'Choose the project folder CruzCode should work in' });
+    const r = await pickFolder({ prompt: 'Choose the project folder CruzCode should work in' });
     if (r.path) await setOpt({ folder: r.path, mode: 'project' });
   };
 

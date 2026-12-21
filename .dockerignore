@@ -1,0 +1,11 @@
+# only the sources the image builds from
+node_modules
+dist
+app/dist
+src-tauri
+.git
+.github
+.dev-data
+packaging
+*.log
+.DS_Store

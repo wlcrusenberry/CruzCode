@@ -18,6 +18,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { Tour, startTour, tourDone } from './components/Tour';
 import { exportDiagnostics } from './lib/diagnostics';
 import { FeedbackModal } from './components/ReportProblem';
+import { FolderPicker } from './components/FolderPicker';
 import { AutoApproveHost } from './lib/autoapprove';
 import { UpdateDialog } from './components/UpdateDialog';
 import { kbd } from './lib/platform';
@@ -117,6 +118,7 @@ export function App() {
       {modal?.kind === 'publish' && <PublishModal />}
       {modal?.kind === 'update' && <UpdateDialog update={modal.update} />}
       {modal?.kind === 'feedback' && <FeedbackModal kind={modal.tab} />}
+      {modal?.kind === 'folders' && <FolderPicker prompt={modal.prompt} done={modal.done} />}
       <AutoApproveHost />
       <Toasts />
       <Tour />

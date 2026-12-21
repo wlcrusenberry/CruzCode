@@ -22,7 +22,7 @@ const HOST_TARGET =
 const TARGET = argOf('--target') ?? HOST_TARGET;
 const WINDOWS = TARGET.includes('windows');
 const NODE_EXE = argOf('--node-exe') ?? process.env.CRUZ_WIN_NODE;
-if (WINDOWS && (!NODE_EXE || !fs.existsSync(NODE_EXE))) {
+if (WINDOWS && !process.argv.includes('--bundle-only') && (!NODE_EXE || !fs.existsSync(NODE_EXE))) {
   console.error(`✗ The Windows engine needs the official Windows node.exe (${process.version}): pass --node-exe <path> or set CRUZ_WIN_NODE.`);
   process.exit(1);
 }
@@ -119,6 +119,14 @@ const smoke = run(process.execPath, [bundled, '--version']).trim();
 if (!smoke.includes(VERSION)) {
   console.error(`✗ the bundle reports "${smoke}", expected ${VERSION}`);
   process.exit(1);
+}
+
+// --bundle-only: just the bundle, for the Docker image (which runs it with the image's own Node)
+if (process.argv.includes('--bundle-only')) {
+  const out = path.join(ROOT, 'dist', 'cruz-engine.cjs');
+  fs.copyFileSync(bundled, out);
+  step(`${path.relative(ROOT, out)} (${(fs.statSync(out).size / 1e6).toFixed(1)} MB), ${smoke}`);
+  process.exit(0);
 }
 
 step(`Compiling a single executable with Node ${process.version}${WINDOWS ? ' for Windows' : ''}`);

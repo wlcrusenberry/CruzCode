@@ -18,6 +18,14 @@ export async function installUpdate(): Promise<void> {
 export function offerUpdate(u: UpdateInfo, o: { asked?: boolean } = {}) {
   const st = useStore.getState();
   if (st.remote) return; // phones and tablets: the computer updates the app
+  if (st.server?.docker) {
+    // Docker: the image is updated from outside, with docker pull
+    const cmd = `docker pull ${st.server.docker.image}:latest`;
+    if (o.asked || sessionStorage.getItem(LATER) !== u.version)
+      st.toast(`CruzCode ${u.version} is available. Update the container with: ${cmd}, then start it again.`, 'info', { label: 'Copy command', run: () => void navigator.clipboard?.writeText(cmd) });
+    updateLater(u.version);
+    return;
+  }
   if (!o.asked && sessionStorage.getItem(LATER) === u.version) return;
   const show = () => useStore.getState().setModal({ kind: 'update', update: u });
   if (!o.asked && (st.modal || Object.keys(st.lives ?? {}).length)) {

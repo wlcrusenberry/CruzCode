@@ -93,6 +93,9 @@ const KINDS: { type: ProfileType; title: string; desc: string; icon: any; url: s
   { type: 'openai', title: 'OpenAI-compatible server', desc: 'LM Studio, vLLM, llama.cpp, LocalAI, Jan… any /v1 endpoint.', icon: Globe2, url: 'http://127.0.0.1:1234/v1', name: 'Custom' },
 ];
 const TIINY = 0;
+/** In Docker, "this computer" is the one running Docker, reached as host.docker.internal. */
+const inDocker = <T extends { url: string; title: string }>(k: T, docker: boolean): T =>
+  docker && k.url.includes('127.0.0.1') ? { ...k, url: k.url.replace('127.0.0.1', 'host.docker.internal'), title: k.title.replace(THIS_COMPUTER, 'the computer running Docker') } : k;
 
 type Found = { type: string; url: string; models: number };
 
@@ -184,7 +187,7 @@ function Connections() {
   const done = () => (setEditing(null), reload());
   if (editing === 'cloud') return <CloudEditor name={null} onDone={done} />;
   if (editing && !editing.startsWith('new:') && cfg.profiles[editing]?.cloud) return <CloudEditor key={editing} name={editing} existing={cfg.profiles[editing]} onDone={done} />;
-  if (editing) return <ProfileEditor key={editing} name={editing.startsWith('new:') ? null : editing} preset={editing.startsWith('new:') ? KINDS[Number(editing.slice(4))] : undefined} existing={editing.startsWith('new:') ? undefined : cfg.profiles[editing]} onDone={done} />;
+  if (editing) return <ProfileEditor key={editing} name={editing.startsWith('new:') ? null : editing} preset={editing.startsWith('new:') ? inDocker(KINDS[Number(editing.slice(4))], !!server.docker) : undefined} existing={editing.startsWith('new:') ? undefined : cfg.profiles[editing]} onDone={done} />;
   const fresh = !server.profiles.length;
   return (
     <div>

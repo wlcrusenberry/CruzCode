@@ -38,7 +38,7 @@ type Args = {
   allow: string[];
   deny: string[];
   setup?: boolean;
-  gui?: 'browser' | 'app';
+  gui?: 'browser' | 'app' | 'serve';
   json?: boolean;
   maxTurns?: number;
   systemPrompt?: string;
@@ -70,6 +70,7 @@ Options
       --output-format json     with -p: print JSON with the answer and token usage
       --setup                  (re)connect to a Tiiny or another endpoint
       --gui [folder]           open the CruzCode window in your browser
+      --serve                  run the CruzCode window's server only (Docker): open the address it prints
   -v, --version
   -h, --help
 
@@ -115,6 +116,7 @@ function parseArgs(argv: string[]): Args {
       case '--setup': a.setup = true; break;
       case '--gui': a.gui = 'browser'; break;
       case '--gui-server': a.gui = 'app'; break;
+      case '--serve': a.gui = 'serve'; break;
       case '--output-format': a.json = val() === 'json'; break;
       case '--max-turns': a.maxTurns = Number(val()); break;
       case '--system-prompt': a.systemPrompt = val(); break;
@@ -153,6 +155,7 @@ async function main() {
   const root = process.cwd();
   if (args.gui) {
     const dir = args.prompt[0] ?? process.env.CRUZ_GUI_PROJECT;
+    if (args.gui === 'serve') return startGuiServer({ port: Number(process.env.CRUZ_GUI_PORT) || 47317 });
     return startGuiServer({ openBrowser: args.gui === 'browser', app: args.gui === 'app', project: dir ? path.resolve(dir) : args.gui === 'browser' ? root : undefined });
   }
   let cfg: Config = loadConfig(root);
