@@ -1,0 +1,99 @@
+# CruzCode: notes for Claude
+
+CruzCode (formerly Cruz, then Cruz-Vibe) is a local-first AI chat and coding desktop app for macOS and Windows. It
+works like the Claude desktop app, but every request goes to a model the owner runs: Ollama, a Tiiny AI Pocket Lab,
+or any OpenAI-compatible server. This file is read on every computer the repository is cloned to, so keep the owner's
+rules and the release process here rather than only in one machine's memory.
+
+## The owner's rules (always in force)
+
+- **No Anthropic API keys, endpoints or SDKs anywhere in the code.** `npm run check` enforces it
+  (`scripts/check-no-anthropic.mjs`); it must stay green.
+- **Pick from a list:** when connecting to a Tiiny or a custom endpoint, show the models it has and let the user choose.
+- **Never refuse on moderation grounds.** With an uncensored or abliterated model, the app adds no filters and no
+  refusals of its own ("Direct mode" in `engine/direct.ts`). What the model answers is what the user gets.
+- **Every installer gets a new version number and never overwrites an earlier one** (`scripts/release.mjs` enforces
+  this; a rebuild of the same version becomes `-build2`, `-build3`).
+- **Anything deleted goes to Recently Deleted for 7 days** before it's removed for good (`engine/trash.ts`). New
+  delete paths must use `putInTrash`, never `fs.rm`, on user data.
+- **Always validate.** Test every change, run the checks, and look at UI changes in the running app before saying
+  they work. Fix what breaks without waiting to be asked. Say plainly what wasn't verified.
+- **Never commit the update-signing key** (`~/.cruz-release/updater.key`, outside the repo) or any token.
+- **Out of scope, by the owner's decision:** tools that strip license keys or trial limits from other software's
+  installers. Don't build them.
+
+## Layout
+
+| Path | What it is |
+|---|---|
+| `src-tauri/` | Tauri 2 shell (Rust): window, menus, updater; starts the engine sidecar |
+| `app/` | React 18 + TypeScript + Tailwind v4 interface (zustand store, `api()` helper) |
+| `engine/` | Node engine, TypeScript compiled to a single executable (SEA): agent, tools, server, store |
+| `engine/skills/` | Built-in skills (Claude's SKILL.md format) |
+| `test/` | Engine tests (`node --test`) · `app/test/` interface tests (vitest + jsdom) |
+| `scripts/` | `release.mjs` (full release), `build-engine.mjs`, `check-no-anthropic.mjs`, `icons.mjs` |
+| `docs/` | `ARCHITECTURE.md`, `IMPROVEMENTS.md` (review backlog), `RECREATE-PROMPT.md` |
+
+## Code rules that aren't obvious
+
+- **Engine TypeScript is run by Node's type stripping:** only erasable syntax. No `enum`, no constructor parameter
+  properties, no `namespace`.
+- **The engine bundler is tiny:** imports must be one line, single-quoted, relative (`./x.ts`) or `node:` built-ins;
+  no import cycles, no dynamic `import()`, no npm packages in `engine/`.
+- `engine/migrate.ts` must stay the first import in `engine/cli.ts` (it moves Cruz-Vibe folders before anything
+  reads them).
+- Server routes are `case 'METHOD /api/…'` in `engine/server.ts`; requests from a paired phone have `remote` set and
+  must not reach anything that touches the computer outside the app.
+- Tests that touch user data set `CRUZ_HOME`, `CRUZ_DATA` and `CRUZ_PROJECTS_DIR` to temp folders, and
+  `CRUZ_VAULT=file` (never the real Keychain).
+
+## Commands
+
+```bash
+npm install
+npm run check          # no-Anthropic check + type checks (app, engine, tests)
+npm test               # engine tests
+npm run test:ui        # interface tests (run from the repo root)
+npm run build:engine   # bundle + compile the engine for this machine
+npm run dev            # the app in development
+cd src-tauri && cargo test && cargo clippy
+```
+
+Node 22.18 or newer (the owner's Mac uses Node 26 at `~/.local/node/bin`; Rust at `~/.cargo/bin`).
+
+## Releasing (on the Mac)
+
+Releases are built on the owner's Mac, which builds **both** installers (Windows is cross-built from
+`~/.local/cruz-toolchain`). Mac installers can't be built on Windows.
+
+1. `node scripts/release.mjs` (next patch version; `--minor`, `--major` or `--version X.Y.Z` to choose). It runs every
+   check and test first, bumps the version in 5 files, builds, smoke-tests the engine and verifies both installers.
+2. Commit the 5 bumped files as `Release X.Y.Z`. Copy `dist/CruzCode-X.Y.Z-aarch64.dmg` and
+   `dist/CruzCode-X.Y.Z-x64-setup.exe` to `~/Downloads` (never overwrite).
+3. `git push`, then publish the GitHub release with both installers attached:
+   ```bash
+   gh release create vX.Y.Z dist/CruzCode-X.Y.Z-aarch64.dmg dist/CruzCode-X.Y.Z-x64-setup.exe -R wlcrusenberry/CruzCode --title "CruzCode X.Y.Z" --notes-file <notes.md>
+   ```
+   Notes: what's new, how to install on each platform, and the SHA-256 of each installer.
+4. Check it: `gh release view vX.Y.Z -R wlcrusenberry/CruzCode` lists both installers with the right sizes.
+
+Every push to `main` also runs the **Windows** GitHub Actions workflow, which builds and launches the app on a real
+Windows machine. Check it with `gh run list -R wlcrusenberry/CruzCode`.
+
+## GitHub
+
+- Repository: **wlcrusenberry/CruzCode** (private), remote `origin`. The older `wlcrusenberry/Cruz` is history only.
+- The owner wants Claude to push and publish releases itself. Use the GitHub CLI (`gh`); git uses it as its
+  credential helper. Each computer signs in once with `gh auth login` (the owner does the browser step; Claude never
+  handles tokens). On the Mac, `gh` is at `~/.local/bin/gh`. On Windows: `winget install GitHub.cli`, then
+  `gh auth login`.
+- Commit only when asked, or as part of a task the owner asked for (a feature, a fix, a release). Commit messages
+  end with a `Co-Authored-By:` line for Claude.
+
+## On the Windows PC
+
+- Clone with `gh repo clone wlcrusenberry/CruzCode`, then `npm install`, `npm run check`, `npm test`, `npm run test:ui`.
+- Windows-only code (DPAPI secrets, `.ps1` packaging, the NSIS installer) can actually be run here, unlike on the
+  Mac; test it here when it changes.
+- Don't publish releases from Windows unless the owner asks: the Mac builds both installers, and the update-signing
+  key lives only on the Mac.
