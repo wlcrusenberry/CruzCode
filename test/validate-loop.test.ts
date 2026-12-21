@@ -37,6 +37,7 @@ test('a failed check goes back to the model, which fixes it', async () => {
   const call = async (p: string, body?: any) => (await fetch(base + p, { method: body ? 'POST' : 'GET', headers: { 'x-cruz-token': 'tok', 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })).json() as any;
   try {
     await call('/api/config', { profiles: { Pocket: { type: 'tiiny', url: mock.url } }, activeProfile: 'Pocket', permissionMode: 'yolo' });
+    await call('/api/auto-approve', { agree: (await call('/api/state')).autoApprove.notice }); // the notice agreed to, as in the app
     await call('/api/refresh', { profile: 'Pocket' });
     const conv = (await call('/api/conversations', { mode: 'project', folder: proj, permissionMode: 'yolo' })).conv;
     assert.equal(conv.model, '@auto');

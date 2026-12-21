@@ -7,6 +7,9 @@ import path from 'node:path';
 export const VERSION = '0.0.5';
 /** CruzCode's releases: a public repository that holds only installers and signed update files (the code is private). */
 export const RELEASES_REPO = 'wlcrusenberry/CruzCode-releases';
+/** The wording of the Auto-approve notice. Raise it whenever the notice changes: anyone who agreed to an older
+ *  wording is asked again, and Auto-approve stays off until they agree. */
+export const AUTO_APPROVE_NOTICE = 2;
 export const DEFAULT_UPDATE_FEED = process.env.CRUZ_DEFAULT_UPDATE_FEED || `https://github.com/${RELEASES_REPO}/releases/latest/download/latest.json`;
 
 /** a > b for versions like 1.2.3 (a "-build2" or other suffix counts as the same version). */
@@ -147,6 +150,8 @@ export type Config = {
   updateFeed?: string;
   /** Look for new versions by itself (shortly after start, then every 6 hours). Default on. */
   autoUpdate?: boolean;
+  /** Which wording of the Auto-approve notice (AUTO_APPROVE_NOTICE) the user last agreed to. */
+  autoApproveAgreed?: number;
   /** How many chats may use one model server at once (default: Tiiny 1, others 2). */
   parallelPerServer?: number;
   /** Use CruzCode from a phone or tablet on your network. */

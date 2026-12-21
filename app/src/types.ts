@@ -85,7 +85,7 @@ export type Conversation = {
   current: string | null;
 };
 
-export type ConversationMeta = { id: string; title: string; createdAt: number; updatedAt: number; starred?: boolean; projectId?: string | null; mode: 'chat' | 'project'; folder?: string | null; model?: string; preview: string };
+export type ConversationMeta = { id: string; title: string; createdAt: number; updatedAt: number; starred?: boolean; projectId?: string | null; mode: 'chat' | 'project'; folder?: string | null; model?: string; permissionMode?: PermissionMode; preview: string };
 
 export type Knowledge = { id: string; name: string; size: number; chars: number; addedAt: number };
 export type Project = { id: string; name: string; description: string; instructions: string; folder?: string | null; knowledge: Knowledge[]; createdAt: number; updatedAt: number; starred?: boolean };
@@ -109,4 +109,6 @@ export type ServerState = {
   projects: Project[];
   active: { conv: string; node: string; status: string | null } | null;
   defaults: { permissionMode: PermissionMode; webSearch: string };
+  /** notice: the Auto-approve notice's wording number; needsAgreement: chosen somewhere but not agreed as it reads now */
+  autoApprove?: { notice: number; agreed: boolean; needsAgreement: boolean };
 };

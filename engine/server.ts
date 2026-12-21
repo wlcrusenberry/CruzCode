@@ -11,7 +11,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawnSync } from 'node:child_process';
-import { HOME, VERSION, loadConfig, loadGlobalConfig, saveGlobalConfig, DEFAULT_CONFIG, endpointOf, DEFAULT_UPDATE_FEED, newerVersion } from './config.ts';
+import { HOME, VERSION, loadConfig, loadGlobalConfig, saveGlobalConfig, DEFAULT_CONFIG, endpointOf, DEFAULT_UPDATE_FEED, newerVersion, AUTO_APPROVE_NOTICE } from './config.ts';
 import type { Config, Profile } from './config.ts';
 import { Provider, friendly, notChatError } from './provider.ts';
 import { openInstaller } from './installer.ts';
@@ -242,6 +242,12 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
 
   // ---------- config and connections ----------
   const globalCfg = (): Config => loadGlobalConfig() ?? { ...DEFAULT_CONFIG, profiles: {} };
+  // Auto-approve only works for someone who agreed to the notice as it reads now. Without that, a chat set to
+  // Auto-approve asks before acting, exactly like the default mode, whatever the app or a saved setting says.
+  const autoApproveAgreed = () => (globalCfg().autoApproveAgreed ?? 0) >= AUTO_APPROVE_NOTICE;
+  const allowedMode = <M extends string>(m: M): M | 'default' => (m === 'yolo' && !autoApproveAgreed() ? 'default' : m);
+  /** Auto-approve is chosen somewhere (the default, or a Code chat) but not agreed to as the notice reads now. */
+  const autoApproveNeedsAgreement = () => !autoApproveAgreed() && (globalCfg().permissionMode === 'yolo' || store.listConversations().some((c) => c.mode === 'project' && c.permissionMode === 'yolo'));
 
   // Recently Deleted for connections: the settings go to the trash; the API key waits where keys live — the system
   // vault (Keychain / Windows Data Protection), or, where there is none, an owner-only file like the config itself
@@ -428,6 +434,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       active: firstRun() ? runInfo(firstRun()!) : null,
       running: [...runs.values()].map(runInfo),
       defaults: { permissionMode: g.permissionMode ?? 'default', webSearch: g.webSearch ?? 'duckduckgo' },
+      autoApprove: { notice: AUTO_APPROVE_NOTICE, agreed: autoApproveAgreed(), needsAgreement: autoApproveNeedsAgreement() },
     };
   };
   const pushState = () => broadcast(state());
@@ -529,7 +536,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       tools,
       cwd: root,
       projectRoot: root,
-      mode: c.mode === 'project' ? (c.permissionMode ?? cfg.permissionMode ?? 'default') : 'yolo',
+      mode: c.mode === 'project' ? allowedMode(c.permissionMode ?? cfg.permissionMode ?? 'default') : 'yolo',
       permissions,
       skills,
       state: cached?.agent.state,
@@ -1805,6 +1812,38 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           log('info', `diagnostics exported to ${dest}`);
           return json(res, 200, { path: dest });
         }
+        case 'POST /api/auto-approve': {
+          // {agree: N}: the user ticked the box under notice N (only the current wording counts).
+          // {off: true}: they declined: Auto-approve off everywhere it was chosen, back to asking first.
+          const b = await readBody(req);
+          const g = globalCfg();
+          if (b.agree !== undefined) {
+            if (b.agree !== AUTO_APPROVE_NOTICE) return json(res, 409, { error: 'The Auto-approve notice has changed. Read it again before agreeing.' });
+            g.autoApproveAgreed = AUTO_APPROVE_NOTICE;
+            saveGlobalConfig(g);
+            // chats already set to Auto-approve (held back until now) work unattended from their next step
+            for (const [id, a] of agents) if (store.getConversation(id)?.permissionMode === 'yolo' && store.getConversation(id)?.mode === 'project') a.agent.mode = 'yolo';
+            log('info', `Auto-approve notice ${AUTO_APPROVE_NOTICE} agreed to`);
+          } else if (b.off === true) {
+            if (g.permissionMode === 'yolo') g.permissionMode = 'default';
+            saveGlobalConfig(g);
+            for (const m of store.listConversations()) {
+              if (m.permissionMode !== 'yolo') continue;
+              const c = store.getConversation(m.id);
+              if (!c) continue;
+              c.permissionMode = 'default';
+              store.saveConversation(c, false);
+              const agent = agents.get(c.id)?.agent;
+              if (agent && c.mode === 'project') agent.mode = 'default';
+              const live = runs.get(c.id);
+              if (live?.letSleep) (live.letSleep(), (live.letSleep = undefined));
+              broadcast({ type: 'conv', conv: c });
+            }
+            log('info', 'Auto-approve turned off everywhere (notice declined)');
+          } else return json(res, 400, { error: 'Send agree or off' });
+          pushState();
+          return json(res, 200, { ok: true });
+        }
         case 'GET /api/update':
           try {
             return json(res, 200, await checkForUpdate());
@@ -2027,11 +2066,11 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
         for (const k of ['title', 'starred', 'projectId', 'mode', 'folder', 'model', 'profile', 'permissionMode', 'webSearch'] as const) if (b[k] !== undefined) (c as any)[k] = b[k];
         if (b.current && c.nodes[b.current]) c.current = store.deepestLeaf(c, b.current);
         const agent = agents.get(c.id)?.agent;
-        if (agent && b.permissionMode && c.mode === 'project') agent.mode = b.permissionMode;
+        if (agent && b.permissionMode && c.mode === 'project') agent.mode = allowedMode(b.permissionMode);
         // Auto-approve switched while a turn runs: start or stop keeping the computer awake now
         const live = runs.get(c.id);
         if (live && b.permissionMode) {
-          if (b.permissionMode === 'yolo' && c.mode === 'project' && !live.letSleep) live.letSleep = keepAwake();
+          if (allowedMode(b.permissionMode) === 'yolo' && c.mode === 'project' && !live.letSleep) live.letSleep = keepAwake();
           else if (b.permissionMode !== 'yolo' && live.letSleep) (live.letSleep(), (live.letSleep = undefined));
         }
         store.saveConversation(c, false);

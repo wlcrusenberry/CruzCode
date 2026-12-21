@@ -77,3 +77,51 @@ describe('Auto-approve', () => {
     expect(screen.getByRole('switch').getAttribute('aria-checked')).toBe('true');
   });
 });
+
+describe('Auto-approve notice changed', () => {
+  const server = (needsAgreement: boolean) => useStore.setState({ server: { autoApprove: { notice: 2, agreed: !needsAgreement, needsAgreement } } as any });
+
+  it('turning it on records which notice was agreed to, before the chat is switched', async () => {
+    server(false);
+    replies['/api/conversations/c1/update'] = { ok: true };
+    render(
+      <>
+        <AutoApproveHost />
+        <AutoApproveSwitch conv={conv('default')} />
+      </>,
+    );
+    fireEvent.click(screen.getByRole('switch'));
+    await tick();
+    fireEvent.click(screen.getByLabelText(/without asking me/));
+    fireEvent.click(screen.getByText('Turn on Auto-approve').closest('button')!);
+    await tick();
+    const agree = calls.findIndex((c) => c.path === '/api/auto-approve');
+    expect(calls[agree].body).toEqual({ agree: 2 });
+    expect(agree).toBeLessThan(calls.findIndex((c) => c.path === '/api/conversations/c1/update'));
+  });
+
+  it('asks again when it was agreed to an older notice: keep on needs the box ticked', async () => {
+    server(true);
+    render(<AutoApproveHost />);
+    await tick();
+    expect(screen.getByText('The Auto-approve notice has changed')).toBeTruthy();
+    expect(screen.getByText(/has been updated since you agreed to it/)).toBeTruthy();
+    expect(screen.getByText(/can contain hidden instructions written to trick an AI/)).toBeTruthy();
+    const keep = screen.getByText('Keep Auto-approve on').closest('button')!;
+    expect(keep.disabled).toBe(true);
+    fireEvent.click(screen.getByLabelText(/I accept the risk and responsibility/));
+    fireEvent.click(keep);
+    await tick();
+    expect(calls.find((c) => c.path === '/api/auto-approve')?.body).toEqual({ agree: 2 });
+  });
+
+  it('declining (or closing the window) turns it off everywhere', async () => {
+    server(true);
+    render(<AutoApproveHost />);
+    await tick();
+    fireEvent.click(screen.getByText('Turn off Auto-approve'));
+    await tick();
+    expect(calls.find((c) => c.path === '/api/auto-approve')?.body).toEqual({ off: true });
+    expect(screen.queryByText('The Auto-approve notice has changed')).toBeNull();
+  });
+});

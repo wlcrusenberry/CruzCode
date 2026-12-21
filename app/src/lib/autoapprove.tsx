@@ -3,10 +3,14 @@
 import { useEffect, useState } from 'react';
 import { ShieldAlert } from 'lucide-react';
 import { api } from '../api';
+import { useStore } from '../store';
 import { Button, Modal } from '../components/ui';
 import type { PermissionMode } from '../types';
 
 let open: ((resolve: (ok: boolean) => void) => void) | null = null;
+
+/** Tell the engine which wording was agreed to: without that it won't let anything run unattended. */
+const recordAgreement = () => api('/api/auto-approve', { agree: useStore.getState().server?.autoApprove?.notice ?? 0 }).catch(() => {});
 
 /** Shows the notice; resolves true only when the user ticks the box and clicks Turn on. */
 export function confirmAutoApprove(): Promise<boolean> {
@@ -35,10 +39,25 @@ export async function setAutoApprove(conv: { id: string; permissionMode?: Permis
 export function AutoApproveHost() {
   const [pending, setPending] = useState<((ok: boolean) => void) | null>(null);
   const [agreed, setAgreed] = useState(false);
+  const [reask, setReask] = useState(false);
+  // Auto-approve is on somewhere, but agreed to an older wording of this notice (or none): ask again.
+  // Until they agree, the engine holds those chats back to asking first; declining turns it off.
+  const needsAgreement = useStore((s) => !!s.server?.autoApprove?.needsAgreement);
+  useEffect(() => {
+    if (!needsAgreement || pending) return;
+    setAgreed(false);
+    setReask(true);
+    setPending(() => (ok: boolean) => void api('/api/auto-approve', ok ? { agree: useStore.getState().server?.autoApprove?.notice ?? 0 } : { off: true }).catch(() => {}));
+  }, [needsAgreement]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     open = (resolve) => {
       setAgreed(false);
-      setPending(() => resolve);
+      setReask(false);
+      // recorded before the caller saves Auto-approve, so the engine never sees it chosen but not agreed
+      setPending(() => async (ok: boolean) => {
+        if (ok) await recordAgreement();
+        resolve(ok);
+      });
     };
     return () => {
       open = null;
@@ -53,7 +72,7 @@ export function AutoApproveHost() {
     <Modal
       title={
         <span className="flex items-center gap-2">
-          <ShieldAlert size={17} className="text-err" /> Turn on Auto-approve?
+          <ShieldAlert size={17} className="text-err" /> {reask ? 'The Auto-approve notice has changed' : 'Turn on Auto-approve?'}
         </span>
       }
       onClose={() => done(false)}
@@ -61,15 +80,20 @@ export function AutoApproveHost() {
       footer={
         <>
           <Button variant="ghost" onClick={() => done(false)}>
-            Cancel
+            {reask ? 'Turn off Auto-approve' : 'Cancel'}
           </Button>
           <Button variant="danger" disabled={!agreed} onClick={() => done(true)}>
-            Turn on Auto-approve
+            {reask ? 'Keep Auto-approve on' : 'Turn on Auto-approve'}
           </Button>
         </>
       }
     >
       <div className="space-y-3 p-5 text-[13.5px] text-fg-2">
+        {reask && (
+          <p className="rounded-lg border border-err/40 bg-err/5 px-3 py-2 text-fg">
+            Auto-approve is on, but this notice has been updated since you agreed to it. Until you read it and agree again, CruzCode asks you before making changes or running commands. Closing this window turns Auto-approve off.
+          </p>
+        )}
         <p>With Auto-approve on, CruzCode works in this chat without asking you first, so you can start a task and walk away:</p>
         <ul className="list-disc space-y-1.5 pl-5">
           <li>It writes, changes and deletes files, and runs any command: installing software, building, starting programs, using the network, committing and pushing with Git.</li>

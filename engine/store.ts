@@ -82,7 +82,7 @@ export type Conversation = {
   current: string | null;
 };
 
-export type ConversationMeta = Pick<Conversation, 'id' | 'title' | 'createdAt' | 'updatedAt' | 'starred' | 'projectId' | 'mode' | 'folder' | 'model'> & { preview: string };
+export type ConversationMeta = Pick<Conversation, 'id' | 'title' | 'createdAt' | 'updatedAt' | 'starred' | 'projectId' | 'mode' | 'folder' | 'model' | 'permissionMode'> & { preview: string };
 
 const convFile = (id: string) => path.join(dir('conversations'), `${id.replace(/[^\w-]/g, '')}.json`);
 const convCache = new Map<string, Conversation>();
@@ -119,7 +119,7 @@ export function normalizeConversation(raw: any, id?: string): Conversation | und
 
 function metaOf(c: Conversation): ConversationMeta {
   const first = Object.values(c.nodes).find((n) => n.role === 'user' && !n.parent);
-  return { id: c.id, title: c.title, createdAt: c.createdAt, updatedAt: c.updatedAt, starred: c.starred, projectId: c.projectId, mode: c.mode, folder: c.folder, model: c.model, preview: (first?.content ?? '').slice(0, 140) };
+  return { id: c.id, title: c.title, createdAt: c.createdAt, updatedAt: c.updatedAt, starred: c.starred, projectId: c.projectId, mode: c.mode, folder: c.folder, model: c.model, permissionMode: c.permissionMode, preview: (first?.content ?? '').slice(0, 140) };
 }
 
 export function listConversations(): ConversationMeta[] {

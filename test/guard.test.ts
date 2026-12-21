@@ -164,6 +164,7 @@ test('guard end to end: the AI runs rm in Code mode; the reply notes it and Undo
   })();
   try {
     await call('/api/config', { profiles: { Pocket: { type: 'tiiny', url: mock.url, model: 'qwen3-30b' } }, activeProfile: 'Pocket', permissionMode: 'yolo' });
+    await call('/api/auto-approve', { agree: (await call('/api/state')).json.autoApprove.notice }); // the notice agreed to, as in the app
     const id = (await call('/api/conversations', { mode: 'project', folder: p.root, model: 'qwen3-30b', profile: 'Pocket' })).json.conv.id;
     await new Promise((r) => setTimeout(r, 100));
     await call('/api/send', { conv: id, text: 'clean up the project' });
