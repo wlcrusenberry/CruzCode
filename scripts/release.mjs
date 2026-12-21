@@ -19,8 +19,8 @@
 //
 // Updates: when the updater key exists (~/.cruz-release/updater.key, or $TAURI_SIGNING_PRIVATE_KEY[_PATH]), each
 // build also writes signed update bundles to dist/updates/<version>/ and the feed dist/updates/latest.json.
-// Upload the dist/updates folder anywhere (a GitHub release, S3, any web server) and set Settings → About →
-// Update feed to the address of latest.json. CruzCode installs only bundles signed with this key.
+// Then `node scripts/publish.mjs --notes <file.md>` puts them on GitHub, where installed copies find them by themselves
+// (wlcrusenberry/CruzCode-releases). CruzCode installs only bundles signed with this key.
 //
 // Code signing (optional; see SIGNING.md):
 //   macOS:   APPLE_SIGNING_IDENTITY="Developer ID Application: …"  (+ APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID, or

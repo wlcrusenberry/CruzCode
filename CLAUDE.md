@@ -31,7 +31,7 @@ rules and the release process here rather than only in one machine's memory.
 | `engine/` | Node engine, TypeScript compiled to a single executable (SEA): agent, tools, server, store |
 | `engine/skills/` | Built-in skills (Claude's SKILL.md format) |
 | `test/` | Engine tests (`node --test`) · `app/test/` interface tests (vitest + jsdom) |
-| `scripts/` | `release.mjs` (full release), `build-engine.mjs`, `check-no-anthropic.mjs`, `icons.mjs` |
+| `scripts/` | `release.mjs` (full release), `publish.mjs` (GitHub releases + updates), `build-engine.mjs`, `check-no-anthropic.mjs`, `icons.mjs` |
 | `docs/` | `ARCHITECTURE.md`, `IMPROVEMENTS.md` (review backlog), `RECREATE-PROMPT.md` |
 
 ## Code rules that aren't obvious
@@ -68,14 +68,24 @@ Releases are built on the owner's Mac, which builds **both** installers (Windows
 
 1. `node scripts/release.mjs` (next patch version; `--minor`, `--major` or `--version X.Y.Z` to choose). It runs every
    check and test first, bumps the version in 5 files, builds, smoke-tests the engine and verifies both installers.
-2. Commit the 5 bumped files as `Release X.Y.Z`. Copy `dist/CruzCode-X.Y.Z-aarch64.dmg` and
+2. Commit the 5 bumped files as `Release X.Y.Z` and `git push`. Copy `dist/CruzCode-X.Y.Z-aarch64.dmg` and
    `dist/CruzCode-X.Y.Z-x64-setup.exe` to `~/Downloads` (never overwrite).
-3. `git push`, then publish the GitHub release with both installers attached:
+3. Write release notes (Markdown, in plain words: what's new, what's fixed). Installed copies show them as
+   "What's new" before updating, so write them for the owner, not for developers. Then publish:
    ```bash
-   gh release create vX.Y.Z dist/CruzCode-X.Y.Z-aarch64.dmg dist/CruzCode-X.Y.Z-x64-setup.exe -R wlcrusenberry/CruzCode --title "CruzCode X.Y.Z" --notes-file <notes.md>
+   node scripts/publish.mjs --notes <notes.md>
    ```
-   Notes: what's new, how to install on each platform, and the SHA-256 of each installer.
-4. Check it: `gh release view vX.Y.Z -R wlcrusenberry/CruzCode` lists both installers with the right sizes.
+   It creates release `vX.Y.Z` on **wlcrusenberry/CruzCode** (private, the installers) and on
+   **wlcrusenberry/CruzCode-releases** (public, downloads only: installers, the signed update bundle, `latest.json`).
+   It refuses to overwrite an existing release, and at the end checks the update the way an installed app will.
+
+### Automatic updates
+
+Installed copies check `https://github.com/wlcrusenberry/CruzCode-releases/releases/latest/download/latest.json`
+shortly after start and every 6 hours (Settings → About can turn this off or set another address). A newer version
+opens a window with the release notes and **Update** / **Later**. Update downloads it, checks its signature against
+the key built into the app, installs it in place (on Windows, the installer runs quietly) and restarts. The release
+repository is public so the app needs no sign-in; the code repository stays private. Never put code in it.
 
 Every push to `main` also runs the **Windows** GitHub Actions workflow, which builds and launches the app on a real
 Windows machine. Check it with `gh run list -R wlcrusenberry/CruzCode`.

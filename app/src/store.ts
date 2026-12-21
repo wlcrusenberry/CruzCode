@@ -27,7 +27,7 @@ type S = {
   draft: { mode: 'chat' | 'project'; folder: string | null; projectId: string | null; webSearch: boolean; model?: string; profile?: string };
   panel: { open: boolean; tab: PanelTab; artifactKey: string | null; adhoc: Artifact | null; file: string | null; width: number };
   sidebarOpen: boolean;
-  modal: null | { kind: 'settings'; tab?: string } | { kind: 'search' } | { kind: 'shortcuts' } | { kind: 'package' } | { kind: 'newProject' } | { kind: 'publish' };
+  modal: null | { kind: 'settings'; tab?: string } | { kind: 'search' } | { kind: 'shortcuts' } | { kind: 'package' } | { kind: 'newProject' } | { kind: 'publish' } | { kind: 'update'; update: import('./lib/updates').UpdateInfo };
   toasts: Toast[];
   /** The guided tour is showing. */
   tour: boolean;

@@ -48,10 +48,21 @@ describe('parallel replies', () => {
   });
 
   it('offers an update the engine found', async () => {
-    handleEvent({ type: 'update', update: { version: '9.9.9' } });
+    // idle: the update window, with what's new
+    useStore.setState({ modal: null, lives: {} } as any);
+    handleEvent({ type: 'update', update: { version: '9.9.9', notes: 'Fixes' } });
     await new Promise((r) => setTimeout(r, 50));
+    expect((useStore.getState().modal as any)?.update?.version).toBe('9.9.9');
+    // a reply running: only a small notice, so nothing interrupts it
+    useStore.setState({ modal: null, lives: { c1: {} } } as any);
+    handleEvent({ type: 'update', update: { version: '9.9.10' } });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(useStore.getState().modal).toBe(null);
     const t = useStore.getState().toasts.at(-1);
-    expect(t?.text).toMatch(/9\.9\.9 is available/);
-    expect(t?.action?.label).toMatch(/Install/);
+    expect(t?.text).toMatch(/9\.9\.10 is available/);
+    expect(t?.action?.label).toBe("See what's new");
+    t?.action?.run();
+    expect((useStore.getState().modal as any)?.update?.version).toBe('9.9.10');
+    useStore.setState({ modal: null, lives: {} } as any);
   });
 });

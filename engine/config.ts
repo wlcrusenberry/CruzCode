@@ -5,6 +5,19 @@ import os from 'node:os';
 import path from 'node:path';
 
 export const VERSION = '0.0.4';
+/** CruzCode's releases: a public repository that holds only installers and signed update files (the code is private). */
+export const RELEASES_REPO = 'wlcrusenberry/CruzCode-releases';
+export const DEFAULT_UPDATE_FEED = process.env.CRUZ_DEFAULT_UPDATE_FEED || `https://github.com/${RELEASES_REPO}/releases/latest/download/latest.json`;
+
+/** a > b for versions like 1.2.3 (a "-build2" or other suffix counts as the same version). */
+export function newerVersion(a: string, b: string): boolean {
+  const n = (v: string) => String(v).replace(/^v/, '').split(/[-+]/)[0].split('.').map((x) => parseInt(x, 10) || 0);
+  const x = n(a);
+  const y = n(b);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
+  return false;
+}
+
 export const HOME = process.env.CRUZ_HOME || path.join(os.homedir(), '.cruzcode');
 
 export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'yolo';
@@ -124,8 +137,11 @@ export type Config = {
   runCheck?: boolean;
   /** Auto: your model for a kind of task, "profile/model" (code, vision, reasoning, long, chat). */
   routePrefs?: Partial<Record<'code' | 'vision' | 'reasoning' | 'long' | 'chat', string>>;
-  /** Where new versions of CruzCode are published: the address of a latest.json made by scripts/release.mjs. */
+  /** Where new versions of CruzCode are published: the address of a latest.json made by scripts/release.mjs.
+   *  Unset means CruzCode's public releases on GitHub (DEFAULT_UPDATE_FEED). */
   updateFeed?: string;
+  /** Look for new versions by itself (shortly after start, then every 6 hours). Default on. */
+  autoUpdate?: boolean;
   /** How many chats may use one model server at once (default: Tiiny 1, others 2). */
   parallelPerServer?: number;
   /** Use CruzCode from a phone or tablet on your network. */

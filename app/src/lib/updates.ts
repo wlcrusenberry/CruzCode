@@ -1,27 +1,38 @@
-// Checking for and installing new versions of CruzCode (signed bundles from the update feed set in Settings).
+// Checking for and installing new versions of CruzCode: signed update files published with each GitHub release
+// (or your own feed, set in Settings → About). The app installs only files signed with the release key.
 import { api } from '../api';
 import { useStore } from '../store';
 
 export type UpdateInfo = { version: string; current?: string; notes?: string | null; date?: string | null };
 export type UpdateCheck = { configured: boolean; update?: UpdateInfo | null; current?: string; error?: string; appOnly?: boolean };
 
-export async function installUpdate(u: UpdateInfo) {
+const LATER = 'cruz.updateLater';
+
+/** Downloads and installs the update; the app restarts by itself when it's done. Throws on failure. */
+export async function installUpdate(): Promise<void> {
+  await api('/api/update/install', {});
+}
+
+/** Show the "new version" window. Automatic checks stay quiet about a version you chose Later for, until next start;
+ *  a reply in progress gets a small notice instead, so nothing interrupts it. */
+export function offerUpdate(u: UpdateInfo, o: { asked?: boolean } = {}) {
   const st = useStore.getState();
-  st.toast(`Downloading CruzCode ${u.version}…`, 'info');
-  try {
-    await api('/api/update/install', {});
-    st.toast(`CruzCode ${u.version} is installed. Restarting…`, 'ok');
-  } catch (e: any) {
-    st.toast(`The update could not be installed: ${e.message}`, 'err');
+  if (st.remote) return; // phones and tablets: the computer updates the app
+  if (!o.asked && sessionStorage.getItem(LATER) === u.version) return;
+  const show = () => useStore.getState().setModal({ kind: 'update', update: u });
+  if (!o.asked && (st.modal || Object.keys(st.lives ?? {}).length)) {
+    st.toast(`CruzCode ${u.version} is available.`, 'info', { label: "See what's new", run: show });
+    return;
   }
+  show();
 }
 
-/** Offer an update the engine found. */
-export function offerUpdate(u: UpdateInfo) {
-  useStore.getState().toast(`CruzCode ${u.version} is available.`, 'info', { label: 'Install and restart', run: () => void installUpdate(u) });
+/** "Later": don't ask again about this version until CruzCode starts again. */
+export function updateLater(version: string) {
+  sessionStorage.setItem(LATER, version);
 }
 
-/** Help → Check for Updates. */
+/** Help → Check for Updates, and Settings → About. */
 export async function checkForUpdates(): Promise<UpdateCheck> {
   const st = useStore.getState();
   let r: UpdateCheck;
@@ -31,10 +42,8 @@ export async function checkForUpdates(): Promise<UpdateCheck> {
     st.toast(e.message, 'err');
     return { configured: false, error: e.message };
   }
-  if (!r.configured) {
-    st.toast('Set an update feed in Settings → About to get new versions.', 'info', { label: 'Open Settings', run: () => st.setModal({ kind: 'settings', tab: 'about' }) });
-  } else if (r.error) st.toast(`Could not check for updates: ${r.error}`, 'err');
-  else if (r.update) offerUpdate(r.update);
+  if (r.error) st.toast(`Couldn't check for updates: ${r.error}`, 'err');
+  else if (r.update) offerUpdate(r.update, { asked: true });
   else st.toast(`CruzCode ${r.current} is the latest version.`, 'ok');
   return r;
 }

@@ -1,8 +1,7 @@
 // Settings: Connections (Ollama, Tiiny, any OpenAI-compatible server: connect, see every model, pick one),
 // Instructions, Appearance, Coding, Data, Shortcuts, About.
 import { exportDiagnostics } from '../lib/diagnostics';
-import { checkForUpdates, installUpdate } from '../lib/updates';
-import type { UpdateCheck } from '../lib/updates';
+import { checkForUpdates } from '../lib/updates';
 import { useEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
 import { Plug, ScrollText, Palette, Code2, Database, Keyboard, Info, Plus, Trash2, RefreshCw, Check, Server, Cpu, Laptop, Globe2, ChevronLeft, Search, Loader2, Github, GitBranch, Lock, Gauge, Sparkles, LifeBuoy, Smartphone } from 'lucide-react';
@@ -876,47 +875,56 @@ function Updates() {
   const { cfg, setCfg, reload } = useConfig();
   const [dirty, setDirty] = useState(false);
   const [checking, setChecking] = useState(false);
-  const [result, setResult] = useState<UpdateCheck | null>(null);
+  const [advanced, setAdvanced] = useState(false);
+  const remote = useStore((s) => s.remote);
   if (!cfg) return null;
+  const save = async (patch: any) => {
+    try {
+      await api('/api/config', patch);
+      void reload();
+    } catch (e: any) {
+      useStore.getState().toast(e.message, 'err');
+    }
+  };
   return (
-    <div className="mt-4 space-y-3 rounded-xl border border-line p-4">
+    <div className="space-y-3 rounded-xl border border-line p-4">
       <div className="text-[13px] font-medium">Updates</div>
-      <Field label="Update feed" hint="The address of the latest.json your releases publish (scripts/release.mjs writes it to dist/updates). CruzCode checks it every few hours and installs only versions signed with your release key.">
-        <input className={inputCls} value={cfg.updateFeed ?? ''} onChange={(e) => (setCfg({ ...cfg, updateFeed: e.target.value }), setDirty(true))} placeholder="https://example.com/cruz/latest.json" />
-      </Field>
+      <p className="text-[12.5px] text-fg-2">
+        New versions are published on GitHub. CruzCode installs them in place, keeps your chats, projects and settings, and installs only versions signed with the release key.
+      </p>
+      <Toggle on={cfg.autoUpdate !== false} onChange={(v) => (setCfg({ ...cfg, autoUpdate: v }), void save({ autoUpdate: v }))} label="Check for updates automatically" />
       <div className="flex items-center gap-2">
-        {dirty && (
-          <Button
-            onClick={async () => {
-              try {
-                await api('/api/config', { updateFeed: cfg.updateFeed ?? '' });
-                setDirty(false);
-                void reload();
-              } catch (e: any) {
-                useStore.getState().toast(e.message, 'err');
-              }
-            }}
-          >
-            Save
-          </Button>
-        )}
         <Button
           disabled={checking || dirty}
           onClick={async () => {
             setChecking(true);
-            setResult(await checkForUpdates());
+            await checkForUpdates();
             setChecking(false);
           }}
         >
-          {checking ? 'Checking…' : 'Check for Updates'}
+          {checking ? 'Checking…' : 'Check now'}
         </Button>
-        {result?.update && !result.appOnly && <Button onClick={() => void installUpdate(result.update!)}>Install {result.update.version} and restart</Button>}
+        {!remote && (
+          <button className="text-[12px] text-muted hover:text-fg" onClick={() => setAdvanced(!advanced)}>
+            {advanced ? 'Hide advanced' : 'Advanced…'}
+          </button>
+        )}
       </div>
-      {result?.update?.notes && <p className="whitespace-pre-wrap text-[12.5px] text-muted">{result.update.notes}</p>}
+      {advanced && !remote && (
+        <Field label="Update address" hint="Leave this empty to get CruzCode's releases from GitHub. To use your own, give the address of a latest.json that scripts/release.mjs made.">
+          <div className="flex gap-2">
+            <input className={inputCls} value={cfg.updateFeed ?? ''} onChange={(e) => (setCfg({ ...cfg, updateFeed: e.target.value }), setDirty(true))} placeholder={cfg.defaultUpdateFeed ?? ''} />
+            {dirty && (
+              <Button onClick={async () => (await save({ updateFeed: cfg.updateFeed ?? '' }), setDirty(false))}>
+                Save
+              </Button>
+            )}
+          </div>
+        </Field>
+      )}
     </div>
   );
 }
-
 
 function GitHubTab() {
   const toast = useStore((s) => s.toast);

@@ -18,6 +18,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { Tour, startTour, tourDone } from './components/Tour';
 import { exportDiagnostics } from './lib/diagnostics';
 import { AutoApproveHost } from './lib/autoapprove';
+import { UpdateDialog } from './components/UpdateDialog';
 import { kbd } from './lib/platform';
 
 export function App() {
@@ -113,6 +114,7 @@ export function App() {
       {modal?.kind === 'package' && <PackageModal />}
       {modal?.kind === 'newProject' && <NewProjectModal />}
       {modal?.kind === 'publish' && <PublishModal />}
+      {modal?.kind === 'update' && <UpdateDialog update={modal.update} />}
       <AutoApproveHost />
       <Toasts />
       <Tour />

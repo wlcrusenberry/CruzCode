@@ -11,7 +11,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawnSync } from 'node:child_process';
-import { HOME, VERSION, loadConfig, loadGlobalConfig, saveGlobalConfig, DEFAULT_CONFIG, endpointOf } from './config.ts';
+import { HOME, VERSION, loadConfig, loadGlobalConfig, saveGlobalConfig, DEFAULT_CONFIG, endpointOf, DEFAULT_UPDATE_FEED, newerVersion } from './config.ts';
 import type { Config, Profile } from './config.ts';
 import { Provider, friendly, notChatError } from './provider.ts';
 import { openInstaller } from './installer.ts';
@@ -361,15 +361,17 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
   };
 
   // ---------- updates ----------
+  // your own feed when Settings → About has one, else CruzCode's public releases on GitHub
   const updateFeed = () => {
     const f = String(globalCfg().updateFeed ?? '').trim();
-    return /^https?:\/\//i.test(f) ? f : '';
+    return /^https?:\/\//i.test(f) ? f : DEFAULT_UPDATE_FEED;
   };
   /** The feed's latest.json, checked, with each platform's url resolved against the feed address. */
   const updateManifest = async () => {
     const feed = updateFeed();
     if (!feed) throw new Error('No update feed is set');
     const r = await fetch(feed, { signal: AbortSignal.timeout(20000), headers: { accept: 'application/json' } });
+    if (r.status === 404) throw new Error('No release has been published yet');
     if (!r.ok) throw new Error(`The update feed answered ${r.status} ${r.statusText}`);
     const m: any = await r.json();
     if (!m || typeof m.version !== 'string' || !m.platforms || typeof m.platforms !== 'object') throw new Error('The update feed is not a CruzCode latest.json');
@@ -378,11 +380,10 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
   };
   let lastUpdate: any = null;
   const checkForUpdate = async (): Promise<any> => {
-    if (!updateFeed()) return { configured: false };
     if (!viaHost()) {
       // no app around us (browser mode): report what the feed offers
       const m = await updateManifest();
-      return { configured: true, update: m.version !== VERSION ? { version: m.version, notes: m.notes ?? '' } : null, current: VERSION, appOnly: true };
+      return { configured: true, update: newerVersion(m.version, VERSION) ? { version: m.version, current: VERSION, notes: m.notes ?? '', date: m.pub_date ?? null } : null, current: VERSION, appOnly: true };
     }
     const r = await hostRequest({ kind: 'checkUpdate', url: `http://127.0.0.1:${port}/u/${updateToken}/latest.json` });
     if (r?.error) throw new Error(r.error);
@@ -390,6 +391,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     return { configured: true, update: lastUpdate, current: VERSION };
   };
   const autoCheck = async () => {
+    if (globalCfg().autoUpdate === false) return;
     try {
       const r = await checkForUpdate();
       if (r.update) {
@@ -1482,6 +1484,8 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
             assist: { enabled: assistOf(g).enabled, planner: assistOf(g).planner },
             team: teamOf(g),
             updateFeed: g.updateFeed ?? '',
+            defaultUpdateFeed: DEFAULT_UPDATE_FEED,
+            autoUpdate: g.autoUpdate !== false,
             configFile: path.join(HOME, 'config.json'),
           });
         }
@@ -1526,6 +1530,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
             if (f) g.updateFeed = f;
             else delete g.updateFeed;
           }
+          if (typeof b.autoUpdate === 'boolean') g.autoUpdate = b.autoUpdate;
           if (b.team && typeof b.team === 'object') {
             const t = { ...(g.team ?? {}) };
             if (b.team.mode === 'auto' || b.team.mode === 'off') t.mode = b.team.mode;
@@ -1782,11 +1787,13 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           try {
             return json(res, 200, await checkForUpdate());
           } catch (e: any) {
-            return json(res, 200, { configured: !!updateFeed(), error: e?.message ?? String(e), current: VERSION });
+            const msg = e?.message ?? String(e);
+            // CruzCode's own releases with nothing published yet: you have the latest there is
+            if (updateFeed() === DEFAULT_UPDATE_FEED && /No release has been published yet|answered 404/.test(msg)) return json(res, 200, { configured: true, update: null, current: VERSION });
+            return json(res, 200, { configured: true, error: msg, current: VERSION });
           }
         case 'POST /api/update/install': {
           if (!viaHost()) return json(res, 400, { error: 'Updates are installed by the CruzCode app.' });
-          if (!updateFeed()) return json(res, 400, { error: 'Set an update feed first.' });
           if (runs.size) return json(res, 409, { error: 'Wait for the running replies to finish (or stop them) before updating.' });
           log('info', 'installing update');
           const r = await hostRequest({ kind: 'installUpdate', url: `http://127.0.0.1:${port}/u/${updateToken}/latest.json` });
