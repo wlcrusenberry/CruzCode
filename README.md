@@ -41,6 +41,21 @@ is installed. It needs Ubuntu 22.04 or newer (or another distribution from 2022 
 already there on most desktops; on Ubuntu 24.04: `sudo apt install libfuse2t64`). API keys are kept in the desktop
 keyring (GNOME Keyring or KWallet) when there is one. Data lives in `~/.cruzcode`.
 
+**Docker (any computer with Docker, amd64 or arm64):** CruzCode also runs as a container, used in your browser.
+Nothing is installed on the computer except the image:
+
+```bash
+docker run -d --name cruzcode --restart unless-stopped -p 127.0.0.1:47317:47317 -v cruzcode-data:/data -v "$HOME/CruzCode Projects:/projects" --add-host=host.docker.internal:host-gateway ghcr.io/wlcrusenberry/cruzcode
+```
+
+Then `docker logs cruzcode` prints the address to open (keep it private: it holds the window's key, which stays the
+same when you replace the container). Your chats and settings live in the `cruzcode-data` volume; projects are the
+folders in the one you shared as `/projects` (to use another folder, add another `-v` for it). Ollama on the same
+computer is found at `http://host.docker.internal:11434`. Keep `127.0.0.1` in `-p`, so only this computer can open
+it. To update: `docker pull ghcr.io/wlcrusenberry/cruzcode`, then remove and run the container again (your data stays).
+In a container there are no system windows: folders are chosen in CruzCode's own folder list, links open in a new
+browser tab, and *Show in Finder*, *Open in Terminal* and *Open in VS Code* aren't available.
+
 On first launch CruzCode looks for Ollama and TiinyOS on this computer and opens **Settings → Connections**.
 
 **Updates:** CruzCode updates itself from a feed you publish (see [SIGNING.md](SIGNING.md)). Set the
@@ -122,7 +137,10 @@ fix (Ollama not running, a wrong address, a missing API key, a firewall).
 | **Never lose a reply** | Replies are saved while they stream. If CruzCode or the computer closes mid-reply, the partial reply is there next time with a **Continue** button. |
 | **Code mode** | Switch the message box to **Code** and choose a folder. CruzCode then works like a coding agent: it reads, searches, writes and edits files (diffs shown inline), runs shell commands, installs dependencies, runs tests and builds, keeps a to-do list, and can plan first. The **Files** tab browses the folder; **Preview** shows its HTML pages and reloads as files change. Permission modes: **Ask** (approve edits and commands), **Auto-edit**, **Plan** (read only until you approve a plan) and **Auto-approve**. |
 | **Auto-approve** | The **Auto-approve** switch beside the folder in Code mode lets CruzCode write, delete and run commands without asking, so you can start a series of tasks and walk away. Turning it on shows a notice you must agree to (also when chosen from the header menu or as the default in Settings → Coding). While it's on, questions the model would ask you are decided by the model and listed in its summary, team workers work the same way, and the computer is kept from sleeping until the work ends. Deny rules still apply, files deleted in the project go to Recently Deleted, and Stop works at any time. Turning it off returns the chat to the mode it had. |
-| **Model check for Code mode** | Coding needs a model that handles tools reliably. When the chosen model is likely too small (under about 7B parameters, or it scored under 50% on CruzCode's own benchmark), Code mode says so above the message box and links to **Test it** in Settings → Benchmark. A good benchmark score overrides the size guess. **Use it anyway** hides the note for that model. |
+| **Checkpoints** | In Code mode, CruzCode saves the project folder after every reply that changed it (and, before a reply, any changes you made yourself), so you can **go back to any earlier point**: the clock button in the header, the Checkpoints tab, or the note under a reply. Going back shows what will change first, saves where you are (so going back can be undone too), moves files that didn't exist then to Recently Deleted, and can return the conversation to that reply as well. Checkpoints live in CruzCode's data folder, never in your project or its Git; dependency folders, what `.gitignore` excludes and files over 64 MB are skipped. They can't undo anything outside the folder (installed software, a Git push, messages sent). Settings → Coding → Keep checkpoints for 7, 30, 90 or 365 days, or forever. |
+| **Feedback** | Help → **Report a Problem**, **Suggest a Feature** or **Message the Developer** (also in Settings → About). You write it, see and can edit everything that's included, then continue on GitHub, where it's posted on the public downloads page: problems as issues with a short summary that's safe to share (version, system, which connections work without their addresses, recent warnings with your home folder shown as `~`; no chats, files or settings), suggestions and messages as discussions. Or **Copy** it and send it any other way. Nothing is sent from CruzCode itself. |
+| **Model check** | When you connect a model on your own devices, CruzCode runs a short test in the background (call a tool correctly, use its result, write a file exactly) and labels it **Good for Code mode**, **Limited in Code mode** or **Best for chat**, in the model picker and Connections (**Check again** there). Auto uses the result when choosing a model for coding in a project. |
+| **Model size note for Code mode** | Coding needs a model that handles tools reliably. When the chosen model is likely too small (under about 7B parameters, or it scored under 50% on CruzCode's own benchmark), Code mode says so above the message box and links to **Test it** in Settings → Benchmark. A good benchmark score overrides the size guess. **Use it anyway** hides the note for that model. |
 | **Instructions** | Settings → Instructions: what CruzCode should know about you, custom instructions for every chat, and an optional full replacement for the built-in system prompt. |
 | **History & export** | Everything is saved locally. Search all chats (⌘K), star, rename, move to a project, export a chat as Markdown or JSON, or export everything as a .zip (Settings → Data). |
 | **Web** | The globe button lets a chat search the web (DuckDuckGo or your own SearXNG) and read pages. Off by default in chat. |

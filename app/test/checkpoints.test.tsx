@@ -39,7 +39,7 @@ describe('Checkpoints', () => {
     fireEvent.click(screen.getByText('Files only'));
     await tick();
     expect(calls.find((c) => c.path === '/api/conversations/c1/checkpoints/restore')?.body).toEqual({ id: 'a', rewind: false });
-    expect(useStore.getState().toasts.some((t) => /Went back to “Make the homepage”: 2 files put back/.test(t.text) && t.action?.label === 'Undo')).toBe(true);
+    expect(useStore.getState().toasts.some((t) => /Went back to “Make the homepage”: 1 file put back, 1 file moved to Recently Deleted/.test(t.text) && t.action?.label === 'Undo')).toBe(true);
   });
 
   it('offers the conversation too only for a reply in this chat', async () => {

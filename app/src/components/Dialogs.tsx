@@ -213,7 +213,8 @@ export function Toasts() {
           {t.kind === 'err' ? <AlertTriangle size={15} className="mt-0.5 shrink-0 text-err" /> : t.kind === 'ok' ? <Check size={15} className="mt-0.5 shrink-0 text-ok" /> : null}
           <div className="min-w-0 flex-1 break-words">{t.text}</div>
           {t.action && (
-            <button onClick={t.action.run} className="shrink-0 font-medium text-accent hover:underline">
+            // an action is done once: the notice goes away with it (so Undo can't be pressed twice)
+            <button onClick={() => (useStore.setState({ toasts: useStore.getState().toasts.filter((x) => x.id !== t.id) }), t.action!.run())} className="shrink-0 font-medium text-accent hover:underline">
               {t.action.label}
             </button>
           )}

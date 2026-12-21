@@ -55,6 +55,13 @@ rules and the release process here rather than only in one machine's memory.
   must not reach anything that touches the computer outside the app.
 - Tests that touch user data set `CRUZ_HOME`, `CRUZ_DATA` and `CRUZ_PROJECTS_DIR` to temp folders, and
   `CRUZ_VAULT=file` (never the real Keychain).
+- Tests that use Auto-approve (`yolo`) must agree to the notice first: `POST /api/auto-approve {agree: N}`.
+  `npm test` sets `CRUZ_NO_AUTO_MODEL_CHECK=1` so connecting a scripted mock model doesn't start a model check.
+- **Docker** (`CRUZ_IN_DOCKER=1`): `cruz --serve`, listening on `CRUZ_LISTEN_HOST`. Anything that needs a system
+  window (folder dialogs, opening links or files) has a Docker path: `/api/pick-folder` returns `browse` and the
+  window shows `FolderPicker`, limited to `CRUZ_PROJECTS_DIR`. Keep new features working there too.
+- Project checkpoints (`engine/checkpoints.ts`) are stored by content hash in the data folder, never in the
+  project or its Git. Going back always saves the current state first, so it can be undone.
 
 ## Commands
 
@@ -90,6 +97,10 @@ Releases are built on the owner's Mac, which builds the Mac and Windows installe
    It waits for the Linux check on the release commit, downloads its AppImage and signs it locally (the updater key
    never goes to GitHub). It refuses to overwrite an existing release, and at the end checks the update the way an
    installed app will.
+
+4. `publish.mjs` then starts the **Docker** workflow with push on, which publishes `ghcr.io/wlcrusenberry/cruzcode:X.Y.Z`
+   and `:latest` (amd64 and arm64). The first time, the owner must make the package public once: GitHub → profile →
+   Packages → cruzcode → Package settings → Change visibility → Public. The image holds the built app, never the source.
 
 ### Automatic updates
 

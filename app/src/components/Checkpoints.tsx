@@ -47,7 +47,7 @@ async function goBack(convId: string, cp: Checkpoint, rewind: boolean) {
   const st = useStore.getState();
   const r = await api<{ undoTo?: string; written: number; removed: number; rewound: boolean }>(`/api/conversations/${convId}/checkpoints/restore`, { id: cp.id, rewind });
   if (r.rewound) await st.openConversation(convId);
-  const what = r.written + r.removed ? `${plural(r.written + r.removed, 'file')} put back` : 'no files needed changing';
+  const what = [r.written ? `${plural(r.written, 'file')} put back` : '', r.removed ? `${plural(r.removed, 'file')} moved to Recently Deleted` : ''].filter(Boolean).join(', ') || 'no files needed changing';
   st.toast(`Went back to “${cp.label.slice(0, 50)}”: ${what}${r.rewound ? ', and the conversation too' : ''}.`, 'ok', r.undoTo
     ? {
         label: 'Undo',
@@ -113,7 +113,8 @@ export function CheckpointsPanel() {
                     {cp.label}
                   </div>
                   <div className="text-[11.5px] text-muted">
-                    {K.note} · {ago(cp.at)}
+                    {K.note !== cp.label && `${K.note} · `}
+                    {ago(cp.at)}
                     {cp.kind !== 'start' && ` · ${changeSummary(cp.counts)}`}
                     {i === 0 && <span className="ml-1 text-accent">· now</span>}
                   </div>
