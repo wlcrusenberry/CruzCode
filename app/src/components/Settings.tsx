@@ -577,18 +577,18 @@ export function applyAppearance() {
   localStorage.removeItem('cruz.theme');
   document.documentElement.style.setProperty('--ui-size', `${localStorage.getItem('cruz.fontSize') ?? '14.5'}px`);
   document.documentElement.style.setProperty('--chat-width', `${localStorage.getItem('cruz.chatWidth') ?? '768'}px`);
-  const url = backgroundUrl(localStorage.getItem('cruz.bg') ?? 'default');
+  const url = backgroundUrl(localStorage.getItem('cruz.bg') ?? 'none');
   const root = document.documentElement;
   root.classList.toggle('has-bg', !!url);
   root.style.setProperty('--app-bg-image', url ? `url("${url}")` : 'none');
   root.style.setProperty('--app-bg-opacity', url ? String(Number(localStorage.getItem('cruz.bgOpacity') ?? '0.16')) : '0');
 }
 
-/** "default" (the built-in picture), "none", or "custom:<id>" (a picture you uploaded). */
+/** "none" (the default: a plain background) or "custom:<id>" (a picture you uploaded). There is no built-in picture;
+ *  the old "default" choice means none. */
 export function backgroundUrl(choice: string): string | null {
-  if (choice === 'none') return null;
   if (choice.startsWith('custom:')) return `/api/backgrounds/file?id=${encodeURIComponent(choice.slice(7))}&token=${encodeURIComponent(token)}`;
-  return '/backgrounds/hammock.jpg';
+  return null;
 }
 
 function Appearance() {
@@ -615,7 +615,7 @@ function Appearance() {
 
 /** The background picture: none, the built-in one, or your own uploads; and how visible it is. */
 function Backgrounds() {
-  const [choice, setChoice] = useState(localStorage.getItem('cruz.bg') ?? 'default');
+  const [choice, setChoice] = useState(localStorage.getItem('cruz.bg')?.startsWith('custom:') ? localStorage.getItem('cruz.bg')! : 'none');
   const [opacity, setOpacity] = useState(localStorage.getItem('cruz.bgOpacity') ?? '0.16');
   const [mine, setMine] = useState<{ id: string; name: string }[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -642,7 +642,7 @@ function Backgrounds() {
   };
   const remove = async (id: string) => {
     const r = await api('/api/backgrounds/delete', { id }).catch((e) => useStore.getState().toast(e.message, 'err'));
-    if (choice === `custom:${id}`) setChoice('default');
+    if (choice === `custom:${id}`) setChoice('none');
     await load();
     if (r) deletedToast('The picture', r.trashed, { after: load });
   };
@@ -668,7 +668,6 @@ function Backgrounds() {
       <Field label="Background picture" hint="Shown faded behind the conversation and sidebar. Upload your own (JPEG, PNG, WebP or GIF, up to 15 MB).">
         <div className="flex flex-wrap gap-2.5">
           {tile('none', 'None', null)}
-          {tile('default', 'Hammock', backgroundUrl('default'))}
           {mine.map((b) => tile(`custom:${b.id}`, b.name, backgroundUrl(`custom:${b.id}`), () => remove(b.id)))}
           <button onClick={() => fileRef.current?.click()} className="flex h-[72px] w-[120px] flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed border-line text-[12px] text-muted hover:border-line-2 hover:text-fg">
             <Plus size={15} /> Upload…

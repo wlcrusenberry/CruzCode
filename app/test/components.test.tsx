@@ -71,3 +71,12 @@ describe('shortcuts', () => {
     expect(screen.queryByText(/⌘/)).toBeNull();
   });
 });
+
+describe('Background', () => {
+  it('no built-in picture: the default and the old "default" choice are plain; uploads still work', async () => {
+    const { backgroundUrl } = await import('../src/components/Settings');
+    expect(backgroundUrl('none')).toBe(null);
+    expect(backgroundUrl('default')).toBe(null);
+    expect(backgroundUrl('custom:abc')).toMatch(/^\/api\/backgrounds\/file\?id=abc/);
+  });
+});
