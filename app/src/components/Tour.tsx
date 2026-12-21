@@ -19,7 +19,7 @@ const visible = (e: Element | null) => {
 export const TOUR_STEPS: Step[] = [
   {
     title: 'Welcome to CruzCode',
-    body: 'CruzCode is an AI chat and coding app that runs on your own models: Ollama, a Tiiny Pocket or any compatible server. Nothing you type leaves your machines. This short tour shows you around; you can replay it any time from Help.',
+    body: 'CruzCode is an AI chat and coding app that runs on your own models: Ollama, a Tiiny Pocket or any compatible server. Nothing you type leaves your machines unless you choose to add a cloud AI service. This short tour shows you around; you can replay it any time from Help.',
   },
   {
     title: 'Connect your model',
