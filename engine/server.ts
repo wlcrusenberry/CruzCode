@@ -11,14 +11,14 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawnSync } from 'node:child_process';
-import { HOME, VERSION, loadConfig, loadGlobalConfig, saveGlobalConfig, DEFAULT_CONFIG } from './config.ts';
+import { HOME, VERSION, loadConfig, loadGlobalConfig, saveGlobalConfig, DEFAULT_CONFIG, endpointOf } from './config.ts';
 import type { Config, Profile } from './config.ts';
 import { Provider, friendly, notChatError } from './provider.ts';
 import { openInstaller } from './installer.ts';
 import type { ContentPart, ModelInfo } from './provider.ts';
 import { Agent } from './agent.ts';
 import { deviceAccess } from './devices.ts';
-import { Permissions } from './permissions.ts';
+import { Permissions, realish } from './permissions.ts';
 import { builtinTools } from './tools/index.ts';
 import { WebFetch, WebSearch } from './tools/web.ts';
 import { discoverSkills, makeSkillTool } from './tools/misc.ts';
@@ -1039,10 +1039,13 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       return null;
     }
   };
+  // a path inside the project, checked after following links, so a link in the project can't lead outside it
   const inside = (root: string, rel: string) => {
     const abs = path.resolve(root, rel);
-    const r = path.relative(root, abs);
-    if (r.startsWith('..') || path.isAbsolute(r)) throw new Error('Path outside the project');
+    for (const [r0, a0] of [[root, abs], [realish(root), realish(abs)]]) {
+      const r = path.relative(r0, a0);
+      if (r.startsWith('..') || path.isAbsolute(r)) throw new Error('Path outside the project');
+    }
     return abs;
   };
   const SKIP = new Set(['.git', 'node_modules', '.venv', '.venv-build', 'venv', '__pycache__', '.DS_Store', '.next', '.cache', 'target', '.build', 'DerivedData', '.cruz']);
@@ -1220,9 +1223,17 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
         const rel = decode(rest.join('/'));
         if (rel === null || rel.includes('\0')) return json(res, 400, { error: 'bad path' });
         let file = inside(root, rel || 'index.html');
-        if (fs.existsSync(file) && fs.statSync(file).isDirectory()) file = path.join(file, 'index.html');
+        if (fs.existsSync(file) && fs.statSync(file).isDirectory()) file = inside(root, path.relative(root, path.join(file, 'index.html')));
         if (!fs.existsSync(file)) return json(res, 404, { error: 'not found' });
-        res.writeHead(200, { 'content-type': mimeOf(file), 'cache-control': 'no-store', 'access-control-allow-origin': '*', 'referrer-policy': 'no-referrer' });
+        // the page runs in a sandbox of its own even when opened outside the app's frame
+        res.writeHead(200, {
+          'content-type': mimeOf(file),
+          'cache-control': 'no-store',
+          'access-control-allow-origin': '*',
+          'referrer-policy': 'no-referrer',
+          'x-content-type-options': 'nosniff',
+          'content-security-policy': 'sandbox allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-pointer-lock',
+        });
         return pipeFile(file, res);
       } catch (e: any) {
         return json(res, 404, { error: e.message });
@@ -1528,8 +1539,15 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           // try an endpoint before saving it: returns its models to choose from
           const b = await readBody(req);
           let key = b.apiKey as string | undefined;
-          if (key?.startsWith('••••')) key = globalCfg().profiles[b.name]?.apiKey;
-          const prof: Profile = { type: ['tiiny', 'ollama'].includes(b.type) ? b.type : 'openai', url: String(b.url ?? ''), apiKey: key || undefined };
+          const type: Profile['type'] = ['tiiny', 'ollama'].includes(b.type) ? b.type : 'openai';
+          if (key?.startsWith('••••')) {
+            // the saved key only goes back to the server it was saved for, never to a new address
+            const saved = globalCfg().profiles[b.name];
+            const same = saved && saved.type === type && endpointOf(saved).baseUrl === endpointOf({ type, url: String(b.url ?? '') }).baseUrl;
+            key = same ? saved.apiKey : undefined;
+            if (!same) return json(res, 200, { ok: false, error: 'The address changed, so enter the API key again (the saved key only goes to the server it was saved for).' });
+          }
+          const prof: Profile = { type, url: String(b.url ?? ''), apiKey: key || undefined };
           const prov = new Provider(prof);
           try {
             return json(res, 200, { ok: true, models: await prov.listModels(), baseUrl: prov.baseUrl });

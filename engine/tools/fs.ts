@@ -79,7 +79,7 @@ export const Read: Tool = {
     if (st.isDirectory()) throw new ToolError(`${file} is a directory. Use LS to list it.`);
     const ext = path.extname(file).toLowerCase();
     if (IMAGE_EXT[ext]) {
-      if (!ctx.provider.profile.vision) return `${file} is an image (${st.size} bytes). This model is not set up to see images (set "vision": true on the profile if it can).`;
+      if (!ctx.provider.supportsVision) return `${file} is an image (${st.size} bytes). This model is not set up to see images (set "vision": true on the profile if it can).`;
       if (st.size > 8 * 1024 * 1024) throw new ToolError('Image is larger than 8 MB.');
       const data = (await fsp.readFile(file)).toString('base64');
       markRead(file, ctx);

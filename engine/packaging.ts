@@ -145,7 +145,7 @@ export function detect(root: string, target: Target = defaultTarget()): Detectio
 /** Copy the packaging scripts into <root>/packaging and write build-dmg.sh for the detected route. */
 export function scaffold(root: string, o: { name?: string; bundleId?: string; version?: string; route?: 'webview' | 'electron' } = {}): { files: string[]; command: string; detection: Detection } {
   const d = detect(root, 'mac');
-  const name = (o.name || d.name).replace(/["$`\\]/g, '');
+  const name = (o.name || d.name).replace(/[\x00-\x1f\x7f]+/g, ' ').replace(/["$`\\]/g, '').trim() || 'App';
   const bundleId = (o.bundleId || d.bundleId).replace(/[^\w.-]/g, '');
   const version = (o.version || d.version).replace(/[^\w.-]/g, '');
   const tpl = path.join(skillsDir(), 'package-dmg', 'templates');

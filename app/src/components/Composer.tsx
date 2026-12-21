@@ -12,9 +12,20 @@ import { codeFitness, type BenchScore } from '../lib/fitness';
 
 export type Pending = { key: string; name: string; size: number; uploading: boolean; att?: Attachment; preview?: string; error?: string };
 
+// what you were writing in each chat ('new' for a chat not started yet), kept while you look at other chats
+const drafts = new Map<string, { text: string; files: Pending[] }>();
+export const clearDrafts = () => drafts.clear();
+
 export function Composer({ conv, editing, onCancelEdit, onEditLast, autoFocus, placeholder }: { conv: Conversation | null; editing?: { id: string; text: string } | null; onCancelEdit?: () => void; onEditLast?: () => void; autoFocus?: boolean; placeholder?: string }) {
-  const [text, setText] = useState('');
-  const [files, setFiles] = useState<Pending[]>([]);
+  const draftKey = conv?.id ?? 'new';
+  const [text, setText] = useState(() => drafts.get(draftKey)?.text ?? '');
+  const [files, setFiles] = useState<Pending[]>(() => drafts.get(draftKey)?.files ?? []);
+  useEffect(() => {
+    // an edit in progress isn't a draft: it belongs to the message being edited
+    if (editing) return;
+    if (text || files.length) drafts.set(draftKey, { text, files });
+    else drafts.delete(draftKey);
+  }, [draftKey, text, files, editing]);
   const [drag, setDrag] = useState(false);
   const ta = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -169,6 +180,7 @@ export function Composer({ conv, editing, onCancelEdit, onEditLast, autoFocus, p
             e.preventDefault();
             onEditLast();
           } else if (e.key === 'Escape') {
+            e.preventDefault();
             if (busy) void stop();
             else if (editing) (setText(''), onCancelEdit?.());
           }

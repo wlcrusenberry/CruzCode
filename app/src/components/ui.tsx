@@ -27,12 +27,28 @@ export function Button({ variant = 'outline', size = 'md', className, ...p }: Bt
   );
 }
 
+// open dialogs, newest last: Escape closes only the top one (a dialog opened from Settings, not Settings with it)
+const modalStack: symbol[] = [];
+let openMenus = 0; // a menu open inside a dialog takes Escape first
+
 export function Modal({ title, onClose, children, width = 560, footer, bare }: { title?: ReactNode; onClose: () => void; children: ReactNode; width?: number; footer?: ReactNode; bare?: boolean }) {
+  const close = useRef(onClose);
+  close.current = onClose;
   useEffect(() => {
-    const k = (e: KeyboardEvent) => e.key === 'Escape' && (e.stopPropagation(), onClose());
+    const id = Symbol('modal');
+    modalStack.push(id);
+    const k = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || openMenus > 0 || modalStack[modalStack.length - 1] !== id) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      close.current();
+    };
     window.addEventListener('keydown', k, true);
-    return () => window.removeEventListener('keydown', k, true);
-  }, [onClose]);
+    return () => {
+      window.removeEventListener('keydown', k, true);
+      modalStack.splice(modalStack.indexOf(id), 1);
+    };
+  }, []);
   return (
     <div
       className="fixed inset-0 z-50 flex items-start justify-center bg-black/45 px-4 pt-[8vh] backdrop-blur-[1px] [html[data-device=phone]_&]:p-0"
@@ -66,12 +82,20 @@ export function Menu({ trigger, items, align = 'left', up = false, className, wi
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent) => !ref.current?.contains(e.target as any) && setOpen(false);
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    // Escape closes the menu and nothing else (not the dialog it's in, and not the reply that's streaming)
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+    };
+    openMenus++;
     window.addEventListener('mousedown', close);
-    window.addEventListener('keydown', key);
+    window.addEventListener('keydown', key, true);
     return () => {
+      openMenus--;
       window.removeEventListener('mousedown', close);
-      window.removeEventListener('keydown', key);
+      window.removeEventListener('keydown', key, true);
     };
   }, [open]);
   const list = typeof items === 'function' ? (open ? items() : []) : items;

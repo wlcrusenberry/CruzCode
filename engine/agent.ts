@@ -702,8 +702,18 @@ export class Agent {
         [],
         { signal, noTools: true, maxTokens: 3000 },
       );
+      // a thinking model can spend the whole budget reasoning, and a cut-off reply can be nearly empty: never swap the
+      // history for a summary that says nothing. Fall back to the reasoning's end if that's all there is.
+      let summary = (r.content ?? '').trim();
+      if (summary.length < 20 && (r.reasoning ?? '').trim().length >= 200) summary = String(r.reasoning).trim().slice(-6000);
+      if (summary.length < 20) {
+        const note = 'ℹ Couldn\'t condense the conversation this time (the summary came back empty), so it was kept as it is.';
+        if (guiMode()) emit({ type: 'log', text: note });
+        else if (!this.o.quiet) println(color.gray(note));
+        return false;
+      }
       this.messages = [
-        { role: 'user', content: `[Conversation summary: earlier messages were condensed to save context]\n\n${r.content}` },
+        { role: 'user', content: `[Conversation summary: earlier messages were condensed to save context]\n\n${summary}` },
         { role: 'assistant', content: 'Understood. I have the context from the summary and will continue from there.' },
         ...(tail.length ? tail : [{ role: 'user' as const, content: 'Continue the task from where you left off.' }]),
       ];

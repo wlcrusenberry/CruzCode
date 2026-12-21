@@ -248,9 +248,15 @@ export function installSkillFolder(src: string): SkillEntry {
   if (countFiles(src) > MAX_FILES) throw new Error(`The folder has more than ${MAX_FILES} files.`);
   const s = parseSkill(fs.readFileSync(path.join(src, 'SKILL.md'), 'utf8'), path.basename(src));
   const prev = existingNamed(s.name);
-  if (prev) fs.rmSync(prev.dir, { recursive: true, force: true });
   const dir = prev?.dir ?? freeDir(s.name);
-  fs.cpSync(src, dir, { recursive: true, filter: (f) => !/(^|[\\/])(\.git|node_modules|\.DS_Store)$/.test(f) });
+  // reinstalling a skill from its own folder changes nothing (removing the old copy first would delete it)
+  if (prev && path.resolve(prev.dir) === path.resolve(src)) return listSkills(null).find((x) => x.dir === dir)!;
+  // copy beside it first, then swap, so a failed copy never loses the skill you had
+  const part = dir + '.part';
+  fs.rmSync(part, { recursive: true, force: true });
+  fs.cpSync(src, part, { recursive: true, filter: (f) => !/(^|[\\/])(\.git|node_modules|\.DS_Store)$/.test(f) });
+  if (prev) fs.rmSync(prev.dir, { recursive: true, force: true });
+  fs.renameSync(part, dir);
   return listSkills(null).find((x) => x.dir === dir)!;
 }
 

@@ -3,6 +3,7 @@
 // in ~/.cruz/config.json and only ever sent to github.com: to the GitHub API, and to git through a credential
 // helper that reads it from the environment, so it never appears in a URL, a command line or .git/config.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { widenPath, hasTool } from './installer.ts';
@@ -30,6 +31,8 @@ export function git(cwd: string, args: string[], o: { token?: string; input?: st
       // a helper only for github.com; the token comes from the environment, not argv
       pre.push('-c', 'credential.https://github.com.helper=', '-c', `credential.https://github.com.helper=!f() { test "$1" = get || exit 0; echo username=x-access-token; echo "password=$CRUZ_GH_TOKEN"; }; f`);
       env.CRUZ_GH_TOKEN = o.token;
+      // no hooks while the token is in the environment: a repository's own hook could read it
+      pre.push('-c', `core.hooksPath=${path.join(os.tmpdir(), 'cruz-vibe-no-hooks')}`);
     }
     const child = spawn('git', [...pre, ...args], { cwd, env });
     let out = '';
@@ -150,6 +153,13 @@ export async function log(root: string, n = 50) {
     });
 }
 
+/** A remote's name, never something git would read as an option (like --upload-pack=…). */
+const safeRemote = (name: unknown, fallback = 'origin'): string => {
+  const n = String(name ?? '').trim() || fallback;
+  if (!/^\w[\w.-]*$/.test(n)) throw new Error('Not a valid remote name');
+  return n;
+};
+
 const safeRef = (name: string) => {
   const n = String(name ?? '').trim();
   if (!n || n.startsWith('-') || /[\s~^:?*\[\\]|\.\.|@\{|\/\/|\.lock$|\/$/.test(n)) throw new Error(`Not a valid branch name: ${n || '(empty)'}`);
@@ -224,7 +234,7 @@ export async function action(root: string, a: string, b: any, token?: string): P
     case 'branches':
       return { branches: await branches(root) };
     case 'log':
-      return { log: await log(root, Number(b.n) || 50) };
+      return { log: await log(root, Math.min(500, Math.max(1, Math.floor(Number(b.n)) || 50))) };
     case 'diff':
       return { diff: await diff(root, String(b.path), !!b.staged) };
     case 'checkout': {
@@ -263,16 +273,16 @@ export async function action(root: string, a: string, b: any, token?: string): P
       return { ok: true };
     case 'pull': {
       const st = await status(root);
-      const args = st.upstream ? ['pull', b.rebase ? '--rebase' : '--no-rebase'] : ['pull', b.rebase ? '--rebase' : '--no-rebase', b.remote || 'origin', st.branch ?? 'main'];
-      const r = await git(root, [...(await identity(root, b)), ...args], { token: await remoteToken(b.remote), timeoutMs: 180_000 });
+      const args = st.upstream ? ['pull', b.rebase ? '--rebase' : '--no-rebase'] : ['pull', b.rebase ? '--rebase' : '--no-rebase', '--', safeRemote(b.remote), safeRef(st.branch ?? 'main')];
+      const r = await git(root, [...(await identity(root, b)), ...args], { token: await remoteToken(b.remote ? safeRemote(b.remote) : undefined), timeoutMs: 180_000 });
       if (!r.ok) throw new Error((r.err || r.out).trim());
       return { ok: true, out: (r.out + r.err).trim() };
     }
     case 'push': {
       const st = await status(root);
       if (!st.branch) throw new Error('Not on a branch (detached HEAD): create or switch to a branch first.');
-      const remote = b.remote || st.upstream?.split('/')[0] || 'origin';
-      const args = ['push', ...(b.force ? ['--force-with-lease'] : []), ...(st.upstream ? [] : ['-u', remote, st.branch])];
+      const remote = safeRemote(b.remote || st.upstream?.split('/')[0]);
+      const args = ['push', ...(b.force ? ['--force-with-lease'] : []), ...(st.upstream ? [] : ['-u', '--', remote, st.branch])];
       const r = await git(root, args, { token: await remoteToken(remote), timeoutMs: 300_000 });
       if (!r.ok) {
         const e = (r.err || r.out).trim();
@@ -283,8 +293,7 @@ export async function action(root: string, a: string, b: any, token?: string): P
       return { ok: true, out: (r.out + r.err).trim() };
     }
     case 'remote-add': {
-      const name = String(b.name || 'origin').trim();
-      if (!/^[\w.-]+$/.test(name)) throw new Error('Not a valid remote name');
+      const name = safeRemote(b.name);
       const url = String(b.url ?? '').trim();
       if (!/^(https?:\/\/|git@|ssh:\/\/)/.test(url)) throw new Error('Use an https:// or git@ address');
       const has = (await git(root, ['remote'])).out.split('\n').includes(name);
@@ -292,7 +301,7 @@ export async function action(root: string, a: string, b: any, token?: string): P
       return { ok: true };
     }
     case 'remote-remove':
-      await must(root, ['remote', 'remove', String(b.name)]);
+      await must(root, ['remote', 'remove', safeRemote(b.name, '')]);
       return { ok: true };
     case 'stash':
       await must(root, [...(await identity(root, b)), 'stash', 'push', '-u', ...(b.message ? ['-m', String(b.message)] : [])]);
@@ -310,7 +319,7 @@ export async function clone(url: string, dest: string, token?: string): Promise<
   if (!/^(https?:\/\/|git@|ssh:\/\/)/.test(u)) throw new Error('Use an https:// or git@ address');
   if (fs.existsSync(dest) && fs.readdirSync(dest).length) throw new Error(`${dest} already exists and is not empty`);
   fs.mkdirSync(path.dirname(dest), { recursive: true });
-  await must(path.dirname(dest), ['clone', u, dest], { token: isGitHub(u) ? token : undefined, timeoutMs: 600_000 });
+  await must(path.dirname(dest), ['clone', '--', u, dest], { token: isGitHub(u) ? token : undefined, timeoutMs: 600_000 });
   return dest;
 }
 
@@ -431,7 +440,7 @@ export async function githubDeleteRepo(token: string, fullName: string, confirm:
     const dest = path.join(backupDir, `${fullName.replace('/', '__')}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.git`);
     fs.mkdirSync(backupDir, { recursive: true });
     try {
-      await must(backupDir, ['clone', '--mirror', r.clone_url, dest], { token, timeoutMs: 900_000 });
+      await must(backupDir, ['clone', '--mirror', '--', r.clone_url, dest], { token, timeoutMs: 900_000 });
     } catch (e: any) {
       if (!/empty repository/i.test(e.message ?? '')) throw new Error(`Couldn't back up ${fullName}, so it was not deleted: ${e.message}`);
     }

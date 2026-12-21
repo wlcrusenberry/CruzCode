@@ -114,7 +114,7 @@ export function ChatView() {
             <ArrowDown size={15} />
           </button>
         )}
-        <Composer conv={conv} editing={editing} onCancelEdit={() => setEditing(null)} onEditLast={editLast} />
+        <Composer key={conv?.id ?? 'new'} conv={conv} editing={editing && conv?.nodes[editing.id] ? editing : null} onCancelEdit={() => setEditing(null)} onEditLast={editLast} />
         <div className="mt-1.5 text-center text-[11px] text-muted">Cruz-Vibe runs on your own model. It can make mistakes; check important work.</div>
       </div>
     </div>

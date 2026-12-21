@@ -41,6 +41,8 @@ export function vaultSet(name: string, secret: string): boolean {
   if (kind === 'file') return false;
   try {
     if (kind === 'keychain') {
+      // `security -i` reads one command per line: a line break in a name or secret would start a second command
+      if (/[\x00-\x1f\x7f]/.test(name + secret)) return false;
       const r = spawnSync('/usr/bin/security', ['-i'], { input: `add-generic-password -U -s ${sq(SERVICE())} -a ${sq(name)} -l ${sq(`Cruz-Vibe: ${name}`)} -w ${sq(secret)}\n`, encoding: 'utf8', timeout: 20000 });
       if (r.status !== 0 || /error|fail/i.test(r.stderr ?? '')) return false;
     } else {

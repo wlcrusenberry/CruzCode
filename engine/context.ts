@@ -15,7 +15,8 @@ export function memoryFiles(cwd: string): { file: string; text: string }[] {
   const add = (f: string) => {
     try {
       const text = fs.readFileSync(f, 'utf8').trim();
-      if (text) found.push({ file: f, text: expandImports(text, path.dirname(f), 0) });
+      // your own ~/.cruz-vibe/CRUZ.md may import from anywhere; a project's files only from inside their own folder
+      if (text) found.push({ file: f, text: expandImports(text, path.dirname(f), 0, f.startsWith(HOME + path.sep) ? null : realDir(path.dirname(f))) });
     } catch {}
   };
   add(path.join(HOME, 'CRUZ.md'));
@@ -33,12 +34,24 @@ export function memoryFiles(cwd: string): { file: string; text: string }[] {
 }
 
 // "@path/to/file" lines pull another file in, like Claude Code's memory imports
-function expandImports(text: string, dir: string, depth: number): string {
+function realDir(d: string): string {
+  try {
+    return fs.realpathSync(d);
+  } catch {
+    return d;
+  }
+}
+
+function expandImports(text: string, dir: string, depth: number, root: string | null): string {
   if (depth > 3) return text;
   return text.replace(/^@([^\s]+)\s*$/gm, (m, p) => {
     const f = path.resolve(dir, p.replace(/^~(?=\/)/, os.homedir()));
     try {
-      return expandImports(fs.readFileSync(f, 'utf8'), path.dirname(f), depth + 1);
+      if (root) {
+        const rel = path.relative(root, fs.realpathSync(f));
+        if (rel.startsWith('..') || path.isAbsolute(rel)) return m;
+      }
+      return expandImports(fs.readFileSync(f, 'utf8'), path.dirname(f), depth + 1, root);
     } catch {
       return m;
     }

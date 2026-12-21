@@ -170,8 +170,12 @@ function runCommand(cmd: string) {
 function onKey(e: KeyboardEvent) {
   const st = useStore.getState();
   const mod = e.metaKey || e.ctrlKey;
-  if (e.key === 'Escape' && st.live && !st.modal) {
-    void stopConversation();
+  if (e.key === 'Escape') {
+    // Escape stops the reply only when nothing else used it: a menu or dialog closing, or a text field (the message
+    // box stops the reply itself; a rename box or search field just cancels)
+    const t = e.target as HTMLElement | null;
+    const inField = !!t?.closest?.('input, textarea, select, [contenteditable="true"], [role="dialog"], [role="menu"]');
+    if (st.live && !st.modal && !e.defaultPrevented && !inField) void stopConversation();
     return;
   }
   if (!mod) return;

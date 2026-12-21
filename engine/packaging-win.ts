@@ -86,7 +86,20 @@ export function windowsBuildScript(root: string, d: Detection, name: string, bun
       lines.push(...zipStage([`Run cargo build --release`, `Copy-Item target\\release\\*.exe $Stage`]));
       break;
     case 'node-cli':
-      lines.push(`Run npm install`, `Run npm pack --pack-destination dist`, `# install it with:  npm install -g dist\\<file>.tgz`, `Get-ChildItem dist\\*.tgz | Format-Table Name, Length`);
+      // npm pack reuses one name per version, so pack into a scratch folder and give the file a build number
+      lines.push(
+        `Run npm install`,
+        `$Pack = Join-Path ([IO.Path]::GetTempPath()) "cruz-pack-$Build"`,
+        `New-Item -ItemType Directory -Force -Path $Pack, dist | Out-Null`,
+        `Run npm pack --pack-destination "$Pack"`,
+        `$Tgz = Get-ChildItem "$Pack\\*.tgz" | Select-Object -First 1`,
+        `$Dest = "dist\\$($Tgz.BaseName)-build$Build.tgz"`,
+        `if (Test-Path -LiteralPath $Dest) { throw "$Dest already exists; not overwriting it." }`,
+        `Move-Item -LiteralPath $Tgz.FullName -Destination $Dest`,
+        `Remove-Item -Recurse -Force $Pack`,
+        `# install it with:  npm install -g $Dest`,
+        `Get-ChildItem dist\\*.tgz | Format-Table Name, Length`,
+      );
       break;
     default:
       lines.push(
@@ -100,7 +113,7 @@ export function windowsBuildScript(root: string, d: Detection, name: string, bun
 export function scaffoldWindows(root: string, o: { name?: string; bundleId?: string; version?: string } = {}): { files: string[]; command: string; detection: Detection } {
   const d = detect(root, 'windows');
   if (!d.supported) throw new Error(`${d.label}: ${d.route}.`);
-  const name = (o.name || d.name).replace(/["'`$\\]/g, '').trim() || 'App';
+  const name = (o.name || d.name).replace(/[\x00-\x1f\x7f]+/g, ' ').replace(/["'`$\\]/g, '').trim() || 'App';
   const bundleId = (o.bundleId || d.bundleId).replace(/[^\w.-]/g, '');
   const version = (o.version || d.version).replace(/[^\w.-]/g, '');
   const tpl = path.join(skillsDir(), 'package-windows', 'templates');

@@ -1,2 +1,15 @@
-# Auto detect text files and perform LF normalization
-* text=auto
+# Text files are stored with LF line endings and checked out with LF everywhere, Windows included,
+# so scripts, snapshots and tests see the same bytes on every system.
+* text=auto eol=lf
+*.png binary
+*.icns binary
+*.ico binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.gif binary
+*.dmg binary
+*.exe binary
+*.zip binary
+*.woff binary
+*.woff2 binary

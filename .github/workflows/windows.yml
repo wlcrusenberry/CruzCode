@@ -37,8 +37,9 @@ jobs:
       - name: Interface tests
         run: npm run test:ui
 
-      - name: Build the interface and icons
-        run: npx vite build && node scripts/icons.mjs
+      # the icons are committed (drawing them needs macOS's sips and iconutil)
+      - name: Build the interface
+        run: npx vite build
 
       - name: Build the Windows engine
         run: node scripts/build-engine.mjs --target x86_64-pc-windows-msvc --node-exe "$(command -v node).exe" || node scripts/build-engine.mjs --target x86_64-pc-windows-msvc --node-exe "$(command -v node)"

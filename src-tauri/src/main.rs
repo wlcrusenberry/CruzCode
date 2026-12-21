@@ -206,9 +206,37 @@ fn start_engine(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// The same scheme, host and port as the engine's page, with no user name or password in the address.
+fn same_origin(u: &tauri::Url, engine: &tauri::Url) -> bool {
+    u.scheme() == engine.scheme()
+        && u.host_str() == engine.host_str()
+        && u.port_or_known_default() == engine.port_or_known_default()
+        && u.username().is_empty()
+        && u.password().is_none()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_origin;
+    #[test]
+    fn only_the_engines_own_pages() {
+        let engine: tauri::Url = "http://127.0.0.1:47317/?token=abc".parse().unwrap();
+        let ok = |s: &str| s.parse::<tauri::Url>().map(|u| same_origin(&u, &engine)).unwrap_or(false);
+        assert!(ok("http://127.0.0.1:47317/"));
+        assert!(ok("http://127.0.0.1:47317/p/t/c/index.html"));
+        assert!(!ok("http://127.0.0.1:47317@evil.example/"));
+        assert!(!ok("http://127.0.0.1:473170/"));
+        assert!(!ok("http://127.0.0.1:47318/"));
+        assert!(!ok("https://127.0.0.1:47317/"));
+        assert!(!ok("http://localhost:47317/"));
+        assert!(!ok("http://user@127.0.0.1:47317/"));
+        assert!(!ok("data:text/html,hi"));
+    }
+}
+
 fn open_window(app: &AppHandle, url: &str) {
-    let Ok(parsed) = url.parse() else { return };
-    let origin = url.split("/?").next().unwrap_or(url).to_string();
+    let Ok(parsed) = url.parse::<tauri::Url>() else { return };
+    let engine = parsed.clone();
     let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(parsed));
     #[cfg(target_os = "macos")]
     let builder = builder.title_bar_style(tauri::TitleBarStyle::Visible);
@@ -221,8 +249,9 @@ fn open_window(app: &AppHandle, url: &str) {
         .disable_drag_drop_handler() // let the page take dropped files
         .on_navigation(move |u| {
             // stay on the engine's page; anything else opens in the default browser
+            // compared as parsed parts, so an address like http://127.0.0.1:47317@elsewhere/ can't pass for the engine's
             let s = u.as_str();
-            if s.starts_with(&origin) || s.starts_with("about:") || s.starts_with("blob:") || s.starts_with("data:") {
+            if same_origin(u, &engine) || s.starts_with("about:blank") || u.scheme() == "blob" {
                 return true;
             }
             if s.starts_with("http://") || s.starts_with("https://") || s.starts_with("mailto:") {

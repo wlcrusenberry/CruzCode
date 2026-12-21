@@ -9,6 +9,12 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = path.join(ROOT, 'src-tauri', 'icons');
+
+// drawing the icon sizes needs macOS's sips and iconutil; elsewhere (Windows CI) the committed icons are used
+if (process.platform !== 'darwin') {
+  console.log('icons: skipped (needs macOS); using the icons already in src-tauri/icons');
+  process.exit(0);
+}
 const run = (c, a) => {
   const r = spawnSync(c, a, { encoding: 'utf8' });
   if (r.status !== 0) throw new Error(`${c} ${a.join(' ')}: ${r.stderr}`);

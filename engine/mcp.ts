@@ -186,7 +186,7 @@ export class McpClient {
           else parts.push(JSON.stringify(c));
         }
         if (!parts.length && r?.structuredContent) parts.push(JSON.stringify(r.structuredContent, null, 2));
-        return { text: parts.join('\n') || '(no content)', images: images.length && ctx.provider.profile.vision ? images : undefined, isError: !!r?.isError };
+        return { text: parts.join('\n') || '(no content)', images: images.length && ctx.provider.supportsVision ? images : undefined, isError: !!r?.isError };
       },
     };
   }

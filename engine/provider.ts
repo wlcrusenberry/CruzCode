@@ -484,6 +484,7 @@ export class Provider {
       const dec = new TextDecoder();
       let buf = '';
       let done = false;
+      try {
       while (!done) {
         let timer: NodeJS.Timeout | undefined;
         const chunk = await Promise.race([
@@ -526,7 +527,10 @@ export class Provider {
           }
         }
       }
-      reader.cancel().catch(() => {}); // also ends the request, so the server stops generating
+      } finally {
+        // on a normal end, a loop, a timeout or an error alike: also ends the request, so the server stops generating
+        reader.cancel().catch(() => {});
+      }
     }
     filter.flush();
 
@@ -546,17 +550,29 @@ export class Provider {
     }
     if (!toolCalls.length && tools.length) {
       const names = new Set(tools.map((t) => t.name));
-      const parsed = parseTextToolCalls(filter.raw, names, this.toolMode === 'prompt');
+      // after a loop, parse the text with the repeats cut, or each repeated call would run again
+      const parsed = parseTextToolCalls(looped ? dropRepeats(filter.raw) : filter.raw, names, this.toolMode === 'prompt');
       if (parsed.calls.length) {
         toolCalls = parsed.calls;
-        content = parsed.text;
+        content = looped ? dropRepeats(parsed.text) : parsed.text;
       }
     }
-    return { content: content.trim(), reasoning, toolCalls, usage, finishReason };
+    return { content: content.trim(), reasoning, toolCalls: uniqueCalls(toolCalls), usage, finishReason };
   }
 }
 
 // ---------- helpers ----------
+
+/** The same call (name and arguments) twice in one reply runs once. */
+export function uniqueCalls(calls: ToolCall[]): ToolCall[] {
+  const seen = new Set<string>();
+  return calls.filter((c) => {
+    const k = c.function.name + '\0' + c.function.arguments;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
 
 /** Chat-template control tokens a model can leak as text when its template is incomplete, e.g. Gemma's `<|channel>thought`. */
 const CONTROL_TOKENS = /<\|(?:channel|message|start|end|im_start|im_end|eot_id|start_header_id|end_header_id)\|?>(?:thought|analysis|final)?/g;

@@ -29,6 +29,10 @@ The weak points fall into five groups:
 4. **Windows was never run.** CI fails at the icons step next. The app quits silently if the engine crashes, and there's no window while it starts.
 5. **Structure.** `server.ts` is one 2,100-line function, and `Settings.tsx` is 958 lines. Many interface actions fail silently.
 
+> **Done (2026-12-21):** S2, S3, S4 (paths, preview sandbox), S6, S7, S8, S10, S12 (Keychain line breaks), S13, S15,
+> D1, D5, D6, D7, B1, B2, B3, B5, U1, U2, U3, W1, W8. Each has a test in `test/hardening.test.ts`,
+> `app/test/drafts-escape.test.tsx` or the Rust tests in `main.rs`.
+
 The fixes are listed below, most important first. Each one names the file and line, what goes wrong, and what to do.
 Effort: **S** = under an hour, **M** = a few hours, **L** = a day or more.
 

@@ -1,6 +1,6 @@
 # electron-builder settings: `npx electron-builder --mac dmg zip` (macOS) or `npx electron-builder --win nsis zip` (Windows)
 appId: __BUNDLE_ID__
-productName: __APP_NAME__
+productName: "__APP_NAME__"
 directories:
   output: dist-desktop
 files:
@@ -16,7 +16,7 @@ mac:
     - target: zip
   # icon: packaging/icon.icns
 dmg:
-  title: __APP_NAME__ ${version}
+  title: "__APP_NAME__ ${version}"
 win:
   target:
     - target: nsis

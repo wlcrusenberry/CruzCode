@@ -23,6 +23,7 @@ type Entry = [size: number, mtimeMs: number];
 type Manifest = { root: string; files: Record<string, Entry>; active: boolean; at: number; skipped: number };
 
 const inFlight = new Map<string, number>(); // turns running in a folder right now (two chats can share one)
+const ready = new Map<string, Promise<boolean>>(); // the first turn's snapshot: later turns wait on it (true = watching)
 const guardRoot = () => path.join(dataDir(), 'guard');
 const idOf = (root: string) => crypto.createHash('sha1').update(path.resolve(root)).digest('hex').slice(0, 16);
 const mirrorOf = (root: string) => path.join(guardRoot(), idOf(root));
@@ -83,11 +84,38 @@ export const needsFirstCopy = (root: string) => !readManifest(root);
  */
 export async function beforeTurn(root: string): Promise<{ watching: boolean; recovered?: TrashItem; skipped: number }> {
   root = path.resolve(root);
+  // take the slot before the first await, so two chats starting together in one folder can't both think they're first
   const busy = inFlight.get(root) ?? 0;
+  inFlight.set(root, busy + 1);
   if (busy) {
-    inFlight.set(root, busy + 1); // another chat's turn already took the snapshot this one starts from
-    return { watching: true, skipped: 0 };
+    // another chat's turn is taking (or took) the snapshot this one starts from: wait for it
+    const first = await ready.get(root)?.catch(() => false);
+    if (first === false) release(root);
+    return { watching: first !== false, skipped: 0 };
   }
+  const p = snapshot(root);
+  ready.set(root, p.then((r) => r.watching));
+  try {
+    const r = await p;
+    if (!r.watching) release(root); // not watched, so afterTurn won't be called for it
+    return r;
+  } catch (e) {
+    release(root);
+    throw e;
+  }
+}
+
+/** Gives back a turn's slot when nothing will settle it. */
+function release(root: string) {
+  const n = (inFlight.get(root) ?? 1) - 1;
+  if (n > 0) inFlight.set(root, n);
+  else {
+    inFlight.delete(root);
+    ready.delete(root);
+  }
+}
+
+async function snapshot(root: string): Promise<{ watching: boolean; recovered?: TrashItem; skipped: number }> {
   let prev = readManifest(root);
   let recovered: TrashItem | undefined;
   if (prev?.active) {
@@ -116,7 +144,6 @@ export async function beforeTurn(root: string): Promise<{ watching: boolean; rec
   // drop copies of files that are gone since last time (deleted by you, outside a turn)
   for (const rel of Object.keys(old)) if (!keep[rel]) await fsp.rm(copyOf(root, rel), { force: true }).catch(() => {});
   writeManifest(root, { root, files: keep, active: true, at: Date.now(), skipped });
-  inFlight.set(root, 1);
   return { watching: true, recovered, skipped };
 }
 
@@ -129,6 +156,7 @@ export async function afterTurn(root: string, label = 'the AI'): Promise<TrashIt
     return undefined;
   }
   inFlight.delete(root);
+  ready.delete(root);
   const m = readManifest(root);
   if (!m?.active) return undefined;
   return settle(root, m, label);
@@ -216,4 +244,5 @@ export function sweepGuards(now = Date.now()) {
 /** What an app restart does to turns in flight (for tests of the interrupted-turn recovery). */
 export function forgetTurnsInFlight() {
   inFlight.clear();
+  ready.clear();
 }
