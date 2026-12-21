@@ -198,6 +198,13 @@ export function handleEvent(e: any) {
     case 'checkpoints':
       useStore.setState({ checkpointsTick: st.checkpointsTick + 1 });
       break;
+    case 'model_check': {
+      // the model check finished: say what it found (the badges update from the state)
+      const name = String(e.key ?? '').split('/').slice(1).join('/').replace(/:latest$/, '');
+      if (e.error) st.toast(`Couldn't check ${name}: ${e.error}`, 'err');
+      else if (e.result) st.toast(`${name}: ${{ code: 'good for Code mode', limited: 'limited in Code mode (fine for chat)', chat: 'best for chat; Code mode needs a model that uses tools' }[e.result.verdict as 'code']}`, e.result.verdict === 'code' ? 'ok' : 'info');
+      break;
+    }
     case 'ai_deleted': {
       // Code mode: the AI deleted files this turn; they're held in Recently Deleted for 7 days
       const what = e.count === 1 ? `deleted ${e.label}` : `deleted ${e.count} files`;

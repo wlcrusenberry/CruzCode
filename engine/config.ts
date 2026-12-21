@@ -150,6 +150,8 @@ export type Config = {
   updateFeed?: string;
   /** Look for new versions by itself (shortly after start, then every 6 hours). Default on. */
   autoUpdate?: boolean;
+  /** Model check results, by "profile/model" (see modelcheck.ts). */
+  modelChecks?: Record<string, { verdict: 'code' | 'limited' | 'chat'; passed: number; steps: { name: string; ok: boolean; detail: string }[]; ms: number; at: number }>;
   /** How long project checkpoints are kept, in days (default 30; 0 = forever). */
   checkpointDays?: number;
   /** Which wording of the Auto-approve notice (AUTO_APPROVE_NOTICE) the user last agreed to. */

@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 // a test that waits forever (say, for an approval nobody gives) fails after 3 minutes instead of stalling every check
 const r = spawnSync(process.execPath, ['--test', '--test-timeout=180000', ...(process.argv.slice(2).length ? process.argv.slice(2) : ['test/'])], {
   stdio: 'inherit',
-  env: { ...process.env, CRUZ_VAULT: 'file' },
+  // no automatic model checks: they'd send extra requests to the tests' scripted model servers (modelcheck tests run them)
+  env: { ...process.env, CRUZ_VAULT: 'file', CRUZ_NO_AUTO_MODEL_CHECK: '1' },
 });
 process.exit(r.status ?? 1);

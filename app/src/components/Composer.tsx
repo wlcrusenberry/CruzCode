@@ -1,6 +1,7 @@
 // The message box: grows with the text, takes files and images (button, drag and drop, paste), and holds the
 // model picker, Chat/Code switch, web search toggle, and send/stop.
 import { useEffect, useRef, useState } from 'react';
+import { CheckBadge } from './ModelCheck';
 import clsx from 'clsx';
 import { ArrowUp, Square, Paperclip, X, FileText, Globe, Code2, MessageSquare, Folder, ChevronDown, Check, Settings2, Eye, Wrench, Brain, Loader2, Sparkles, AlertTriangle } from 'lucide-react';
 import { api, fileToBase64, attachmentUrl } from '../api';
@@ -358,7 +359,12 @@ export function ModelPicker({ conv, up = true }: { conv: Conversation | null; up
                       onClick={() => pick(p.name, m.id)}
                       title={m.id.replace(/:latest$/, '')}
                       sub={[m.params, m.quant, m.contextWindow ? `${fmtCtx(m.contextWindow)} context` : '', m.size ? fmtBytes(m.size) : '', m.loaded ? 'loaded' : ''].filter(Boolean).join(' · ')}
-                      badges={<ModelBadges m={m} />}
+                      badges={
+                        <>
+                          <ModelBadges m={m} />
+                          <CheckBadge k={`${p.name}/${m.id}`} />
+                        </>
+                      }
                     />
                   ))}
                 </div>

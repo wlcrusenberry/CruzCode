@@ -144,3 +144,15 @@ test('Auto never picks a model that cannot chat (image, video, speech)', async (
   const skip = new Set(['Ollama/brutal-ai/qwen3.8-27b-abliterated:q4km']);
   assert.equal(route(cands, classify({ text: 'Hello', mode: 'chat', hasImages: false, attachedChars: 0 }), { skip })!.model, 'huihui_ai/gemma-4-abliterated:12b');
 });
+
+test('Code mode avoids models that failed the model check and prefers ones that passed', () => {
+  const task = classify({ text: 'refactor this', mode: 'project', hasImages: false, attachedChars: 0 });
+  const first = route(MODELS, task)!;
+  const other = first.model === 'qwen3:32b' ? 'qwen2.5-coder:14b' : 'qwen3:32b';
+  const r = route(MODELS, task, { checks: { [`ollama/${first.model}`]: { verdict: 'chat' }, [`ollama/${other}`]: { verdict: 'code' } } })!;
+  assert.equal(r.model, other);
+  assert.match(r.reason, /passed the Code mode check/);
+  // a chat that needs no tools ignores the check
+  const chatTask = classify({ text: 'prove the theorem step by step', mode: 'chat', hasImages: false, attachedChars: 0 });
+  assert.equal(route(MODELS, chatTask, { checks: { 'ollama/qwen3:32b': { verdict: 'chat' } } })!.model, 'qwen3:32b');
+});

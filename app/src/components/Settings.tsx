@@ -1,6 +1,7 @@
 // Settings: Connections (Ollama, Tiiny, any OpenAI-compatible server: connect, see every model, pick one),
 // Instructions, Appearance, Coding, Data, Shortcuts, About.
 import { exportDiagnostics } from '../lib/diagnostics';
+import { CheckLine } from './ModelCheck';
 import { checkForUpdates } from '../lib/updates';
 import { useEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
@@ -206,7 +207,10 @@ function Connections() {
                   <div className="truncate text-[12px] text-muted">
                     {p.cloud ? "Cloud service · its provider's rules apply" : `${p.type === 'ollama' ? 'Ollama' : p.type === 'tiiny' ? 'Tiiny Pocket' : 'OpenAI-compatible'} · ${p.url}`} · {c?.ok ? `${c.models.length} models` : c?.checking ? 'connecting…' : c?.error || 'not connected'}
                   </div>
-                  <div className="truncate text-[12px] text-fg-2">Model: {p.model || 'auto'}</div>
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-2 text-[12px] text-fg-2">
+                    <span className="truncate">Model: {p.model || 'auto'}</span>
+                    {!p.cloud && c?.ok && p.model && p.model !== 'auto' && <CheckLine profile={p.name} model={p.model} />}
+                  </div>
                 </div>
                 <Button size="sm" variant="ghost" title="Reconnect" onClick={() => api('/api/refresh', { profile: p.name })}>
                   <RefreshCw size={13} />

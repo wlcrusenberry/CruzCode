@@ -100,7 +100,7 @@ export function learnedBonus(st?: { ok: number; fail: number }): number {
 }
 
 /** The best model for this task; null if no server is connected. Your preference wins; then score + experience. */
-export function route(cands: Candidate[], task: Task, opts: { stats?: RouteStats; prefs?: RoutePrefs; skip?: Set<string> } = {}): Route | null {
+export function route(cands: Candidate[], task: Task, opts: { stats?: RouteStats; prefs?: RoutePrefs; skip?: Set<string>; checks?: Record<string, { verdict: string }> } = {}): Route | null {
   // only models that can hold a conversation: never an image, video, speech or embedding model
   const usable = cands.filter((c) => !isEmbedding(c.model) && canChat(c.model) && !opts.skip?.has(`${c.profile}/${c.model.id}`));
   if (!usable.length) return null;
@@ -112,6 +112,11 @@ export function route(cands: Candidate[], task: Task, opts: { stats?: RouteStats
     const r = score(c, task);
     const st = opts.stats?.[statKey(task.kind, c.profile, c.model.id)];
     const bonus = learnedBonus(st);
+    // the model check: for work done through tools, avoid models that failed it and prefer ones that passed
+    const verdict = task.needsTools ? opts.checks?.[`${c.profile}/${c.model.id}`]?.verdict : undefined;
+    if (verdict === 'chat') (r.s -= 40), r.why.push('failed the Code mode check');
+    else if (verdict === 'limited') r.s -= 8;
+    else if (verdict === 'code') (r.s += 6), r.why.push('passed the Code mode check');
     if (bonus) {
       r.s += bonus;
       if (Math.abs(bonus) >= 1) r.why.push(`${bonus > 0 ? 'did well' : 'struggled'} on ${task.label} before (${st!.ok}/${st!.ok + st!.fail})`);

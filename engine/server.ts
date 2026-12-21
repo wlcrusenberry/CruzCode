@@ -57,6 +57,7 @@ import { HOLD_DAYS, listTrash, restoreFromTrash, purgeTrash, emptyTrash, putInTr
 import type { TrashItem } from './trash.ts';
 import { beforeTurn, afterTurn, needsFirstCopy, sweepGuards } from './guard.ts';
 import { saveCheckpoint, listCheckpoints, planRestore, restoreCheckpoint, DEFAULT_KEEP_DAYS } from './checkpoints.ts';
+import { checkModel } from './modelcheck.ts';
 import { routeStats, recordOutcome, resetRouteStats } from './routestats.ts';
 import { knowledgeTool, needsSearch, embedKnowledge, embeddingModel } from './knowledge.ts';
 import { CLOUD_SERVICES, cloudService } from './cloud.ts';
@@ -327,6 +328,9 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       baseUrl = p.baseUrl;
       const models = await p.listModels();
       conn.set(name, { ok: true, error: '', checking: false, models, baseUrl, checkedAt: Date.now() });
+      // a model on your own devices, picked for this connection and never checked: check it now, in the background
+      const m = prof.model && prof.model !== 'auto' ? models.find((x) => x.id === prof.model) : undefined;
+      if (m && !prof.cloud && !globalCfg().modelChecks?.[`${name}/${m.id}`] && !process.env.CRUZ_NO_AUTO_MODEL_CHECK) void startModelCheck(name, m.id);
     } catch (e: any) {
       let error: string;
       try {
@@ -337,6 +341,45 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       conn.set(name, { ok: false, error, checking: false, models: [], baseUrl, checkedAt: Date.now() });
     }
     pushState();
+  };
+
+  // ---------- the model check (modelcheck.ts): can this model work in Code mode? ----------
+  const modelChecking = new Set<string>();
+  const startModelCheck = async (profileName: string, model: string) => {
+    const key = `${profileName}/${model}`;
+    if (modelChecking.has(key)) return;
+    const prof = globalCfg().profiles[profileName];
+    if (!prof) return;
+    modelChecking.add(key);
+    broadcast({ type: 'model_check', key, running: true });
+    pushState();
+    const limit = Math.max(1, Number((globalCfg() as any).parallelPerServer) || (prof.type === 'tiiny' ? 1 : 2));
+    const ac = new AbortController();
+    let release = () => {};
+    try {
+      // waits its turn on the server like a chat does (a Tiiny Pocket answers one at a time)
+      release = await acquireSlot(prof.url ?? profileName, limit, ac.signal, () => {});
+      const p = new Provider({ ...prof, model });
+      const r = await checkModel(p, ac.signal);
+      const g = globalCfg();
+      g.modelChecks = { ...(g.modelChecks ?? {}), [key]: r };
+      saveGlobalConfig(g);
+      log('info', `model check ${key}: ${r.verdict} (${r.passed}/3, ${Math.round(r.ms / 1000)} s)`);
+      broadcast({ type: 'model_check', key, result: r });
+    } catch (e: any) {
+      let msg: string;
+      try {
+        msg = friendly(e);
+      } catch {
+        msg = String(e?.message ?? e);
+      }
+      log('warn', `model check ${key}: ${msg}`);
+      broadcast({ type: 'model_check', key, error: msg });
+    } finally {
+      release();
+      modelChecking.delete(key);
+      pushState();
+    }
   };
 
   /** Check a connection in the background; a failure there is shown in its status, never thrown. */
@@ -467,6 +510,8 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       active: firstRun() ? runInfo(firstRun()!) : null,
       running: [...runs.values()].map(runInfo),
       defaults: { permissionMode: g.permissionMode ?? 'default', webSearch: g.webSearch ?? 'duckduckgo' },
+      modelChecks: Object.fromEntries(Object.entries(g.modelChecks ?? {}).map(([k, v]) => [k, { verdict: v.verdict, passed: v.passed, at: v.at }])),
+      modelChecking: [...modelChecking],
       autoApprove: { notice: AUTO_APPROVE_NOTICE, agreed: autoApproveAgreed(), needsAgreement: autoApproveNeedsAgreement() },
     };
   };
@@ -875,7 +920,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       if (![...conn.values()].some((x) => x.ok)) await Promise.all(Object.keys(g0.profiles).map((n) => checkConnection(n)));
       const cands: Candidate[] = [];
       for (const [name, st] of conn) if (st.ok && g0.profiles[name] && !g0.profiles[name].cloud) for (const m of st.models) cands.push({ profile: name, profileType: g0.profiles[name].type, model: m });
-      routed = routeTask(cands, task, { stats: routeStats(), prefs: g0.routePrefs, skip: noChat });
+      routed = routeTask(cands, task, { stats: routeStats(), prefs: g0.routePrefs, skip: noChat, checks: g0.modelChecks });
       if (!routed)
         throw new Error(
           cands.length || !Object.values(g0.profiles).some((p) => p.cloud)
@@ -1903,6 +1948,17 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           } else return json(res, 400, { error: 'Send agree or off' });
           pushState();
           return json(res, 200, { ok: true });
+        }
+        case 'GET /api/model-check': {
+          const key = new URL(req.url ?? '', 'http://x').searchParams.get('key') ?? '';
+          return json(res, 200, { result: globalCfg().modelChecks?.[key] ?? null, running: modelChecking.has(key) });
+        }
+        case 'POST /api/model-check': {
+          const b = await readBody(req);
+          const name = String(b.profile ?? '');
+          if (!globalCfg().profiles[name] || !b.model) return json(res, 400, { error: 'Pick a connection and a model' });
+          void startModelCheck(name, String(b.model));
+          return json(res, 200, { started: true });
         }
         case 'GET /api/report-summary':
           return json(res, 200, { text: reportSummary(), version: VERSION, platform: process.platform });
