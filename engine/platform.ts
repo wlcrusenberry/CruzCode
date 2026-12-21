@@ -23,8 +23,12 @@ export function findBash(): string | null {
   return (bashCache = cands.find((c) => fs.existsSync(c)) ?? null);
 }
 
-/** How to run a shell command line: bash -c when available, else cmd.exe on Windows, else /bin/sh. */
-export function shellFor(command: string, opts: { login?: boolean } = {}): { file: string; args: string[]; kind: 'bash' | 'sh' | 'cmd' } {
+/** How to run a shell command line: bash -c when available, else cmd.exe on Windows, else /bin/sh.
+ *  native: on Windows, always cmd.exe. For commands CruzCode writes itself (checks, starting an app): Git Bash
+ *  imitates fork, so Windows loses track of what such a command started, and stopping it with taskkill /T left npm
+ *  and the app's server running (seen on a real Windows machine). Under cmd.exe every process keeps its real parent. */
+export function shellFor(command: string, opts: { login?: boolean; native?: boolean } = {}): { file: string; args: string[]; kind: 'bash' | 'sh' | 'cmd' } {
+  if (IS_WIN && opts.native) return { file: process.env.ComSpec || 'cmd.exe', args: ['/d', '/s', '/c', command], kind: 'cmd' };
   const bash = findBash();
   if (bash) return { file: bash, args: [opts.login && !IS_WIN ? '-lc' : '-c', command], kind: 'bash' };
   if (IS_WIN) return { file: process.env.ComSpec || 'cmd.exe', args: ['/d', '/s', '/c', command], kind: 'cmd' };

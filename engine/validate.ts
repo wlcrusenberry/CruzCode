@@ -14,7 +14,8 @@ export type CheckResult = { label: string; ok: boolean; output: string; ms: numb
 const has = (bin: string) => which(bin) !== null;
 const exists = (root: string, p: string) => fs.existsSync(path.join(root, p));
 // quote for the shell runCheck will use: bash/sh single quotes, or cmd.exe double quotes
-const q = (s: string) => (IS_WIN && !findBash() ? `"${s.replace(/"/g, '""')}"` : `'${s.replace(/'/g, `'\\''`)}'`);
+// checks run in cmd.exe on Windows (see shellFor's native), so quote for it there
+const q = (s: string) => (IS_WIN ? `"${s.replace(/"/g, '""')}"` : `'${s.replace(/'/g, `'\\''`)}'`);
 const python = () => (has('python3') ? 'python3' : IS_WIN && has('python') ? 'python' : null);
 const MIN = 60_000;
 
@@ -48,7 +49,7 @@ export function detectChecks(root: string, changed: string[]): Check[] {
   if (pyBin && (exists(root, 'tests') || exists(root, 'pytest.ini')) && spawnSync(pyBin, ['-c', 'import pytest'], { cwd: root, windowsHide: true }).status === 0)
     checks.push({ label: 'pytest', cmd: `${pyBin} -m pytest -q -x`, timeoutMs: 6 * MIN });
   const sh = rel.filter((f) => /\.(sh|bash|zsh)$/.test(f));
-  if (sh.length && findBash()) checks.push({ label: `shell syntax (${sh.length})`, cmd: sh.map((f) => `bash -n ${q(f)}`).join(' && '), timeoutMs: MIN });
+  if (sh.length && findBash()) checks.push({ label: `shell syntax (${sh.length})`, cmd: sh.map((f) => `${q(findBash()!)} -n ${q(f)}`).join(' && '), timeoutMs: MIN });
   const swift = rel.filter((f) => f.endsWith('.swift'));
   if (swift.length && !exists(root, 'Package.swift') && has('swiftc')) checks.push({ label: `swift syntax (${swift.length})`, cmd: `swiftc -parse ${swift.map(q).join(' ')}`, timeoutMs: 2 * MIN });
   return checks;
@@ -120,7 +121,7 @@ export function htmlProblems(html: string, dir?: string): string[] {
 export function runCheck(c: Check, root: string, signal?: AbortSignal): Promise<CheckResult> {
   const t0 = Date.now();
   return new Promise((resolve) => {
-    const sh = shellFor(c.cmd, { login: true });
+    const sh = shellFor(c.cmd, { login: true, native: true });
     let child: ReturnType<typeof spawn>;
     try {
       child = spawn(sh.file, sh.args, { cwd: root, env: { ...process.env, CI: 'true', FORCE_COLOR: '0', NO_COLOR: '1' }, detached: !IS_WIN, windowsHide: true });
@@ -229,7 +230,7 @@ export async function runApp(root: string, run: { label: string; cmd: string }, 
   const t0 = Date.now();
   const port = await freePort();
   return new Promise((resolve) => {
-    const sh = shellFor(run.cmd, { login: true });
+    const sh = shellFor(run.cmd, { login: true, native: true });
     let child: ReturnType<typeof spawn>;
     try {
       child = spawn(sh.file, sh.args, { cwd: root, env: { ...process.env, PORT: port ? String(port) : process.env.PORT, BROWSER: 'none', FORCE_COLOR: '0', NO_COLOR: '1' }, detached: !IS_WIN, windowsHide: true });
