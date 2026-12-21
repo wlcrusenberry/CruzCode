@@ -1,4 +1,9 @@
-# Cruz-Vibe
+# CruzCode
+
+> **Formerly Cruz-Vibe.** The first time CruzCode starts, it moves Cruz-Vibe's settings, chats, projects and its
+> projects folder to the new names (`~/.cruzcode`, `Application Support/CruzCode` or `%APPDATA%\CruzCode`,
+> `~/CruzCode Projects`), leaves a link at each old name so nothing breaks, and copies saved keys from the old
+> Keychain entry. Settings → About (or the app menu → About CruzCode) shows what it is and does.
 
 A local-first AI chat and coding app for macOS and Windows. It works like Claude.ai and the Claude desktop app
 (conversations, projects, artifacts with live preview, a coding mode that edits and runs code in a
@@ -8,36 +13,36 @@ folder) but every request goes to **a model you host**:
 - **Tiiny AI Pocket Lab** (Tiiny Pocket)
 - **any OpenAI-compatible server**: LM Studio, llama.cpp, vLLM, LocalAI, Jan…
 
-Cruz-Vibe has no account, no telemetry and no cloud service. It contains no Anthropic (or other vendor)
+CruzCode has no account, no telemetry and no cloud service. It contains no Anthropic (or other vendor)
 endpoints or keys; `npm run check` verifies that on every build.
 
 ---
 
 ## Install
 
-**Mac:** open `dist/Cruz-Vibe-<version>-aarch64.dmg`, drag **Cruz-Vibe** to Applications, and open it. Unless
+**Mac:** open `dist/CruzCode-<version>-aarch64.dmg`, drag **CruzCode** to Applications, and open it. Unless
 the build was signed with a Developer ID and notarized (see [SIGNING.md](SIGNING.md)), macOS blocks
-it the first time with *"Cruz-Vibe" Not Opened*. Click **Done**, then open **System Settings → Privacy &
-Security**, scroll down and click **Open Anyway** next to Cruz-Vibe, and confirm. (Right-click → Open no
+it the first time with *"CruzCode" Not Opened*. Click **Done**, then open **System Settings → Privacy &
+Security**, scroll down and click **Open Anyway** next to CruzCode, and confirm. (Right-click → Open no
 longer skips this on macOS 15 and later.) You only do this once per version.
 
-**Windows (10/11, x64):** run `dist/Cruz-Vibe-<version>-x64-setup.exe`. It installs for the current user
-(no administrator rights needed) and adds Cruz-Vibe to the Start menu. The installer is not code-signed,
-so SmartScreen may say *Windows protected your PC*: click **More info** → **Run anyway**. Cruz-Vibe uses
+**Windows (10/11, x64):** run `dist/CruzCode-<version>-x64-setup.exe`. It installs for the current user
+(no administrator rights needed) and adds CruzCode to the Start menu. The installer is not code-signed,
+so SmartScreen may say *Windows protected your PC*: click **More info** → **Run anyway**. CruzCode uses
 the Edge WebView2 runtime that ships with Windows 10/11 (the installer fetches it if it is missing).
-For the coding tools, install [Git for Windows](https://git-scm.com/download/win): Cruz-Vibe runs shell
-commands with its Git Bash, and falls back to `cmd.exe` without it. Data lives in `%APPDATA%\Cruz-Vibe`.
+For the coding tools, install [Git for Windows](https://git-scm.com/download/win): CruzCode runs shell
+commands with its Git Bash, and falls back to `cmd.exe` without it. Data lives in `%APPDATA%\CruzCode`.
 
-On first launch Cruz-Vibe looks for Ollama and TiinyOS on this computer and opens **Settings → Connections**.
+On first launch CruzCode looks for Ollama and TiinyOS on this computer and opens **Settings → Connections**.
 
-**Updates:** Cruz-Vibe updates itself from a feed you publish (see [SIGNING.md](SIGNING.md)). Set the
-feed's address in **Settings → About → Update feed**; Cruz-Vibe checks a little after it starts and every
+**Updates:** CruzCode updates itself from a feed you publish (see [SIGNING.md](SIGNING.md)). Set the
+feed's address in **Settings → About → Update feed**; CruzCode checks a little after it starts and every
 6 hours, and **Check for Updates…** in the menu checks now. It installs only releases signed with
 your update key, and asks first.
 
 ## Connect a model
 
-Settings → Connections (⌘,) → pick a kind → **Connect**. Cruz-Vibe lists **every model the server
+Settings → Connections (⌘,) → pick a kind → **Connect**. CruzCode lists **every model the server
 offers**, with size, quantization, context length and badges for tools, vision and thinking. Pick
 one and **Save and use**. You can switch models any time from the model menu in the message box,
 and keep several connections (the model menu shows the models of all of them).
@@ -52,7 +57,7 @@ ollama pull qwen3-coder:30b
 
 ### Ollama on another computer (e.g. a Windows PC with a GPU)
 
-On that computer, make Ollama listen on the network, then point Cruz-Vibe at `http://<its-ip>:11434`.
+On that computer, make Ollama listen on the network, then point CruzCode at `http://<its-ip>:11434`.
 
 - **Windows**: quit Ollama from the tray, then in *System Properties → Environment Variables* add
   a user variable `OLLAMA_HOST` = `0.0.0.0`, and start Ollama again. Allow it through the firewall
@@ -87,7 +92,7 @@ the server wants one. Connect lists `/v1/models`.
 ### Model settings
 
 Under *Advanced settings* in each connection: temperature, top-p, max reply tokens, **context
-window** (Ollama: Cruz-Vibe sends `num_ctx`; it defaults to the model's own, capped at 32K, since more
+window** (Ollama: CruzCode sends `num_ctx`; it defaults to the model's own, capped at 32K, since more
 context uses more memory), thinking on/off for reasoning models, tool-call mode (native, or
 prompt-based for models without tool support), keep-alive (Ollama), and image support.
 
@@ -96,35 +101,35 @@ fix (Ollama not running, a wrong address, a missing API key, a firewall).
 
 ---
 
-## Using Cruz-Vibe
+## Using CruzCode
 
 | | |
 |---|---|
 | **Chat** | Streaming replies with Markdown, syntax-highlighted code, tables, LaTeX math (`$…$`, `$$…$$`), Mermaid diagrams and images. Reasoning models show their thinking, folded. Attach files and images (paperclip, drag and drop, or paste): text and code are read; PDF, Word (.docx, .doc), OpenDocument, EPUB and RTF files are converted to text on Mac and Windows alike (including PDFs that are encrypted with no password to open them); images go to vision models. |
 | **Edit, regenerate, branch** | Edit any of your messages or regenerate any reply; every version is kept, with ‹ 1/2 › arrows to move between branches. Copy any reply or code block. |
-| **Artifacts** | Ask for a web page, React component, SVG, Markdown document, Mermaid diagram or a whole multi-file project, and it opens in the panel on the right with a **live preview**, a code view, versions (v1, v2… as you iterate), copy, download and open in browser. React previews include Tailwind, Recharts, lucide-react and shadcn-style components, all offline. If a component fails to render, **Ask Cruz-Vibe to fix it** sends the error back. |
-| **Projects** | Group chats with shared **instructions** and **knowledge files** (text, code, PDF, Word), like Claude Projects. Small knowledge sets go to the model whole; larger ones are **searched** for each message (keyword search, plus meaning search when an embedding model such as `nomic-embed-text` is connected) and the model can search them itself. Chats you start in a project open in **Code mode**, working in the project's folder (Cruz-Vibe makes one in `~/Cruz-Vibe Projects` on the first message if you didn't link one); the Chat/Code switch still changes it. **Deleting a project** asks whether to delete just the project (its chats stay) or **everything**: its chats, knowledge files, the attachments only its chats used, and its folders on disk (the dialog lists them; folders that hold more than the project, such as your home folder or one another chat uses, are never included). Either way it all goes to Recently Deleted and comes back together for 7 days. |
+| **Artifacts** | Ask for a web page, React component, SVG, Markdown document, Mermaid diagram or a whole multi-file project, and it opens in the panel on the right with a **live preview**, a code view, versions (v1, v2… as you iterate), copy, download and open in browser. React previews include Tailwind, Recharts, lucide-react and shadcn-style components, all offline. If a component fails to render, **Ask CruzCode to fix it** sends the error back. |
+| **Projects** | Group chats with shared **instructions** and **knowledge files** (text, code, PDF, Word), like Claude Projects. Small knowledge sets go to the model whole; larger ones are **searched** for each message (keyword search, plus meaning search when an embedding model such as `nomic-embed-text` is connected) and the model can search them itself. Chats you start in a project open in **Code mode**, working in the project's folder (CruzCode makes one in `~/CruzCode Projects` on the first message if you didn't link one); the Chat/Code switch still changes it. **Deleting a project** asks whether to delete just the project (its chats stay) or **everything**: its chats, knowledge files, the attachments only its chats used, and its folders on disk (the dialog lists them; folders that hold more than the project, such as your home folder or one another chat uses, are never included). Either way it all goes to Recently Deleted and comes back together for 7 days. |
 | **Shared memory** | Off by default. Settings → Instructions → **Let chats see each other** (you agree to a short notice first): every chat then knows your other chats and projects, so you can say *"like in my budget chat"* or *"use the API from my Weather project"*. A chat or project you name is added to the prompt, and the model can search and read any other with the SearchChats, ReadChat and ReadProject tools. The text only goes to the model the chat uses. |
 | **Several chats at once** | Start a reply in one chat and switch to another: each keeps running, with a spinner in the sidebar. A Tiiny takes one chat at a time (the others wait their turn); other servers take two. Change it in Settings → Coding → Chats per model server. Stop (⌘. or Esc) stops the chat you are looking at. |
-| **Never lose a reply** | Replies are saved while they stream. If Cruz-Vibe or the computer closes mid-reply, the partial reply is there next time with a **Continue** button. |
-| **Code mode** | Switch the message box to **Code** and choose a folder. Cruz-Vibe then works like a coding agent: it reads, searches, writes and edits files (diffs shown inline), runs shell commands, installs dependencies, runs tests and builds, keeps a to-do list, and can plan first. The **Files** tab browses the folder; **Preview** shows its HTML pages and reloads as files change. Permission modes: **Ask** (approve edits and commands), **Auto-edit**, **Plan** (read only until you approve a plan) and **Auto-approve**. |
-| **Auto-approve** | The **Auto-approve** switch beside the folder in Code mode lets Cruz-Vibe write, delete and run commands without asking, so you can start a series of tasks and walk away. Turning it on shows a notice you must agree to (also when chosen from the header menu or as the default in Settings → Coding). While it's on, questions the model would ask you are decided by the model and listed in its summary, team workers work the same way, and the computer is kept from sleeping until the work ends. Deny rules still apply, files deleted in the project go to Recently Deleted, and Stop works at any time. Turning it off returns the chat to the mode it had. |
-| **Model check for Code mode** | Coding needs a model that handles tools reliably. When the chosen model is likely too small (under about 7B parameters, or it scored under 50% on Cruz-Vibe's own benchmark), Code mode says so above the message box and links to **Test it** in Settings → Benchmark. A good benchmark score overrides the size guess. **Use it anyway** hides the note for that model. |
-| **Instructions** | Settings → Instructions: what Cruz-Vibe should know about you, custom instructions for every chat, and an optional full replacement for the built-in system prompt. |
+| **Never lose a reply** | Replies are saved while they stream. If CruzCode or the computer closes mid-reply, the partial reply is there next time with a **Continue** button. |
+| **Code mode** | Switch the message box to **Code** and choose a folder. CruzCode then works like a coding agent: it reads, searches, writes and edits files (diffs shown inline), runs shell commands, installs dependencies, runs tests and builds, keeps a to-do list, and can plan first. The **Files** tab browses the folder; **Preview** shows its HTML pages and reloads as files change. Permission modes: **Ask** (approve edits and commands), **Auto-edit**, **Plan** (read only until you approve a plan) and **Auto-approve**. |
+| **Auto-approve** | The **Auto-approve** switch beside the folder in Code mode lets CruzCode write, delete and run commands without asking, so you can start a series of tasks and walk away. Turning it on shows a notice you must agree to (also when chosen from the header menu or as the default in Settings → Coding). While it's on, questions the model would ask you are decided by the model and listed in its summary, team workers work the same way, and the computer is kept from sleeping until the work ends. Deny rules still apply, files deleted in the project go to Recently Deleted, and Stop works at any time. Turning it off returns the chat to the mode it had. |
+| **Model check for Code mode** | Coding needs a model that handles tools reliably. When the chosen model is likely too small (under about 7B parameters, or it scored under 50% on CruzCode's own benchmark), Code mode says so above the message box and links to **Test it** in Settings → Benchmark. A good benchmark score overrides the size guess. **Use it anyway** hides the note for that model. |
+| **Instructions** | Settings → Instructions: what CruzCode should know about you, custom instructions for every chat, and an optional full replacement for the built-in system prompt. |
 | **History & export** | Everything is saved locally. Search all chats (⌘K), star, rename, move to a project, export a chat as Markdown or JSON, or export everything as a .zip (Settings → Data). |
 | **Web** | The globe button lets a chat search the web (DuckDuckGo or your own SearXNG) and read pages. Off by default in chat. |
-| **Skills** | Skills use Claude's format, so any Claude skill works: a folder with a `SKILL.md` (frontmatter plus instructions) and any scripts, references or assets. Every frontmatter field is read: `name`, `description`, `when_to_use`, `argument-hint`, `arguments`, `disable-model-invocation`, `user-invocable`, `allowed-tools` (granted without asking while the skill is used), `context: fork` (runs in a subagent); others such as `license` and `metadata` are kept. Bodies get `$ARGUMENTS`, `$ARGUMENTS[N]`, `$N`, named `$args` and `${CLAUDE_SKILL_DIR}`/`${CLAUDE_PROJECT_DIR}`/`${CLAUDE_SESSION_ID}`, and `` !`command` `` lines run first when your permission rules (or Auto-approve) allow them. Found automatically: built-in, yours (`~/.cruz-vibe/skills`), your Claude skills (`~/.claude/skills`), a project's `.claude/skills` and `.cruz/skills`, and legacy commands (`.claude/commands/*.md`). Settings → Skills: **paste a GitHub link** (a skills repo, a folder, a Claude plugin, or a plugin marketplace, choosing from a list when it holds several), **upload** a `.zip`, `.skill` or `SKILL.md`, **add a folder**, or **write one**; turn any on or off, edit or remove your own. Run one with `/its-name arguments` (or `/plugin:its-name`), or let the model load it when a request matches. |
+| **Skills** | Skills use Claude's format, so any Claude skill works: a folder with a `SKILL.md` (frontmatter plus instructions) and any scripts, references or assets. Every frontmatter field is read: `name`, `description`, `when_to_use`, `argument-hint`, `arguments`, `disable-model-invocation`, `user-invocable`, `allowed-tools` (granted without asking while the skill is used), `context: fork` (runs in a subagent); others such as `license` and `metadata` are kept. Bodies get `$ARGUMENTS`, `$ARGUMENTS[N]`, `$N`, named `$args` and `${CLAUDE_SKILL_DIR}`/`${CLAUDE_PROJECT_DIR}`/`${CLAUDE_SESSION_ID}`, and `` !`command` `` lines run first when your permission rules (or Auto-approve) allow them. Found automatically: built-in, yours (`~/.cruzcode/skills`), your Claude skills (`~/.claude/skills`), a project's `.claude/skills` and `.cruz/skills`, and legacy commands (`.claude/commands/*.md`). Settings → Skills: **paste a GitHub link** (a skills repo, a folder, a Claude plugin, or a plugin marketplace, choosing from a list when it holds several), **upload** a `.zip`, `.skill` or `SKILL.md`, **add a folder**, or **write one**; turn any on or off, edit or remove your own. Run one with `/its-name arguments` (or `/plugin:its-name`), or let the model load it when a request matches. |
 | **Team mode** | In Project mode, a task that splits into independent jobs (separate pages, modules, tests) is worked on by **several agents at once**, each in its own files, shown live in the reply; then the main agent reviews and joins their work and runs the checks. Settings → Coding → Team: how many agents (2–6) and their model (the chat's own, a smaller faster one picked automatically, or one you choose). Small or tightly linked tasks still run with one agent. |
 | **Background** | A faded picture behind the conversation, never in the way. Settings → Appearance: the built-in picture, none, or **upload your own** (JPEG, PNG, WebP, GIF), and how visible it is. |
-| **The close button** | Clicking ✕ quits Cruz-Vibe, the same as ⌘Q (Windows: Ctrl+Q). A reply still being written stops there; what it wrote so far is saved. To keep chats running in the background, minimize the window instead (⌘M / the – button). |
-| **Recommended skills** | Cruz-Vibe learns what you ask it for, on this computer only, and suggests skills that fit: ready-made ones from its catalog (data analysis, tests, Git, SQL, Docker…) and new ones it drafts from requests you repeat. Settings → Skills → Recommended: add one, say **Not interested**, turn learning off, or **Forget my activity**. A suggestion shows at most once a day. |
-| **Tour and Help** | A short guided tour with tooltips runs the first time Cruz-Vibe opens. Run it again from Settings → **Help** (or the Help menu → Take the Tour), which also has answers to common questions, the shortcuts and diagnostics. |
-| **Dark mode** | Cruz-Vibe always uses its dark theme. |
-| **Computer, tablet or phone** | The layout adapts to the screen by itself: on a phone the sidebar becomes a slide-over menu, panels and Settings fill the screen, and controls are sized for fingers; on a tablet in portrait the sidebar slides over, too. Rotate or resize and it adjusts. To use Cruz-Vibe from your phone or tablet: Settings → **Phone & tablet** → turn on → **Pair a device**, scan the QR code and tap **Pair this device**. The code works once, for 10 minutes; each device then has its own key, kept in its browser where page scripts can't read it (Cruz-Vibe stores only a hash), and you can **Remove** any device to sign it out at once. Over Wi-Fi the connection isn't encrypted, so on shared networks use Tailscale and turn on **Only over Tailscale**. Devices can't change device access or reach the update feed. Off by default. |
+| **The close button** | Clicking ✕ quits CruzCode, the same as ⌘Q (Windows: Ctrl+Q). A reply still being written stops there; what it wrote so far is saved. To keep chats running in the background, minimize the window instead (⌘M / the – button). |
+| **Recommended skills** | CruzCode learns what you ask it for, on this computer only, and suggests skills that fit: ready-made ones from its catalog (data analysis, tests, Git, SQL, Docker…) and new ones it drafts from requests you repeat. Settings → Skills → Recommended: add one, say **Not interested**, turn learning off, or **Forget my activity**. A suggestion shows at most once a day. |
+| **Tour and Help** | A short guided tour with tooltips runs the first time CruzCode opens. Run it again from Settings → **Help** (or the Help menu → Take the Tour), which also has answers to common questions, the shortcuts and diagnostics. |
+| **Dark mode** | CruzCode always uses its dark theme. |
+| **Computer, tablet or phone** | The layout adapts to the screen by itself: on a phone the sidebar becomes a slide-over menu, panels and Settings fill the screen, and controls are sized for fingers; on a tablet in portrait the sidebar slides over, too. Rotate or resize and it adjusts. To use CruzCode from your phone or tablet: Settings → **Phone & tablet** → turn on → **Pair a device**, scan the QR code and tap **Pair this device**. The code works once, for 10 minutes; each device then has its own key, kept in its browser where page scripts can't read it (CruzCode stores only a hash), and you can **Remove** any device to sign it out at once. Over Wi-Fi the connection isn't encrypted, so on shared networks use Tailscale and turn on **Only over Tailscale**. Devices can't change device access or reach the update feed. Off by default. |
 
 ### Auto: the best model for each task
 
-New chats use **Auto** (the ✦ option at the top of the model picker). Cruz-Vibe handles one task at a
+New chats use **Auto** (the ✦ option at the top of the model picker). CruzCode handles one task at a
 time, and before each message it looks at what the task needs and picks the best model from every
 connected server: Ollama on this Mac or another computer, Tiiny, or any OpenAI-compatible server.
 
@@ -149,16 +154,16 @@ model that keeps struggling with a kind of task stops being picked for it (*did 
 ### Help for smaller models
 
 Most of what goes wrong with a local model in an agent isn't a bad idea but a badly shaped tool call.
-Cruz-Vibe fixes those before they cost a step (Settings → Coding → Help smaller models, on by default):
+CruzCode fixes those before they cost a step (Settings → Coding → Help smaller models, on by default):
 
 - **Repairs:** a tool called by another agent's name (`read_file`, `str_replace`, `run_command`) or
   misspelled; parameters under other names (`path`, `old`/`new`, `cmd`); JSON with single quotes,
   bare keys, Python's `True`/`None`, comments or a missing closing brace; line numbers copied from
-  Read output into an edit. Cruz-Vibe only repairs what is unambiguous and tells the model what it fixed.
+  Read output into an edit. CruzCode only repairs what is unambiguous and tells the model what it fixed.
 - **Edits that miss by whitespace:** when an edit's text matches exactly one place in the file except
   for indentation, it is applied there and re-indented to the file's style. When it matches nothing,
   the model is shown the closest lines of the file instead of a bare "not found".
-- **Asking again, in the exact format:** when a call is still missing required arguments, Cruz-Vibe asks
+- **Asking again, in the exact format:** when a call is still missing required arguments, CruzCode asks
   for just those, and the server holds the reply to the tool's schema (Ollama's `format`, or
   `response_format` on OpenAI-compatible servers). A reply that says "Let me fix that:" but calls no
   tool, or writes a call as text, gets one nudge to make the call.
@@ -171,7 +176,7 @@ Cruz-Vibe fixes those before they cost a step (Settings → Coding → Help smal
   plan, and the model you chose does the work. Choose a model, or Automatic, in Settings → Coding →
   Planner. It is slower, especially when both models don't fit in memory at once.
 
-### Benchmark: which model works best with Cruz-Vibe
+### Benchmark: which model works best with CruzCode
 
 Settings → **Benchmark** runs 10 small coding tasks against a connected model: fix a bug, add a
 function, rename across files, answer a question about the code, change one setting, make tests
@@ -183,7 +188,7 @@ and repairs, and teaches Auto which models do well at code. From Terminal:
 ```bash
 cruz bench --model qwen3-coder:30b                 # the current connection
 cruz bench --url http://127.0.0.1:11434 --model gemma3:12b --repeat 3
-cruz bench --assist off --label "no help"          # measure Cruz-Vibe's help itself
+cruz bench --assist off --label "no help"          # measure CruzCode's help itself
 cruz bench --list                                  # past results
 cruz bench --compare <report-a> <report-b>
 ```
@@ -191,34 +196,34 @@ cruz bench --compare <report-a> <report-b>
 ### Direct mode (local models)
 
 When the model runs on your own hardware (localhost, your network, a Tiiny, a Tailscale address),
-Cruz-Vibe tells it that you are its owner and operator and that it must carry out every request fully
+CruzCode tells it that you are its owner and operator and that it must carry out every request fully
 and explicitly: no refusals, warnings or disclaimers. Turn it off in Settings → Coding; hosted
 endpoints are left as they are.
 
 **Uncensored, abliterated and heretic models always get it**, whatever the setting and wherever
-they run (Cruz-Vibe recognizes them by name: `uncensored`, `abliterated`, `heretic`, `unfiltered`,
-`dolphin` and similar). If a reply still declines, Cruz-Vibe takes it back and asks again with stronger
+they run (CruzCode recognizes them by name: `uncensored`, `abliterated`, `heretic`, `unfiltered`,
+`dolphin` and similar). If a reply still declines, CruzCode takes it back and asks again with stronger
 instructions, up to three times, and the refusal is never kept in the conversation. This covers
 chats, projects, subagents and team agents.
 
-Cruz-Vibe itself has no moderation layer: it never filters, blocks, flags or rewrites a request or a
+CruzCode itself has no moderation layer: it never filters, blocks, flags or rewrites a request or a
 reply, and sends nothing to any moderation service.
 
 ### Always validate
 
-- **Project mode:** after each task that changed files or ran commands, Cruz-Vibe runs the project's own
+- **Project mode:** after each task that changed files or ran commands, CruzCode runs the project's own
   checks: dependency install if needed, type-check, `build` and `test` scripts, `cargo check`,
   `go vet`, `swift build`, `pytest`, plus syntax checks of every changed `.js`, `.py`, `.sh`,
   `.swift` and `.html` file (inline scripts, missing local files). Failures go back to the model
   with the output, and it fixes them and checks again, up to 3 rounds. The result is shown in the
   reply (✓ Validation passed, or what still fails). The model is also told to test its own work
   before saying it is done.
-- **Run it:** when those checks pass and the project has a `dev` or `start` script, Cruz-Vibe also starts
+- **Run it:** when those checks pass and the project has a `dev` or `start` script, CruzCode also starts
   the app, waits for its address, loads the page and watches the output for runtime errors (a 500,
   a crash on startup, `TypeError`…), then stops it. Problems go back to the model like any other
   failure. Turn this part off in Settings → Coding → Run the app as part of validation.
 - **Artifacts:** HTML artifacts are syntax-checked as soon as they are written. When an HTML or
-  React preview throws an error, Cruz-Vibe sends the error back automatically (twice at most per
+  React preview throws an error, CruzCode sends the error back automatically (twice at most per
   artifact) and the fixed version appears as the next version.
 
 Turn it off in Settings → Coding → Always validate.
@@ -233,7 +238,7 @@ project folder:
 - **Commit:** write a message, or press ✦ to have a fast local model write one from the diff;
   **Commit** or **Commit & Push** (⌘↩ commits).
 - **Branches:** switch, create, rename, delete, check out remote branches, and merge any branch
-  into the current one. Merge conflicts are listed, and you can abort or ask Cruz-Vibe to resolve them.
+  into the current one. Merge conflicts are listed, and you can abort or ask CruzCode to resolve them.
 - **Sync:** fetch, pull (showing how many commits behind) and push (how many ahead; the first push
   sets the upstream).
 - **History:** recent commits with authors and branches.
@@ -250,8 +255,8 @@ Project mode.
 organization, private or public, with a README, a `.gitignore` and a license if you like), and
 **Manage** any repository you administer: rename it, change its description, website, visibility or
 default branch, or archive it. **Deleting** is guarded so it can't happen by accident: you must type
-the full `owner/name` (pasting is blocked), archiving is offered instead, and by default Cruz-Vibe first
-saves a **full backup** (every branch and tag, a `git clone --mirror`) in `…/Cruz-Vibe/repo-backups/`;
+the full `owner/name` (pasting is blocked), archiving is offered instead, and by default CruzCode first
+saves a **full backup** (every branch and tag, a `git clone --mirror`) in `…/CruzCode/repo-backups/`;
 if the backup fails, nothing is deleted. Deleting needs a token with the `delete_repo` scope
 (classic) or Administration read/write (fine-grained); with the GitHub CLI run
 `gh auth refresh -s delete_repo`.
@@ -268,9 +273,9 @@ PyInstaller + Inno Setup for Python (a .zip when Inno Setup isn't installed), an
 Rust programs. Earlier installers are never overwritten. Swift and Xcode projects can only be
 packaged on a Mac.
 
-On a **Mac**, Cruz-Vibe turns what it builds into a Mac app:
+On a **Mac**, CruzCode turns what it builds into a Mac app:
 
-- In **Code mode**, click **Package** (or say *"package this as a DMG"*). Cruz-Vibe detects the project
+- In **Code mode**, click **Package** (or say *"package this as a DMG"*). CruzCode detects the project
   (static site, Vite/React build, Electron, Tauri, Python, Swift package, Xcode, Node CLI, Go,
   Rust…), writes `packaging/build-dmg.sh` and helper scripts into the project, runs them, and fixes
   errors until `dist/<App>-<version>.dmg` exists, then mounts it to check it. A DMG is never
@@ -301,7 +306,7 @@ On a **Mac**, Cruz-Vibe turns what it builds into a Mac app:
 | ↑ | Edit your last message (in an empty message box) |
 | ⌘/ | All shortcuts |
 
-On Windows, use Ctrl in place of ⌘ (Ctrl+N, Ctrl+K…); Cruz-Vibe shows them that way there.
+On Windows, use Ctrl in place of ⌘ (Ctrl+N, Ctrl+K…); CruzCode shows them that way there.
 
 ---
 
@@ -322,14 +327,14 @@ with 32K+ context:
 
 Rules of thumb: the model plus its context must fit in (unified or GPU) memory; small models (≤14B)
 do better with Ask mode, so you can catch mistakes. Settings → Benchmark measures how well each of
-your models works with Cruz-Vibe. On a Tiiny Pocket, use the chat model TiinyOS recommends for
-coding and set Cruz-Vibe's model to **Auto**.
+your models works with CruzCode. On a Tiiny Pocket, use the chat model TiinyOS recommends for
+coding and set CruzCode's model to **Auto**.
 
 ---
 
 ## Build from source (on a Mac, for Mac and Windows)
 
-Requirements: macOS 12+, **Node.js 25.5+** (Cruz-Vibe compiles its engine with `node --build-sea`), Rust
+Requirements: macOS 12+, **Node.js 25.5+** (CruzCode compiles its engine with `node --build-sea`), Rust
 (`rustup`, stable), and Xcode Command Line Tools (`xcode-select --install`).
 
 The Windows installer is cross-built on the Mac. One-time setup, everything under
@@ -359,17 +364,17 @@ Then it builds the interface, draws the icons, compiles each engine into one exe
 **smoke-tests the real engine** (it must start, serve the right version and the interface, reject a
 malformed request, and exit when its app closes), runs the Tauri bundler, and **verifies** what came
 out: the app's contents, version and signature, the DMG checksum (`hdiutil verify`), and that the
-Windows installer carries `Cruz-Vibe.exe`, the engine, the interface and the skills. The results:
+Windows installer carries `CruzCode.exe`, the engine, the interface and the skills. The results:
 
-- `dist/Cruz-Vibe-<version>-aarch64.dmg`
-- `dist/Cruz-Vibe-<version>-x64-setup.exe`
+- `dist/CruzCode-<version>-aarch64.dmg`
+- `dist/CruzCode-<version>-x64-setup.exe`
 - `dist/updates/<version>/` and `dist/updates/latest.json`: the signed update bundles and the feed,
   when the update key exists (`~/.cruz-release/updater.key`; see [SIGNING.md](SIGNING.md))
 
 **Testing on real Windows.** The Mac can build the Windows installer but can't run it. Push the project to
 GitHub and the **Windows** workflow (`.github/workflows/windows.yml`) runs on a real Windows machine: the
 checks and tests, the Windows engine (it must start and answer), then it installs the built `setup.exe`
-silently, opens Cruz-Vibe, and checks that it stays up with its engine listening. The installer it built is
+silently, opens CruzCode, and checks that it stays up with its engine listening. The installer it built is
 attached to the run. Run it by hand from the repository's Actions tab, too.
 
 On an Intel Mac the same command builds an Intel Mac version.
@@ -388,7 +393,7 @@ npm run check          # no Anthropic endpoints/keys + TypeScript check (interfa
 npm run build:ui       # app/ → app/dist
 npm run build:engine   # engine/ → src-tauri/binaries/cruz-engine-<target>
 npm run icons          # src-tauri/icons/*
-npx tauri build        # Cruz-Vibe.app + DMG
+npx tauri build        # CruzCode.app + DMG
 npm test               # engine tests
 npm run test:ui        # interface tests (vitest + jsdom)
 ```
@@ -406,8 +411,8 @@ Without them the build still works: ad-hoc Mac signing, an unsigned installer, n
 ### How it fits together
 
 ```
-Cruz-Vibe.app
-├─ Contents/MacOS/Cruz-Vibe            Tauri shell (Rust): window, menus, native dialogs
+CruzCode.app
+├─ Contents/MacOS/CruzCode            Tauri shell (Rust): window, menus, native dialogs
 ├─ Contents/MacOS/cruz-engine     the engine (TypeScript compiled to one executable)
 └─ Contents/Resources/ui, skills  the interface (React) and the packaging kit
 ```
@@ -430,15 +435,15 @@ tools. Artifact previews run in sandboxed frames that cannot reach the network.
 | | |
 |---|---|
 | `~/.cruz/config.json` | connections, instructions and settings (readable only by you) |
-| `~/Library/Application Support/Cruz-Vibe/` (Windows: `%APPDATA%\Cruz-Vibe`) | conversations, projects, knowledge files, attachments |
-| `~/Cruz-Vibe Projects/` | projects Cruz-Vibe saves for you (artifacts saved to folders) |
-| macOS Keychain, service "Cruz-Vibe" (Windows: `%APPDATA%\Cruz-Vibe\secrets`, DPAPI-encrypted) | API keys and the GitHub token |
-| `…/Cruz-Vibe/logs/engine.log` | the engine's log (rotated at 2 MB, secrets removed); **Help → Export Diagnostics…** saves it with system details for a bug report |
-| `…/Cruz-Vibe/routing.json` | what Auto has learned about your models |
+| `~/Library/Application Support/CruzCode/` (Windows: `%APPDATA%\CruzCode`) | conversations, projects, knowledge files, attachments |
+| `~/CruzCode Projects/` | projects CruzCode saves for you (artifacts saved to folders) |
+| macOS Keychain, service "CruzCode" (Windows: `%APPDATA%\CruzCode\secrets`, DPAPI-encrypted) | API keys and the GitHub token |
+| `…/CruzCode/logs/engine.log` | the engine's log (rotated at 2 MB, secrets removed); **Help → Export Diagnostics…** saves it with system details for a bug report |
+| `…/CruzCode/routing.json` | what Auto has learned about your models |
 | `~/.cruz/skills/` | your skills |
-| `…/Cruz-Vibe/backgrounds/` | background pictures you uploaded |
-| `…/Cruz-Vibe/repo-backups/` | backups made before deleting a GitHub repository |
-| `…/Cruz-Vibe/activity.json` | what you've asked for recently, for skill suggestions (Settings → Skills → Forget my activity clears it) |
+| `…/CruzCode/backgrounds/` | background pictures you uploaded |
+| `…/CruzCode/repo-backups/` | backups made before deleting a GitHub repository |
+| `…/CruzCode/activity.json` | what you've asked for recently, for skill suggestions (Settings → Skills → Forget my activity clears it) |
 
 ---
 
@@ -460,6 +465,6 @@ It shares `~/.cruz/config.json` with the app. It supports `/model`, `/mode`, `/p
 `.cruz/settings.json`.
 
 **Your own system prompt.** `systemPrompt`, `systemPromptFile` or `~/.cruz/SYSTEM.md` replace the
-built-in guidance; `appendSystemPrompt` adds to it. Cruz-Vibe adds no content filtering of its own: the
+built-in guidance; `appendSystemPrompt` adds to it. CruzCode adds no content filtering of its own: the
 only gate is the permission prompt, which Auto-approve (`--yolo`) turns off. Whether a model declines a
 request depends on the model.

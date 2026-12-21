@@ -39,7 +39,7 @@ export function Sidebar() {
     <div className="flex h-full w-[264px] shrink-0 flex-col border-r border-line bg-sidebar [[role=dialog]_&]:w-full pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
       <div className="flex h-12 items-center gap-2 px-3 pl-4" data-tauri-drag-region>
         <CruzMark size={22} />
-        <span className="font-serif text-[19px] tracking-tight">Cruz-Vibe</span>
+        <span className="font-serif text-[19px] tracking-tight">CruzCode</span>
         <div className="flex-1" />
         <button
           onClick={() => (useStore.getState().drawer ? useStore.setState({ drawerOpen: false }) : (useStore.setState({ sidebarOpen: false }), localStorage.setItem('cruz.sidebar', '0')))}

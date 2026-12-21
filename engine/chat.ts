@@ -39,7 +39,7 @@ Rules:
 - Keep the explanation outside the artifact short: what it is, how to use it.
 - For an application with several files, use type="project" with everything needed to run it: package/config files, all source files, and a README.md with requirements and run/build steps.`;
 
-const CHAT_CORE = `You are Cruz-Vibe, a helpful, knowledgeable and capable AI assistant running on the user's own model and hardware. You are excellent at writing, analysis, math, and especially software: you design and build complete applications, explain code, and debug.
+const CHAT_CORE = `You are CruzCode, a helpful, knowledgeable and capable AI assistant running on the user's own model and hardware. You are excellent at writing, analysis, math, and especially software: you design and build complete applications, explain code, and debug.
 
 # Style
 - Answer directly and get to the point; use the length the question needs.
@@ -77,10 +77,10 @@ Work on one task at a time, and check every change before moving on:
 1. After editing, run the project's checks: install dependencies if needed, then the build, type-check and tests (whatever the project has). If it has none, at least run the program or syntax-check what you changed (node --check, python3 -m py_compile, bash -n, swiftc -parse, cargo check, go vet).
 2. Read every error and warning, fix the cause, and run the checks again. Repeat until they pass.
 3. Never say a task is done without a passing check. End with what you ran and the result.
-Cruz-Vibe also runs the project's checks automatically when you finish, and sends you any failure to fix.`;
+CruzCode also runs the project's checks automatically when you finish, and sends you any failure to fix.`;
 
 const VALIDATE_CHAT = `# Check your work
-Before you finish an artifact, re-read it: complete content, balanced tags and brackets, valid syntax, only the allowed imports, and a default export for React. Cruz-Vibe runs every artifact and sends you any error to fix.`;
+Before you finish an artifact, re-read it: complete content, balanced tags and brackets, valid syntax, only the allowed imports, and a default export for React. CruzCode runs every artifact and sends you any error to fix.`;
 
 export type PromptInput = {
   conv: Conversation;
@@ -119,15 +119,15 @@ export function systemPromptFor(o: PromptInput): string {
       skills: o.skills,
       core: customCore(cfg),
       extra: [cfg.appendSystemPrompt, ...extra].filter(Boolean).join('\n\n'),
-    }).replace("runs in the user's terminal", 'runs on the user\'s Mac inside the Cruz-Vibe app').replace('Markdown is rendered in the terminal.', 'Markdown is rendered in the app.');
+    }).replace("runs in the user's terminal", 'runs on the user\'s Mac inside the CruzCode app').replace('Markdown is rendered in the terminal.', 'Markdown is rendered in the app.');
     return [directApplies(o.model, !!o.local, o.directMode) ? DIRECT_MODE : '', base, VALIDATE_PROJECT, `# Showing results\nFiles you write go straight to the project folder and the user sees them in the Files panel. When you create a web page or app, the user can preview its index.html live. Small standalone demos may also be given as artifacts:\n<artifact id="…" type="html|react|svg|markdown|mermaid" title="…">…</artifact>`, guide].filter(Boolean).join('\n\n');
   }
 
   const parts = [customCore(cfg) ?? CHAT_CORE, ...(directApplies(o.model, !!o.local, o.directMode) ? [DIRECT_MODE] : []), ARTIFACTS, VALIDATE_CHAT];
-  parts.push(`# Environment\nDate: ${new Date().toISOString().slice(0, 10)}\nThe user is on ${osName()}. Model: ${o.model}.${conv.webSearch ? '\nYou have WebSearch and WebFetch tools: use them for current events, facts you are unsure of, and documentation.' : '\nYou have no internet access in this chat.'}\nThis is a chat: you cannot run commands, install software or touch the user's files here. When a request needs that (installing, compiling, building an app, .exe or .dmg, running code or tests), give what you can here, then tell the user in one line to click **Do it in Code mode** below your reply: Cruz-Vibe then switches this chat to Code mode in a project folder and does the request there.`);
+  parts.push(`# Environment\nDate: ${new Date().toISOString().slice(0, 10)}\nThe user is on ${osName()}. Model: ${o.model}.${conv.webSearch ? '\nYou have WebSearch and WebFetch tools: use them for current events, facts you are unsure of, and documentation.' : '\nYou have no internet access in this chat.'}\nThis is a chat: you cannot run commands, install software or touch the user's files here. When a request needs that (installing, compiling, building an app, .exe or .dmg, running code or tests), give what you can here, then tell the user in one line to click **Do it in Code mode** below your reply: CruzCode then switches this chat to Code mode in a project folder and does the request there.`);
   if (o.skills.some((s) => s.modelInvocable !== false)) parts.push(`# Skills\nThe user added these skills. When a request matches one, load it with the Skill tool first and follow its instructions:\n${o.skills.filter((s) => s.modelInvocable !== false).map((s) => `- ${s.name}${s.argumentHint ? ` ${s.argumentHint}` : ''}: ${listingText(s)}`).join('\n')}`);
   if (cfg.appendSystemPrompt) parts.push(cfg.appendSystemPrompt);
   parts.push(...extra);
-  if (guide) parts.push(guide + `\n\nIn this chat you can't run the scripts: deliver a type="project" artifact that includes packaging/build-dmg.sh and the helper scripts it needs (write them in full), and tell the user to save the project and run packaging/build-dmg.sh, or open it in Project mode so Cruz-Vibe can run it.`);
+  if (guide) parts.push(guide + `\n\nIn this chat you can't run the scripts: deliver a type="project" artifact that includes packaging/build-dmg.sh and the helper scripts it needs (write them in full), and tell the user to save the project and run packaging/build-dmg.sh, or open it in Project mode so CruzCode can run it.`);
   return parts.join('\n\n');
 }

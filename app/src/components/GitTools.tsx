@@ -75,11 +75,11 @@ export function GitTools({ info, reload }: { info: ToolsInfo; reload: () => Prom
     </div>
   );
 
-  const ghDetail = info.ghCli ? 'Installed and signed in.' : info.ghInstalled ? 'Installed, not signed in yet.' : 'Not installed. Optional: it lets Cruz-Vibe use your GitHub sign-in instead of a token.';
+  const ghDetail = info.ghCli ? 'Installed and signed in.' : info.ghInstalled ? 'Installed, not signed in yet.' : 'Not installed. Optional: it lets CruzCode use your GitHub sign-in instead of a token.';
   return (
     <div className="rounded-xl border border-line" aria-label="Git tools">
       <div className="divide-y divide-line">
-        {row('Git', info.git, info.git ? 'Installed.' : `Not installed. Cruz-Vibe needs it for commits, push and pull.`, info.git ? undefined : { tool: 'git', label: 'Install Git', icon: Download })}
+        {row('Git', info.git, info.git ? 'Installed.' : `Not installed. CruzCode needs it for commits, push and pull.`, info.git ? undefined : { tool: 'git', label: 'Install Git', icon: Download })}
         {row(
           'GitHub CLI (gh)',
           info.ghCli,
@@ -94,7 +94,7 @@ export function GitTools({ info, reload }: { info: ToolsInfo; reload: () => Prom
             {waiting.tool === 'git' && !win
               ? 'A Terminal window opened, and macOS will offer to install the Command Line Developer Tools. Click Install there.'
               : `A ${term} window opened with the steps. Follow it there${waiting.tool === 'git' ? '' : ': it ends by signing you in to GitHub in your browser'}.`}{' '}
-            Cruz-Vibe checks again every few seconds and updates this page when it's done.
+            CruzCode checks again every few seconds and updates this page when it's done.
           </div>
           <div className="flex shrink-0 gap-1.5">
             <Button size="sm" variant="outline" disabled={checking} onClick={checkNow}>

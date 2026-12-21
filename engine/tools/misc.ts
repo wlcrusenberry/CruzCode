@@ -128,7 +128,7 @@ export type SkillInfo = {
   fork?: boolean;
 };
 
-/** Skills Cruz-Vibe can use from this folder (built-in, yours, your Claude skills, the project's), minus the ones
+/** Skills CruzCode can use from this folder (built-in, yours, your Claude skills, the project's), minus the ones
  *  turned off in Settings. With no folder (Chat mode), built-in skills are left out: they are about projects on disk. */
 export function discoverSkills(cwd: string | null, o: { includeBuiltIn?: boolean } = {}): SkillInfo[] {
   const disabled = loadGlobalConfig()?.disabledSkills ?? [];

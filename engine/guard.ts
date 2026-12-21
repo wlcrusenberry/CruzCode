@@ -1,6 +1,6 @@
 // Safety net for Code mode: whatever way the AI deletes a file during a turn (a shell command, a script, git clean…),
 // the file goes to Recently Deleted for 7 days instead of being lost.
-// Before a turn, Cruz-Vibe brings a private copy of the project folder up to date (on APFS these are copy-on-write
+// Before a turn, CruzCode brings a private copy of the project folder up to date (on APFS these are copy-on-write
 // clones: no extra space until a file changes). After the turn, anything that was there before and is gone now moves
 // from that copy into Recently Deleted, as one item for the turn.
 import fs from 'node:fs';
@@ -12,7 +12,7 @@ import { putInTrash, hashFile, holdMs } from './trash.ts';
 import type { TrashItem } from './trash.ts';
 
 /** Downloaded dependencies, caches and heavy build output: re-creatable, so not copied. */
-const SKIP_DIRS = new Set(['node_modules', '.git', '.hg', '.svn', '.venv', 'venv', '__pycache__', '.mypy_cache', '.pytest_cache', '.ruff_cache', '.next', '.nuxt', '.svelte-kit', '.turbo', '.parcel-cache', '.cache', '.gradle', 'target', 'DerivedData', 'Pods', '.cruz-vibe-guard']);
+const SKIP_DIRS = new Set(['node_modules', '.git', '.hg', '.svn', '.venv', 'venv', '__pycache__', '.mypy_cache', '.pytest_cache', '.ruff_cache', '.next', '.nuxt', '.svelte-kit', '.turbo', '.parcel-cache', '.cache', '.gradle', 'target', 'DerivedData', 'Pods', '.cruzcode-guard', '.cruz' + '-vibe-guard']);
 const SKIP_FILES = new Set(['.DS_Store', 'Thumbs.db']);
 /** Bigger files aren't copied (a 64 MB cap keeps a video or a built installer from filling the disk). */
 export const MAX_FILE = 64 * 1024 * 1024;

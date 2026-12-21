@@ -1,5 +1,5 @@
 // The benchmark: run each task with a real model in a fresh folder, score it with code, and keep the report.
-// Reports show whether a model, or a change to Cruz-Vibe, does better or worse; results also teach Auto routing.
+// Reports show whether a model, or a change to CruzCode, does better or worse; results also teach Auto routing.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -25,7 +25,7 @@ export type TaskResult = {
   steps: number;
   toolUses: number;
   toolErrors: Record<string, number>;
-  /** Calls Cruz-Vibe repaired before running them. */
+  /** Calls CruzCode repaired before running them. */
   repairs: Record<string, number>;
   promptTokens: number;
   completionTokens: number;
@@ -43,7 +43,7 @@ export type BenchReport = {
   model: string;
   startedAt: string;
   finishedAt: string;
-  /** Settings that change how Cruz-Vibe helps the model, so reports can be compared fairly. */
+  /** Settings that change how CruzCode helps the model, so reports can be compared fairly. */
   settings: Record<string, unknown>;
   results: TaskResult[];
   summary: BenchSummary;
@@ -238,14 +238,14 @@ export function loadReport(idOrFile: string): BenchReport {
 const pad = (s: string, n: number) => (s.length >= n ? s.slice(0, n) : s + ' '.repeat(n - s.length));
 
 export function formatReport(r: BenchReport): string {
-  const lines = [`${r.model}  (${r.profile}${r.label ? `, ${r.label}` : ''})  Cruz-Vibe ${r.version}`];
+  const lines = [`${r.model}  (${r.profile}${r.label ? `, ${r.label}` : ''})  CruzCode ${r.version}`];
   for (const x of r.results) {
     const errs = Object.entries(x.toolErrors).map(([k, n]) => `${k}×${n}`).join(' ');
     lines.push(`  ${x.ok ? 'PASS' : 'FAIL'}  ${pad(x.task, 20)} ${pad(`${x.seconds}s`, 8)} ${pad(`${x.steps} steps`, 10)} ${x.ok ? '' : x.detail}${errs ? `  [${errs}]` : ''}`);
   }
   const s = r.summary;
   lines.push(`  ${s.passed}/${s.total} passed (${s.passRate}%) · ${s.seconds}s · ${s.steps} steps · ${s.toolErrors} failed tool calls${s.toolErrors ? ` (${Object.entries(s.errorKinds).map(([k, n]) => `${k} ${n}`).join(', ')})` : ''}`);
-  if (s.repairs) lines.push(`  Cruz-Vibe repaired ${s.repairs} calls (${Object.entries(s.repairKinds).map(([k, n]) => `${k} ${n}`).join(', ')})`);
+  if (s.repairs) lines.push(`  CruzCode repaired ${s.repairs} calls (${Object.entries(s.repairKinds).map(([k, n]) => `${k} ${n}`).join(', ')})`);
   return lines.join('\n');
 }
 

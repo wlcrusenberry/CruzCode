@@ -1,5 +1,5 @@
 // Your skills: folders with a SKILL.md (instructions, with a name and description up top) and any files it uses.
-// Built-in skills ship with Cruz-Vibe; yours live in ~/.cruz/skills and work in every chat and project; a project's own
+// Built-in skills ship with CruzCode; yours live in ~/.cruz/skills and work in every chat and project; a project's own
 // are in .cruz/skills or .claude/skills inside it. Add one from a .zip, a folder, a SKILL.md file, or write it here.
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -109,10 +109,10 @@ function entryFrom(file: string, dir: string, fallback: string, source: SkillSou
 }
 
 /**
- * Every skill Cruz-Vibe can see from this folder. Later sources override earlier ones with the same name, in
+ * Every skill CruzCode can see from this folder. Later sources override earlier ones with the same name, in
  * Claude's order (personal over project), and a skill always wins over a legacy command of the same name:
  * commands (.claude/commands, .cruz/commands), built-in, the project's .claude/skills and .cruz/skills, your
- * Claude skills (~/.claude/skills), then yours (~/.cruz-vibe/skills).
+ * Claude skills (~/.claude/skills), then yours (~/.cruzcode/skills).
  */
 export function listSkills(projectRoot: string | null, disabled: string[] = []): SkillEntry[] {
   const found = new Map<string, SkillEntry>();
@@ -309,7 +309,7 @@ export async function installSkillFromGitHub(
   const r = parseGitHubSkillUrl(url);
   const f = o.fetchImpl ?? fetch;
   const api = `https://api.github.com/repos/${encodeURIComponent(r.owner)}/${encodeURIComponent(r.repo)}/zipball${r.ref ? '/' + r.ref.split('/').map(encodeURIComponent).join('/') : ''}`;
-  const res = await f(api, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Cruz-Vibe', ...(o.token ? { Authorization: `Bearer ${o.token}` } : {}) }, signal: AbortSignal.timeout(120_000) });
+  const res = await f(api, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'CruzCode', ...(o.token ? { Authorization: `Bearer ${o.token}` } : {}) }, signal: AbortSignal.timeout(120_000) });
   if (res.status === 404) throw new Error(`GitHub couldn't find ${r.owner}/${r.repo}${r.ref ? ` at ${r.ref}` : ''}. Check the link${o.token ? '' : ', or connect GitHub in Settings → GitHub if the repository is private'}.`);
   if (res.status === 403 || res.status === 429) throw new Error('GitHub is limiting downloads right now. Try again in a while, or connect GitHub in Settings → GitHub.');
   if (!res.ok) throw new Error(`GitHub: ${res.status} ${res.statusText}`);

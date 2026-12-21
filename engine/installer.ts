@@ -1,4 +1,4 @@
-// Installing Git and the GitHub CLI for people who don't have them: Cruz-Vibe writes a short, readable script and opens
+// Installing Git and the GitHub CLI for people who don't have them: CruzCode writes a short, readable script and opens
 // it in Terminal (Mac) or PowerShell (Windows), so the user watches every step and types their own password if the
 // system asks. Settings checks again on its own until the tool shows up.
 import fs from 'node:fs';
@@ -18,7 +18,7 @@ export function extraBinDirs(platform = process.platform): string[] {
   return ['/opt/homebrew/bin', '/usr/local/bin'];
 }
 
-/** Adds those folders to this process's PATH, so a tool installed while Cruz-Vibe is open is found without a restart. */
+/** Adds those folders to this process's PATH, so a tool installed while CruzCode is open is found without a restart. */
 export function widenPath(): void {
   const parts = (process.env.PATH ?? '').split(path.delimiter).filter(Boolean);
   let changed = false;
@@ -35,19 +35,19 @@ export function hasTool(cmd: 'git' | 'gh'): boolean {
 
 const MAC_SIGN_IN = `
 echo
-echo "Next: sign in to GitHub so Cruz-Vibe can use your account."
+echo "Next: sign in to GitHub so CruzCode can use your account."
 echo "Choose HTTPS and 'Login with a web browser' if asked. Press Ctrl-C to skip."
 echo
 gh auth login --hostname github.com --git-protocol https --web || true`;
 
 const MAC_DONE = `
 echo
-echo "All done. You can close this window and go back to Cruz-Vibe: it notices on its own."`;
+echo "All done. You can close this window and go back to CruzCode: it notices on its own."`;
 
 /** The script shown to the user. Plain shell / PowerShell, nothing hidden. */
 export function installScript(tool: InstallTool, platform = process.platform): { ext: string; text: string } {
   if (platform === 'win32') {
-    const head = `$Host.UI.RawUI.WindowTitle = 'Cruz-Vibe'\n$env:Path += ';' + (@('${extraBinDirs('win32').join("','")}') -join ';')\n`;
+    const head = `$Host.UI.RawUI.WindowTitle = 'CruzCode'\n$env:Path += ';' + (@('${extraBinDirs('win32').join("','")}') -join ';')\n`;
     const winget = (id: string, name: string, url: string) => `
 if (Get-Command winget -ErrorAction SilentlyContinue) {
   Write-Host 'Installing ${name} with winget (Windows Package Manager)...'
@@ -58,16 +58,16 @@ if (Get-Command winget -ErrorAction SilentlyContinue) {
 }`;
     const signIn = `
 Write-Host ''
-Write-Host 'Next: sign in to GitHub so Cruz-Vibe can use your account. Press Ctrl-C to skip.'
+Write-Host 'Next: sign in to GitHub so CruzCode can use your account. Press Ctrl-C to skip.'
 gh auth login --hostname github.com --git-protocol https --web`;
-    const done = `\nWrite-Host ''\nWrite-Host 'All done. You can close this window and go back to Cruz-Vibe: it notices on its own.'\n`;
-    if (tool === 'git') return { ext: 'ps1', text: head + "Write-Host 'Cruz-Vibe: installing Git'\n" + winget('Git.Git', 'Git', 'https://git-scm.com/download/win') + done };
-    if (tool === 'gh-login') return { ext: 'ps1', text: head + "Write-Host 'Cruz-Vibe: signing in to GitHub'\n" + signIn + done };
+    const done = `\nWrite-Host ''\nWrite-Host 'All done. You can close this window and go back to CruzCode: it notices on its own.'\n`;
+    if (tool === 'git') return { ext: 'ps1', text: head + "Write-Host 'CruzCode: installing Git'\n" + winget('Git.Git', 'Git', 'https://git-scm.com/download/win') + done };
+    if (tool === 'gh-login') return { ext: 'ps1', text: head + "Write-Host 'CruzCode: signing in to GitHub'\n" + signIn + done };
     return {
       ext: 'ps1',
       text:
         head +
-        "Write-Host 'Cruz-Vibe: installing the GitHub CLI (gh)'\nif (Get-Command gh -ErrorAction SilentlyContinue) { Write-Host 'Already installed.' } else {" +
+        "Write-Host 'CruzCode: installing the GitHub CLI (gh)'\nif (Get-Command gh -ErrorAction SilentlyContinue) { Write-Host 'Already installed.' } else {" +
         winget('GitHub.cli', 'the GitHub CLI', 'https://cli.github.com') +
         `\n}\nif (Get-Command gh -ErrorAction SilentlyContinue) {${signIn}\n}` +
         done,
@@ -82,7 +82,7 @@ PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
       ext: 'command',
       text:
         head +
-        `echo "Cruz-Vibe: installing Git"
+        `echo "CruzCode: installing Git"
 echo
 if git --version >/dev/null 2>&1; then
   echo "Git is already installed: $(git --version)"
@@ -93,12 +93,12 @@ else
 fi` +
         MAC_DONE,
     };
-  if (tool === 'gh-login') return { ext: 'command', text: head + 'echo "Cruz-Vibe: signing in to GitHub"' + MAC_SIGN_IN + MAC_DONE };
+  if (tool === 'gh-login') return { ext: 'command', text: head + 'echo "CruzCode: signing in to GitHub"' + MAC_SIGN_IN + MAC_DONE };
   return {
     ext: 'command',
     text:
       head +
-      `echo "Cruz-Vibe: installing the GitHub CLI (gh)"
+      `echo "CruzCode: installing the GitHub CLI (gh)"
 echo
 if command -v gh >/dev/null 2>&1; then
   echo "Already installed: $(gh --version | head -1)"
@@ -136,7 +136,7 @@ export function openInstaller(tool: InstallTool, dir: string): { file: string } 
   if (process.platform === 'darwin') {
     spawn('open', ['-a', 'Terminal', file], { detached: true, stdio: 'ignore' }).unref();
   } else {
-    spawn('cmd.exe', ['/d', '/s', '/c', `start "Cruz-Vibe" powershell.exe -NoExit -ExecutionPolicy Bypass -File "${file}"`], { detached: true, stdio: 'ignore', windowsVerbatimArguments: true }).unref();
+    spawn('cmd.exe', ['/d', '/s', '/c', `start "CruzCode" powershell.exe -NoExit -ExecutionPolicy Bypass -File "${file}"`], { detached: true, stdio: 'ignore', windowsVerbatimArguments: true }).unref();
   }
   return { file };
 }

@@ -31,11 +31,11 @@ type S = {
   toasts: Toast[];
   /** The guided tour is showing. */
   tour: boolean;
-  /** What Cruz-Vibe runs on (lib/device.ts), whether the sidebar is a slide-over drawer, and whether that drawer is open. */
+  /** What CruzCode runs on (lib/device.ts), whether the sidebar is a slide-over drawer, and whether that drawer is open. */
   device: 'phone' | 'tablet' | 'desktop';
   drawer: boolean;
   drawerOpen: boolean;
-  /** This window is a phone or tablet reaching Cruz-Vibe over the network, not the app on the computer. */
+  /** This window is a phone or tablet reaching CruzCode over the network, not the app on the computer. */
   remote: boolean;
   filesVersion: number;
   /** The benchmark run in progress (Settings → Benchmark), or null. */
@@ -206,7 +206,7 @@ export function handleEvent(e: any) {
       break;
     }
     case 'skill_suggestion':
-      st.toast(`Cruz-Vibe has a skill suggestion for you: ${e.title}`, 'info', { label: 'See it', run: () => useStore.getState().setModal({ kind: 'settings', tab: 'skills' }) });
+      st.toast(`CruzCode has a skill suggestion for you: ${e.title}`, 'info', { label: 'See it', run: () => useStore.getState().setModal({ kind: 'settings', tab: 'skills' }) });
       break;
     case 'bench':
       set({ bench: e.running ?? null });

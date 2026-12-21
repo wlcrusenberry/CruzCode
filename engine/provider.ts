@@ -546,7 +546,7 @@ export class Provider {
       finishReason = 'loop';
       content = dropRepeats(content);
       reasoning = dropRepeats(reasoning);
-      this.onNotice?.('The model got stuck repeating itself, so Cruz-Vibe stopped that reply.');
+      this.onNotice?.('The model got stuck repeating itself, so CruzCode stopped that reply.');
     }
     if (!toolCalls.length && tools.length) {
       const names = new Set(tools.map((t) => t.name));

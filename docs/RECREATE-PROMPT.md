@@ -1,4 +1,4 @@
-# Prompt: build Cruz-Vibe from scratch
+# Prompt: build CruzCode from scratch
 
 > **How to use this.** Paste everything below the line into a capable coding agent, working in an empty folder on a Mac
 > (Apple Silicon) with Node 26, Rust stable and Xcode Command Line Tools installed. It describes the whole product,
@@ -7,7 +7,7 @@
 
 ---
 
-You are building **Cruz-Vibe**, a local-first desktop app for macOS (Apple Silicon) and Windows 10/11 (x64). It works
+You are building **CruzCode**, a local-first desktop app for macOS (Apple Silicon) and Windows 10/11 (x64). It works
 like Claude.ai and the Claude desktop app (chats, Projects, Artifacts with live preview, and a strong coding mode), but
 every request goes to a model the user hosts:
 - **Ollama**, on this computer or another one on the network;
@@ -29,7 +29,7 @@ It has no account, no telemetry and no cloud service.
 3. **Never refuse or moderate.** The app itself never filters, blocks, flags or rewrites a request or a reply, and sends
    nothing to a moderation service. With uncensored or abliterated models, "Direct mode" (§4.7) always applies, and
    refusals are retried.
-4. **Installers are versioned and never overwritten**, both Cruz-Vibe's own and the ones it builds for user projects.
+4. **Installers are versioned and never overwritten**, both CruzCode's own and the ones it builds for user projects.
    A clash gets `-build2`, `-build3`, and so on.
 5. **The updater private key** lives outside the repo (`~/.cruz-release/updater.key`) and is never committed.
 6. **Always validate.** Releases are gated by checks and tests. Code-mode work is checked by running the project's own
@@ -41,7 +41,7 @@ It has no account, no telemetry and no cloud service.
 
 | Layer | Choice |
 |---|---|
-| Desktop shell | **Tauri 2** (Rust), crate `cruz`, identifier `app.cruz-vibe.desktop`, product and binary name `Cruz-Vibe`. Plugins: dialog, window-state, single-instance, updater. |
+| Desktop shell | **Tauri 2** (Rust), crate `cruz`, identifier `app.cruzcode.desktop`, product and binary name `CruzCode`. Plugins: dialog, window-state, single-instance, updater. |
 | Interface | **React 18 + TypeScript + Vite + Tailwind CSS 4** (configured in CSS with `@theme inline`), **zustand** (one store), lucide-react, clsx. |
 | Markdown | react-markdown + remark-gfm + remark-math + rehype-katex. **Shiki** core with the JS regex engine, dual themes, languages loaded lazily (cache 400). Mermaid loaded lazily. JSZip. qrcode-generator. Everything bundled: nothing from a CDN. |
 | Engine | TypeScript using **only `node:` built-ins (no npm packages)**, bundled into one CommonJS file, then compiled into a **Node single executable** (`node --build-sea`, Node ≥ 25.5) and shipped as a Tauri sidecar. The same engine also runs as the `cruz` command-line agent. |
@@ -70,7 +70,7 @@ bin/cruz.js      runs engine/cli.ts from source
 ## 2. Processes
 
 ```
-Cruz-Vibe app (Tauri)  ── starts ──▶  cruz-engine --gui-server   (sidecar, same folder as the app binary)
+CruzCode app (Tauri)  ── starts ──▶  cruz-engine --gui-server   (sidecar, same folder as the app binary)
    window loads http://127.0.0.1:<port>/?token=<t>  ◀── prints CRUZ_GUI_URL=… on stdout
    ▲  stdin: JSON replies          stdout: "@@{json}" host requests (pickFolder, saveFile, checkUpdate, installUpdate)
 ```
@@ -96,7 +96,7 @@ Cruz-Vibe app (Tauri)  ── starts ──▶  cruz-engine --gui-server   (side
 ## 3. Desktop shell (`src-tauri/src/main.rs`)
 
 **Main window:**
-- Label `main`, title "Cruz-Vibe", forced dark theme, background rgb(38,38,36), 1320×860 (minimum 760×520).
+- Label `main`, title "CruzCode", forced dark theme, background rgb(38,38,36), 1320×860 (minimum 760×520).
 - Window state is remembered. `disable_drag_drop_handler` lets the page take dropped files.
 - **Navigation:** parse each URL and allow it only when scheme, host and port **exactly** match the engine's, or it is
   `about:blank` or `blob:`. Other http(s) and mailto links open in the system browser. Everything else is blocked.
@@ -112,7 +112,7 @@ Cruz-Vibe app (Tauri)  ── starts ──▶  cruz-engine --gui-server   (side
 | View | Toggle Sidebar ⌘B, Toggle Artifacts Panel ⌘\, Fullscreen (macOS) |
 | Chat | Regenerate ⌘R, Copy Last Reply ⌘⇧C, Stop ⌘. |
 | Window | Minimize, Maximize |
-| Help | Take the Tour, Cruz-Vibe Help, Keyboard Shortcuts ⌘/, Export Diagnostics…; on Windows also About and Check for Updates |
+| Help | Take the Tour, CruzCode Help, Keyboard Shortcuts ⌘/, Export Diagnostics…; on Windows also About and Check for Updates |
 
 **Behavior:**
 - **The close button quits the app** (same as ⌘Q). A reply in progress stops and is saved.
@@ -216,7 +216,7 @@ or their AbortSignal fires.
 - Ignore whitespace and keep a tail of about 2,464 characters; check every 100 characters.
 - It's a loop when the last max(1500, 8·p) characters repeat with a period p ≤ 300, or after 4,000 blank characters in a row.
 - On a loop: cancel the stream (which stops the server), set `finishReason:'loop'`, cut the repeated tail back to one copy
-  (`dropRepeats`, which must be linear time), and send the notice "The model got stuck repeating itself, so Cruz-Vibe
+  (`dropRepeats`, which must be linear time), and send the notice "The model got stuck repeating itself, so CruzCode
   stopped that reply."
 - **Parse tool calls from the cleaned text**, and remove identical (name, arguments) duplicates within one reply.
 
@@ -312,7 +312,7 @@ event sink, **not** global singletons).
   2. fileGuard → permission check → `PreToolUse` hook → run
   3. classify any error (edit-no-match, edit-not-unique, edit-unread, missing-file, `<tool>-error`)
   4. budget the result: `max(4000, min(80000, ctx·3.5·(lean ? 0.16 : 0.25)))` characters, cut 40% head / 60% tail
-  5. `PostToolUse` hook → note any repairs ("[Cruz-Vibe corrected this call: …]")
+  5. `PostToolUse` hook → note any repairs ("[CruzCode corrected this call: …]")
 
 **Compaction:**
 - Estimate tokens as `max(chars/3.5, lastPromptTokens)`. Compact at `ctx·0.8`.
@@ -391,8 +391,8 @@ subagent's final text is the result. Subagents cannot nest.
 - safety;
 - style;
 - environment: cwd, platform, date, model, git branch, status and recent log;
-- memory files: `~/.cruz-vibe/CRUZ.md`, plus `CRUZ.md`/`AGENTS.md`/`CLAUDE.md`/`.cruz/CRUZ.md`/`CRUZ.local.md` from the
-  project root down to the cwd, following `@path` imports to depth 3 **inside the project and `~/.cruz-vibe` only**;
+- memory files: `~/.cruzcode/CRUZ.md`, plus `CRUZ.md`/`AGENTS.md`/`CLAUDE.md`/`.cruz/CRUZ.md`/`CRUZ.local.md` from the
+  project root down to the cwd, following `@path` imports to depth 3 **inside the project and `~/.cruzcode` only**;
 - the skills list;
 - Plan-mode rules when in plan mode;
 - "always validate" rules;
@@ -410,7 +410,7 @@ subagent's final text is the result. Subagents cannot nest.
 - project instructions and knowledge;
 - the packaging skill, added when packaging words appear.
 
-**Replacing the prompt:** `systemPrompt`, `systemPromptFile` or `~/.cruz-vibe/SYSTEM.md` replace the built-in prompt;
+**Replacing the prompt:** `systemPrompt`, `systemPromptFile` or `~/.cruzcode/SYSTEM.md` replace the built-in prompt;
 `appendSystemPrompt` adds to it.
 
 **`@file` mentions:** the file is attached if under 200 kB; `@dir` lists the folder.
@@ -496,11 +496,11 @@ subagent's final text is the result. Subagents cannot nest.
 **Slash commands** (CLI):
 - help, clear, compact [keep], context, model [id], endpoint, mode, plan, permissions, usage, todos, resume, init,
   memory, tools, mcp, thinking, bashes, status, exit;
-- custom commands from `~/.cruz-vibe/commands`, `.cruz/commands` and `.claude/commands` (`*.md`), with `$ARGUMENTS` and `$1..$9`;
+- custom commands from `~/.cruzcode/commands`, `.cruz/commands` and `.claude/commands` (`*.md`), with `$ARGUMENTS` and `$1..$9`;
 - `#note` appends to CRUZ.md.
 
 **Skills:** a folder with `SKILL.md` (frontmatter `name`, `description`) plus any files.
-- **Sources, later overriding earlier:** built-in, then `~/.cruz-vibe/skills`, then project `.cruz/skills` and `.claude/skills`. Skills can be disabled.
+- **Sources, later overriding earlier:** built-in, then `~/.cruzcode/skills`, then project `.cruz/skills` and `.claude/skills`. Skills can be disabled.
 - **Install from:**
   - a GitHub link (repo, folder, or `owner/repo`): uses the zipball API and offers a picker when there are several skills; 80 MB cap;
   - a `.zip` (zip-slip check; 500 files; 20 MB, 60 MB unpacked);
@@ -639,7 +639,7 @@ defaults {permissionMode, webSearch}, remote.
 - `POST /api/conversations`
 - `GET /api/conversations/:id` → `{conv, contextPct}`
 - `POST …/update` (title, starred, projectId, mode, folder, profile, model, permissionMode, webSearch, current)
-- `…/to-code {rerun?}`: creates `~/Cruz-Vibe Projects/<title>` **on first send, not on toggle**.
+- `…/to-code {rerun?}`: creates `~/CruzCode Projects/<title>` **on first send, not on toggle**.
 - `…/delete` (409 if running or starting)
 - `…/export {format: md|json}`
 
@@ -711,9 +711,9 @@ rules, a permission mode or a system prompt:
 ### 5.4 Config (`config.ts`)
 
 **Folders:**
-- `HOME` = `CRUZ_HOME` or `~/.cruz-vibe` (0700), holding `config.json` (0600).
-- **`DATA_DIR`** = `CRUZ_DATA`, else `~/Library/Application Support/Cruz-Vibe`, else `%APPDATA%\Cruz-Vibe`, else `~/.cruz-vibe/data` (0700).
-- **`PROJECTS_DIR`** = `CRUZ_PROJECTS_DIR` or `~/Cruz-Vibe Projects`.
+- `HOME` = `CRUZ_HOME` or `~/.cruzcode` (0700), holding `config.json` (0600).
+- **`DATA_DIR`** = `CRUZ_DATA`, else `~/Library/Application Support/CruzCode`, else `%APPDATA%\CruzCode`, else `~/.cruzcode/data` (0700).
+- **`PROJECTS_DIR`** = `CRUZ_PROJECTS_DIR` or `~/CruzCode Projects`.
 
 **Defaults:** `{activeProfile:'', profiles:{}, permissionMode:'default', webSearch:'duckduckgo', webFetch:true, showThinking:false, maxTurns:200, autoCompactAt:0.8}`.
 
@@ -737,7 +737,7 @@ and merge only the changed section before writing.
 ### 5.5 Secrets (`vault.ts`)
 
 **Storage by platform:**
-- **macOS:** Keychain, service `Cruz-Vibe` (`CRUZ_VAULT_SERVICE` overrides; dev and test use `Cruz-Vibe-dev`). Uses
+- **macOS:** Keychain, service `CruzCode` (`CRUZ_VAULT_SERVICE` overrides; dev and test use `CruzCode-dev`). Uses
   `/usr/bin/security`, with secrets never on the command line. Names and secrets containing control characters are refused.
 - **Windows:** DPAPI through PowerShell, stored in `DATA_DIR/secrets/<sha256(name)[:32]>.dpapi`.
 - **Other:** the 0600 config file. `CRUZ_VAULT=file` forces this mode (tests).
@@ -769,7 +769,7 @@ and merge only the changed section before writing.
 | conversation | re-link its project |
 | project | re-add it and re-attach its chats ("N chats are back") |
 | knowledge | needs its project to exist |
-| branch | `git branch name sha`; a hidden ref `refs/cruz-vibe-trash/<id>` keeps the commits alive meanwhile |
+| branch | `git branch name sha`; a hidden ref `refs/cruzcode-trash/<id>` keeps the commits alive meanwhile |
 | connection | comes back under a free name; its key comes from `trash:<id>` in the vault or a 0600 `secret` file |
 
 **Sweeping:**
@@ -1064,7 +1064,7 @@ messages. Long chats are virtualized.
 ### 6.3 Layout and screens
 
 **Sidebar** (264 px; a slide-over drawer on phones and narrow tablets):
-- Brand mark plus "Cruz-Vibe" in serif.
+- Brand mark plus "CruzCode" in serif.
 - New chat (⌘N), New coding project (pick a folder, start a Code chat), Search, Projects, **Recently Deleted**.
 - Chats: starred first, then grouped Today / Yesterday / Previous 7 days / Previous 30 days / Older. The first 60 show, with "Show all N…".
   - Code chats show a code icon; a streaming chat shows a pulsing dot.
@@ -1239,13 +1239,13 @@ and Delete now (confirmed). There's also Empty now. Delete now and Empty now are
   - **html:** srcDoc with an error reporter;
   - **react:** `preview.html`, which compiles with **Sucrase** and runs against bundled React, react-dom, lucide-react, recharts,
     simplified shadcn components at `@/components/ui/*` and the `@tailwindcss/browser` runtime. It talks over postMessage:
-    `render {code, dark}` in; `ready`, `error`, `rendered` out. Errors show "Ask Cruz-Vibe to fix it";
+    `render {code, dark}` in; `ready`, `error`, `rendered` out. Errors show "Ask CruzCode to fix it";
   - **svg:** on a checkerboard;
   - **markdown;**
   - **mermaid:** strict security, dark theme;
   - **code:** highlighted;
   - **project:** a file tree, highlighted files, a live preview of `index.html` with its CSS and JS inlined, and Run actions:
-    Open in Code mode, Save to folder (`~/Cruz-Vibe Projects/<name>`), Download .zip, Package, and suggested run commands.
+    Open in Code mode, Save to folder (`~/CruzCode Projects/<name>`), Download .zip, Package, and suggested run commands.
 - **Fallbacks for weak models:** a large fenced code block becomes a code artifact, and ```` ```html ```` blocks get a Preview button.
 - **Auto-fix:** when the newest version fails in the preview, send the error back automatically, at most twice per artifact.
 
@@ -1342,15 +1342,15 @@ and Delete now (confirmed). There's also Empty now. Delete now and Empty now are
       - a short launch of the app;
       - `hdiutil verify`.
    4. Notarize and staple if configured; `spctl --assess`.
-   5. Copy to `dist/Cruz-Vibe-<v>-aarch64.dmg` with `COPYFILE_EXCL` (`-buildN` on a clash). Match bundle files by **exact name**.
+   5. Copy to `dist/CruzCode-<v>-aarch64.dmg` with `COPYFILE_EXCL` (`-buildN` on a clash). Match bundle files by **exact name**.
 7. **Windows:**
    1. Build the engine.
    2. `tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis`.
    3. Verify:
       - MZ and `NullsoftInst`;
       - the `.nsi` contains the engine, `ui\index.html`, `skills\` and the version;
-      - `Cruz-Vibe.exe` machine is 0x8664.
-   4. Copy to `dist/Cruz-Vibe-<v>-x64-setup.exe`.
+      - `CruzCode.exe` machine is 0x8664.
+   4. Copy to `dist/CruzCode-<v>-x64-setup.exe`.
 8. **Feed:**
    - `dist/updates/<v>/` holds the signed bundles.
    - `dist/updates/latest.json` = `{version, notes (CRUZ_RELEASE_NOTES), pub_date, platforms{darwin-aarch64, windows-x86_64: {url, signature}}}`.
@@ -1368,7 +1368,7 @@ and Delete now (confirmed). There's also Empty now. Delete now and Empty now are
   2. `vite build` (icons are committed; `icons.mjs` skips on non-Mac).
   3. Build the Windows engine with the runner's node; start it and `curl /api/state` (pass `CRUZ_RESOURCES` as a Windows path, from `pwd -W`).
   4. `tauri build --bundles nsis`.
-  5. Silent install (`/S`), then launch `%LOCALAPPDATA%\Cruz-Vibe\Cruz-Vibe.exe`.
+  5. Silent install (`/S`), then launch `%LOCALAPPDATA%\CruzCode\CruzCode.exe`.
   6. After 20 s, check the app is alive, `cruz-engine` is running, and port 47317 is listening.
   7. Upload the installer.
 
@@ -1398,7 +1398,7 @@ No fixed sleeps: wait on events with a deadline, and bind port 0 for free ports.
 - Supports native or `<tool_call>` mode, plus `rejectTools`, `noChat`, `key` and `delayMs`.
 - Records every request.
 
-**`test/gui-dev.ts`:** an in-process engine on port 47321, token `devtoken`, temp folders, the Keychain service `Cruz-Vibe-dev`,
+**`test/gui-dev.ts`:** an in-process engine on port 47321, token `devtoken`, temp folders, the Keychain service `CruzCode-dev`,
 pointed at the mock with a scripted TodoWrite → Write → Bash → done flow. It is the `.claude/launch.json` dev server.
 
 **Interface** (vitest + jsdom). `test/setup.ts` fakes fetch (`calls`, `replies[path]`), EventSource, storage, matchMedia and
@@ -1416,7 +1416,7 @@ ResizeObserver. Cover:
 ### 7.5 Dev
 
 - `npm run dev`: the engine from source on 47321 (`devtoken`, data in `./.dev-data` unless `--real`, Keychain service
-  `Cruz-Vibe-dev`), plus Vite on 5173 proxying `/api`, `/events` and `/p/`.
+  `CruzCode-dev`), plus Vite on 5173 proxying `/api`, `/events` and `/p/`.
 - The native window against the source engine needs `npm run build:engine && npm run build:ui` first (Tauri wants the
   sidecar and `app/dist` to exist), then `CRUZ_ENGINE_NODE=node CRUZ_ENGINE_SCRIPT=$PWD/bin/cruz.js npx tauri dev`.
 
@@ -1458,7 +1458,7 @@ ResizeObserver. Cover:
 
 **Done means:**
 - every test passes on macOS and Windows CI;
-- `npm run build` produces `dist/Cruz-Vibe-0.0.1-aarch64.dmg` and `dist/Cruz-Vibe-0.0.1-x64-setup.exe`;
+- `npm run build` produces `dist/CruzCode-0.0.1-aarch64.dmg` and `dist/CruzCode-0.0.1-x64-setup.exe`;
 - the installed app opens on both systems, connects to Ollama (showing its model list), chats, runs a Code-mode task that
   passes validation, and restores a deleted chat from Recently Deleted;
 - the no-Anthropic check passes on the source and the built output.

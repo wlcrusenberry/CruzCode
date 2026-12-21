@@ -1,7 +1,7 @@
 // Phones and tablets on your network (Settings → Phone & tablet). Off by default.
 //
-// How a device gets in: Cruz-Vibe on the computer shows a QR code holding a one-time pairing code (10 minutes, one use).
-// The phone opens it, and Cruz-Vibe gives that phone its own key in a cookie that page scripts can't read (HttpOnly,
+// How a device gets in: CruzCode on the computer shows a QR code holding a one-time pairing code (10 minutes, one use).
+// The phone opens it, and CruzCode gives that phone its own key in a cookie that page scripts can't read (HttpOnly,
 // SameSite=Strict). Only a hash of each key is stored. Every paired device is listed and can be removed on its own.
 // No long-lived key ever appears in a link, a QR code, browser history or the config file.
 //
@@ -45,7 +45,7 @@ export function localHostName(): string {
   return (localName = (n || os.hostname()).replace(/\.local$/i, ''));
 }
 
-/** A phone may address Cruz-Vibe by an IP address or this computer's .local name, on the devices port, and nothing else
+/** A phone may address CruzCode by an IP address or this computer's .local name, on the devices port, and nothing else
  *  (a web page's own domain name here would mean DNS rebinding). */
 export function deviceHostOk(host: string | undefined, port: number): boolean {
   if (!host || !port) return false;
@@ -132,7 +132,7 @@ export function deviceAccess(opts: {
   const page = (res: http.ServerResponse, code: number, title: string, body: string) => {
     res.writeHead(code, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY' });
     res.end(
-      `<!doctype html><html lang="en" class="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>Cruz-Vibe</title>` +
+      `<!doctype html><html lang="en" class="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>CruzCode</title>` +
         `<style>body{font:16px -apple-system,system-ui,sans-serif;background:#262624;color:#e8e6e3;display:grid;place-items:center;min-height:100dvh;margin:0;padding:24px;box-sizing:border-box;text-align:center}h1{font-size:20px}p{color:#b5b2ac;max-width:340px;line-height:1.45}</style></head>` +
         `<body><div><h1>${title}</h1><p>${body}</p></div></body></html>`,
     );
@@ -142,9 +142,9 @@ export function deviceAccess(opts: {
   const gate = (req: http.IncomingMessage, res: http.ServerResponse) => {
     req.on('error', () => {});
     res.on('error', () => {});
-    if (!deviceHostOk(req.headers.host, port)) return page(res, 403, 'Not allowed', 'Open Cruz-Vibe by its address, as shown on your computer.');
+    if (!deviceHostOk(req.headers.host, port)) return page(res, 403, 'Not allowed', 'Open CruzCode by its address, as shown on your computer.');
     if (opts.cfg().tailscaleOnly && !isTailscale(req.socket.localAddress ?? ''))
-      return page(res, 403, 'Use Tailscale', 'Cruz-Vibe on your computer only accepts devices connected through Tailscale. Turn Tailscale on here, then scan the code again.');
+      return page(res, 403, 'Use Tailscale', 'CruzCode on your computer only accepts devices connected through Tailscale. Turn Tailscale on here, then scan the code again.');
     let url: URL;
     try {
       url = new URL(req.url ?? '/', 'http://x');
@@ -154,7 +154,7 @@ export function deviceAccess(opts: {
     if (url.pathname === '/pair') {
       const valid = (code: string) =>
         !!pairing && pairing.expires > Date.now() && code.length === pairing.code.length && crypto.timingSafeEqual(Buffer.from(sha(code)), Buffer.from(pairing.hash));
-      const expired = () => page(res, 401, 'This code has expired', 'Pairing codes work once, for ten minutes. On your computer, open Cruz-Vibe → Settings → Phone &amp; tablet and make a new one.');
+      const expired = () => page(res, 401, 'This code has expired', 'Pairing codes work once, for ten minutes. On your computer, open CruzCode → Settings → Phone &amp; tablet and make a new one.');
       // Opening the link only shows a button: link previews and prefetchers load links, but never press buttons,
       // so they can't use up the one-time code. Pressing it (a POST from this page) pairs the device.
       if (req.method === 'GET') {
@@ -164,8 +164,8 @@ export function deviceAccess(opts: {
         return page(
           res,
           200,
-          'Pair with Cruz-Vibe?',
-          `This ${name.split(' · ')[0]} will be able to use Cruz-Vibe on your computer until you remove it there.</p>` +
+          'Pair with CruzCode?',
+          `This ${name.split(' · ')[0]} will be able to use CruzCode on your computer until you remove it there.</p>` +
             `<form method="post" action="/pair"><input type="hidden" name="c" value="${code.replace(/[^\w-]/g, '')}">` +
             `<button style="font:inherit;font-weight:600;background:#c96442;color:#fff;border:0;border-radius:10px;padding:12px 22px;margin-top:8px">Pair this device</button></form><p>`,
         );
@@ -200,11 +200,11 @@ export function deviceAccess(opts: {
     if (!dev) {
       if (url.pathname.startsWith('/api/') || url.pathname === '/events') {
         res.writeHead(401, { 'content-type': 'application/json' });
-        return res.end(JSON.stringify({ error: 'This device was signed out. Pair it again from Cruz-Vibe on your computer.' }));
+        return res.end(JSON.stringify({ error: 'This device was signed out. Pair it again from CruzCode on your computer.' }));
       }
-      return page(res, 401, 'Pair this device', 'On your computer, open Cruz-Vibe → Settings → Phone &amp; tablet, make a pairing code and scan it with this device’s camera.');
+      return page(res, 401, 'Pair this device', 'On your computer, open CruzCode → Settings → Phone &amp; tablet, make a pairing code and scan it with this device’s camera.');
     }
-    // requests that change things must come from Cruz-Vibe's own page (a custom header forces a CORS preflight,
+    // requests that change things must come from CruzCode's own page (a custom header forces a CORS preflight,
     // which this server never grants), on top of the SameSite cookie
     if (req.method !== 'GET' && req.method !== 'HEAD' && req.headers['x-cruz-client'] !== '1') {
       res.writeHead(403, { 'content-type': 'application/json' });

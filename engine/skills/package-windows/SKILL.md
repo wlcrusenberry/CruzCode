@@ -11,7 +11,7 @@ Goal: a working `packaging/build-installer.ps1` in the project that produces `di
     powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build-installer.ps1
 
 and fix every error until the installer exists. Templates are in this skill's `templates/` folder: copy them into the
-project's `packaging/` folder rather than rewriting them. The Cruz-Vibe app's **Package as App** button writes them for you.
+project's `packaging/` folder rather than rewriting them. The CruzCode app's **Package as App** button writes them for you.
 
 ## 1. Identify the project type, then pick the route
 | Project | Route |

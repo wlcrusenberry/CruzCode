@@ -6,8 +6,8 @@ import { ask, choose, color, println, spinner } from './ui.ts';
 
 export async function runSetup(existing?: Config): Promise<Config> {
   const cfg: Config = existing ?? loadGlobalConfig() ?? { ...DEFAULT_CONFIG, profiles: {} };
-  println(color.bold('\nConnect Cruz-Vibe to your model\n'));
-  println(color.gray('Cruz-Vibe talks only to the endpoint you set here. Nothing goes anywhere else.\n'));
+  println(color.bold('\nConnect CruzCode to your model\n'));
+  println(color.gray('CruzCode talks only to the endpoint you set here. Nothing goes anywhere else.\n'));
 
   const kind = await choose('What will it use?', [
     `Tiiny Pocket ${color.gray('(the device on your network or USB cable)')}`,

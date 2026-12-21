@@ -108,7 +108,7 @@ function ArtifactView() {
       <div className="flex h-full flex-col items-center justify-center gap-2 px-10 text-center text-[13px] text-muted">
         <Boxes size={28} className="opacity-60" />
         <div className="font-medium text-fg-2">No artifacts yet</div>
-        <div>Ask Cruz-Vibe for a web page, a React component, a diagram, a document or a whole project. It opens here with a live preview.</div>
+        <div>Ask CruzCode for a web page, a React component, a diagram, a document or a whole project. It opens here with a live preview.</div>
       </div>
     );
 
@@ -264,11 +264,11 @@ export function ArtifactPreview({ a }: { a: Artifact }) {
 
 const SANDBOX = 'allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-pointer-lock';
 
-// Reports runtime errors from an HTML preview to the app, so Cruz-Vibe can validate and fix it.
+// Reports runtime errors from an HTML preview to the app, so CruzCode can validate and fix it.
 const ERROR_REPORTER = `<script>(function(){var s=0;function r(m){if(s++<3)parent.postMessage({type:'cruz-html-error',message:String(m)},'*')}window.addEventListener('error',function(e){r((e.message||'Error')+(e.lineno?' (line '+e.lineno+')':''))});window.addEventListener('unhandledrejection',function(e){r('Unhandled promise rejection: '+(e.reason&&e.reason.message||e.reason))})})()</script>`;
 
 const autoFixes = new Map<string, number>();
-/** "Always validate": when the newest version of an artifact fails in the preview, send the error to Cruz-Vibe to fix (twice at most). */
+/** "Always validate": when the newest version of an artifact fails in the preview, send the error to CruzCode to fix (twice at most). */
 function useAutoFix(a: Artifact | undefined, err: string | null, kind: string) {
   useEffect(() => {
     if (!err || !a) return;
@@ -281,7 +281,7 @@ function useAutoFix(a: Artifact | undefined, err: string | null, kind: string) {
       const n = autoFixes.get(key) ?? 0;
       if (n >= 2) return;
       autoFixes.set(key, n + 1);
-      void api('/api/send', { conv: conv.id, auto: true, text: `Cruz-Vibe validated the ${kind} artifact "${a.title}" and it fails in the preview:\n\n${err}\n\nFix the cause and write the whole artifact again with the same id.` }).catch(() => {});
+      void api('/api/send', { conv: conv.id, auto: true, text: `CruzCode validated the ${kind} artifact "${a.title}" and it fails in the preview:\n\n${err}\n\nFix the cause and write the whole artifact again with the same id.` }).catch(() => {});
     }, 1500);
     return () => clearTimeout(t);
   }, [err, a?.id, (a as any)?.nodeId]);
@@ -338,7 +338,7 @@ function ReactFrame({ code, a }: { code: string; a?: Artifact }) {
           <div className="mb-1 text-[12.5px] font-semibold text-err">The component failed to render</div>
           <pre className="max-h-32 overflow-auto font-mono text-[11.5px] whitespace-pre-wrap text-fg-2">{err}</pre>
           <Button size="sm" variant="outline" className="mt-2" onClick={fix}>
-            <Wand2 size={13} /> Ask Cruz-Vibe to fix it
+            <Wand2 size={13} /> Ask CruzCode to fix it
           </Button>
         </div>
       )}
@@ -449,13 +449,13 @@ function ProjectRun({ a }: { a: Artifact }) {
       <div className="text-[15px] font-semibold">{a.title}</div>
       <div className="mt-1 text-[13px] text-muted">{a.files?.length ?? 0} files · {fmtBytes((a.files ?? []).reduce((s, f) => s + f.content.length, 0))}</div>
       <div className="mt-5 grid gap-2.5">
-        <ActionRow icon={<Terminal size={16} />} title="Open in Project mode" desc="Save the files to a folder and let Cruz-Vibe install, run, test and keep improving the project there." onClick={() => run(true)} disabled={busy || !a.complete || !conv} primary />
+        <ActionRow icon={<Terminal size={16} />} title="Open in Project mode" desc="Save the files to a folder and let CruzCode install, run, test and keep improving the project there." onClick={() => run(true)} disabled={busy || !a.complete || !conv} primary />
         <ActionRow icon={<FolderDown size={16} />} title="Save to folder" desc={`Write the files into ${useStore.getState().server?.projectsDir.replace(useStore.getState().server?.home ?? '', '~')}/`} onClick={() => run(false)} disabled={busy || !a.complete} />
         <ActionRow icon={<Download size={16} />} title="Download as .zip" desc="One archive with every file." onClick={() => downloadZip(a)} disabled={!a.complete} />
         <ActionRow
           icon={<Package size={16} />}
           title={PACKAGE.title}
-          desc={hasPackaging ? `This project includes packaging scripts. Open it in Project mode and Cruz-Vibe builds the ${PACKAGE.file}.` : `Open it in Project mode, then use Package to add scripts and build a ${PACKAGE.file}.`}
+          desc={hasPackaging ? `This project includes packaging scripts. Open it in Project mode and CruzCode builds the ${PACKAGE.file}.` : `Open it in Project mode, then use Package to add scripts and build a ${PACKAGE.file}.`}
           onClick={async () => {
             await run(true);
             useStore.getState().setModal({ kind: 'package' });
@@ -620,11 +620,11 @@ function FilesView() {
             <ExternalLink size={12} />
           </button>
         </div>
-        {tree.files.length ? <FileTree files={tree.files} selected={sel} onSelect={(p) => setPanel({ file: p })} /> : <div className="px-3 py-2 text-[12.5px] text-muted">Empty folder. Ask Cruz-Vibe to build something.</div>}
+        {tree.files.length ? <FileTree files={tree.files} selected={sel} onSelect={(p) => setPanel({ file: p })} /> : <div className="px-3 py-2 text-[12.5px] text-muted">Empty folder. Ask CruzCode to build something.</div>}
       </div>
       <div className="min-w-0 flex-1 overflow-auto">
         {!content ? (
-          <div className="flex h-full items-center justify-center px-8 text-center text-[13px] text-muted">Select a file to view it. Files update as Cruz-Vibe works.</div>
+          <div className="flex h-full items-center justify-center px-8 text-center text-[13px] text-muted">Select a file to view it. Files update as CruzCode works.</div>
         ) : content.note === 'image' ? (
           <div className="flex h-full items-center justify-center p-6">
             <img src={`/p/${previewToken}/${conv.id}/${content.path}`} className="max-h-full max-w-full" />
@@ -666,7 +666,7 @@ function LivePreview() {
       <div className="flex h-full flex-col items-center justify-center gap-2 px-10 text-center text-[13px] text-muted">
         <Eye size={26} className="opacity-60" />
         <div className="font-medium text-fg-2">Nothing to preview yet</div>
-        <div>When the project has an HTML page (index.html, or a build in dist/), it shows here and reloads as Cruz-Vibe edits it. Apps with a dev server: ask Cruz-Vibe to start it, then open its address in your browser.</div>
+        <div>When the project has an HTML page (index.html, or a build in dist/), it shows here and reloads as CruzCode edits it. Apps with a dev server: ask CruzCode to start it, then open its address in your browser.</div>
       </div>
     );
   const src = `/p/${previewToken}/${conv.id}/${current.split('/').map(encodeURIComponent).join('/')}?v=${nonce}`;

@@ -107,7 +107,7 @@ export function Composer({ conv, editing, onCancelEdit, onEditLast, autoFocus, p
   };
 
   const chooseFolder = async () => {
-    const r = await api<{ path: string | null }>('/api/pick-folder', { prompt: 'Choose the project folder Cruz-Vibe should work in' });
+    const r = await api<{ path: string | null }>('/api/pick-folder', { prompt: 'Choose the project folder CruzCode should work in' });
     if (r.path) await setOpt({ folder: r.path, mode: 'project' });
   };
 
@@ -201,7 +201,7 @@ export function Composer({ conv, editing, onCancelEdit, onEditLast, autoFocus, p
           <button
             onClick={() => (folder ? setOpt({ mode: 'project' }) : enterCode(conv ?? null))}
             className={clsx('flex items-center gap-1 rounded-md px-2 py-1', mode === 'project' ? 'bg-hover text-fg' : 'text-muted hover:text-fg')}
-            title="Project mode: Cruz-Vibe reads, writes and runs code in a folder"
+            title="Project mode: CruzCode reads, writes and runs code in a folder"
           >
             <Code2 size={13} /> <span className="@max-[540px]:hidden">Code</span>
           </button>
@@ -251,7 +251,7 @@ export function AutoApproveSwitch({ conv }: { conv: Conversation | null }) {
       role="switch"
       aria-checked={on}
       onClick={flip}
-      title={on ? 'Auto-approve is on: Cruz-Vibe writes, deletes and runs commands without asking' : 'Auto-approve: let Cruz-Vibe work without asking, so you can walk away'}
+      title={on ? 'Auto-approve is on: CruzCode writes, deletes and runs commands without asking' : 'Auto-approve: let CruzCode work without asking, so you can walk away'}
       className={clsx('flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-[12.5px]', on ? 'bg-err/15 text-err' : 'text-fg-2 hover:bg-hover hover:text-fg')}
     >
       <span className={clsx('relative h-4 w-7 rounded-full transition-colors', on ? 'bg-err' : 'bg-line-2')}>

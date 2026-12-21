@@ -1,5 +1,5 @@
 // Project knowledge search. When a project's files fit in the model's context they all go in, as before. When
-// they don't (a small local model, a big set of files), Cruz-Vibe splits them into passages and gives the model only
+// they don't (a small local model, a big set of files), CruzCode splits them into passages and gives the model only
 // the passages that match the question:
 //   - keyword search (BM25), always available, no model needed;
 //   - plus meaning search, when the model server also offers an embedding model (e.g. Ollama's

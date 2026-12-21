@@ -6,7 +6,7 @@ import { useStore } from '../src/store';
 import { calls, replies } from './setup';
 
 const tick = () => act(() => new Promise((r) => setTimeout(r, 20)));
-const projectConv = { id: 'c1', mode: 'project', folder: '/Users/me/Cruz-Vibe Projects/timer', title: 'timer', nodes: {}, current: null };
+const projectConv = { id: 'c1', mode: 'project', folder: '/Users/me/CruzCode Projects/timer', title: 'timer', nodes: {}, current: null };
 
 beforeEach(() => useStore.setState({ conv: projectConv as any }));
 

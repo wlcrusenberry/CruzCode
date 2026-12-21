@@ -104,7 +104,7 @@ export function App() {
       </main>
       {!connected && (
         <div className="fixed top-3 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-full border border-warn/50 bg-card px-4 py-1.5 text-[12.5px] shadow-pop">
-          <WifiOff size={13} className="text-warn" /> Reconnecting to the Cruz-Vibe engine…
+          <WifiOff size={13} className="text-warn" /> Reconnecting to the CruzCode engine…
         </div>
       )}
       {modal?.kind === 'settings' && <SettingsModal tab={modal.tab} />}
@@ -137,6 +137,8 @@ function runCommand(cmd: string) {
       return startTour();
     case 'help':
       return st.setModal({ kind: 'settings', tab: 'help' });
+    case 'about':
+      return st.setModal({ kind: 'settings', tab: 'about' });
     case 'stop':
       return stopConversation();
     case 'diagnostics':

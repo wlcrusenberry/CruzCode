@@ -147,7 +147,7 @@ test('trash: Git discard and branch delete can be undone', async () => {
   const r = await T.restoreFromTrash(b.trashed);
   assert.equal((await G.git(a, ['rev-parse', 'idea'])).out.trim(), sha, 'the branch is back with its commit, even after git gc');
   assert.equal(r.note, undefined);
-  assert.equal((await G.git(a, ['show-ref'])).out.includes('cruz-vibe-trash'), false, 'the keep-alive ref is cleaned up');
+  assert.equal((await G.git(a, ['show-ref'])).out.includes('cruzcode-trash'), false, 'the keep-alive ref is cleaned up');
 });
 
 test('trash: the server lists, restores and erases; connections keep their API key safely', async () => {

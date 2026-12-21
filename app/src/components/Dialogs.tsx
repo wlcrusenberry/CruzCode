@@ -190,11 +190,11 @@ export function PackageModal() {
             )}
             {d.target === 'windows' ? (
               <p className="text-[12px] text-muted">
-                Cruz-Vibe writes <code>packaging\build-installer.ps1</code> and helper scripts into the project, then runs them in this chat and fixes any errors. You approve each command unless Auto-approve is on. With Inno Setup installed you get a setup.exe, otherwise a .zip. The installer is unsigned, so Windows SmartScreen warns on first run; to sign it, set <code>SIGNTOOL_CMD</code> (see packaging\make-installer.ps1).
+                CruzCode writes <code>packaging\build-installer.ps1</code> and helper scripts into the project, then runs them in this chat and fixes any errors. You approve each command unless Auto-approve is on. With Inno Setup installed you get a setup.exe, otherwise a .zip. The installer is unsigned, so Windows SmartScreen warns on first run; to sign it, set <code>SIGNTOOL_CMD</code> (see packaging\make-installer.ps1).
               </p>
             ) : (
             <p className="text-[12px] text-muted">
-              Cruz-Vibe writes <code>packaging/build-dmg.sh</code> and helper scripts into the project, then runs them in this chat and fixes any errors. You approve each command unless Auto-approve is on. The result is ad-hoc signed: it opens on other Macs with right-click → Open. For public distribution, set <code>SIGN_IDENTITY</code> and <code>NOTARY_PROFILE</code> (see packaging/make-dmg.sh).
+              CruzCode writes <code>packaging/build-dmg.sh</code> and helper scripts into the project, then runs them in this chat and fixes any errors. You approve each command unless Auto-approve is on. The result is ad-hoc signed: it opens on other Macs with right-click → Open. For public distribution, set <code>SIGN_IDENTITY</code> and <code>NOTARY_PROFILE</code> (see packaging/make-dmg.sh).
             </p>
             )}
           </>
@@ -311,7 +311,7 @@ export function PublishModal() {
         <div className="flex justify-center p-6"><Spinner /></div>
       ) : notProject ? (
         <div className="space-y-4 p-1">
-          <p className="text-[13.5px] text-fg-2">Publishing needs a project folder. Switch this chat to Code mode first, then Cruz-Vibe can push it to GitHub.</p>
+          <p className="text-[13.5px] text-fg-2">Publishing needs a project folder. Switch this chat to Code mode first, then CruzCode can push it to GitHub.</p>
           <Button variant="primary" onClick={async () => { const f = await chatToCode(conv!.id, false); if (f) await load(); }}>
             <Code2 size={14} /> Switch to Code mode
           </Button>
@@ -343,7 +343,7 @@ export function PublishModal() {
       ) : (
         <div className="space-y-3 p-1">
           <p className="text-[13px] text-fg-2">
-            <button className="text-accent hover:underline" onClick={() => useStore.getState().setModal({ kind: 'settings', tab: 'github' })}>Connect GitHub</button> and Cruz-Vibe will create the repository and push for you — or paste an existing remote address:
+            <button className="text-accent hover:underline" onClick={() => useStore.getState().setModal({ kind: 'settings', tab: 'github' })}>Connect GitHub</button> and CruzCode will create the repository and push for you — or paste an existing remote address:
           </p>
           <Field label="Remote URL"><input className={inputCls} value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://github.com/you/repo.git" /></Field>
           <div className="flex justify-end gap-2">

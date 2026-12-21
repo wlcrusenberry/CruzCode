@@ -44,7 +44,7 @@ describe('shared memory', () => {
 });
 
 describe('deleting a project', () => {
-  const plan = { chats: [{ id: 'c1', title: 'Pasta' }, { id: 'c2', title: 'Soup' }], knowledge: 1, attachments: 0, folders: [{ path: '/Users/me/Cruz-Vibe Projects/Recipes' }, { path: '/Users/me', kept: 'it holds more than this project' }] };
+  const plan = { chats: [{ id: 'c1', title: 'Pasta' }, { id: 'c2', title: 'Soup' }], knowledge: 1, attachments: 0, folders: [{ path: '/Users/me/CruzCode Projects/Recipes' }, { path: '/Users/me', kept: 'it holds more than this project' }] };
 
   it('asks whether everything goes, shows exactly which folders, and sends the choice', async () => {
     replies['/api/projects/p1/delete-plan'] = { plan };
@@ -52,7 +52,7 @@ describe('deleting a project', () => {
     render(<DeleteProjectDialog id="p1" name="Recipes" onClose={() => {}} />);
     await tick();
     expect(screen.getByText(/Do you also want to delete all the data and files/)).toBeTruthy();
-    expect(screen.getByText('/Users/me/Cruz-Vibe Projects/Recipes')).toBeTruthy();
+    expect(screen.getByText('/Users/me/CruzCode Projects/Recipes')).toBeTruthy();
     expect(screen.getByText(/because it holds more than this project/)).toBeTruthy();
     fireEvent.click(screen.getByLabelText(/Yes, delete everything/));
     fireEvent.click(screen.getByText('Delete everything'));

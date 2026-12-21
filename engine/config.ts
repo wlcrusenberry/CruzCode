@@ -1,11 +1,11 @@
-// Settings: a global config in ~/.cruz-vibe, plus per-project .cruz/ settings (Claude Code-style files are read too).
+// Settings: a global config in ~/.cruzcode, plus per-project .cruz/ settings (Claude Code-style files are read too).
 import { VAULT_REF, vaultGet, vaultSet, vaultDelete, vaultKind } from './vault.ts';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
 export const VERSION = '0.0.3';
-export const HOME = process.env.CRUZ_HOME || path.join(os.homedir(), '.cruz-vibe');
+export const HOME = process.env.CRUZ_HOME || path.join(os.homedir(), '.cruzcode');
 
 export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'yolo';
 export type ToolCallMode = 'auto' | 'native' | 'prompt';
@@ -72,11 +72,11 @@ export type TeamConfig = {
   worker?: string;
 };
 
-/** A phone or tablet paired with Cruz-Vibe (engine/devices.ts). Only a hash of its key is kept. */
+/** A phone or tablet paired with CruzCode (engine/devices.ts). Only a hash of its key is kept. */
 export type PairedDevice = { id: string; name: string; hash: string; created: number; lastSeen?: number };
 
 export type DevicesConfig = {
-  /** Let phones and tablets on your network use Cruz-Vibe (off by default). */
+  /** Let phones and tablets on your network use CruzCode (off by default). */
   enabled?: boolean;
   /** The port they connect to (default 47830). */
   port?: number;
@@ -124,11 +124,11 @@ export type Config = {
   runCheck?: boolean;
   /** Auto: your model for a kind of task, "profile/model" (code, vision, reasoning, long, chat). */
   routePrefs?: Partial<Record<'code' | 'vision' | 'reasoning' | 'long' | 'chat', string>>;
-  /** Where new versions of Cruz-Vibe are published: the address of a latest.json made by scripts/release.mjs. */
+  /** Where new versions of CruzCode are published: the address of a latest.json made by scripts/release.mjs. */
   updateFeed?: string;
   /** How many chats may use one model server at once (default: Tiiny 1, others 2). */
   parallelPerServer?: number;
-  /** Use Cruz-Vibe from a phone or tablet on your network. */
+  /** Use CruzCode from a phone or tablet on your network. */
   devices?: DevicesConfig;
   /** Team mode: several agents split a task in Project mode. */
   team?: TeamConfig;

@@ -1,4 +1,4 @@
-// Direct mode: models the user runs themselves carry out every request. Cruz-Vibe adds no moderation, filtering or
+// Direct mode: models the user runs themselves carry out every request. CruzCode adds no moderation, filtering or
 // safety layer of its own anywhere. For uncensored / abliterated / heretic models this is always on, whatever the
 // settings and wherever the model is hosted; a reply that still declines is retried with stronger instructions.
 

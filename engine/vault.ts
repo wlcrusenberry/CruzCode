@@ -1,6 +1,6 @@
 // Where secrets (API keys, the GitHub token) live, instead of the plain config file:
-//   macOS   the login Keychain (generic passwords, service "Cruz-Vibe"), through /usr/bin/security
-//   Windows Windows Data Protection (DPAPI): encrypted to the user's Windows account, in %APPDATA%\Cruz-Vibe\secrets
+//   macOS   the login Keychain (generic passwords, service "CruzCode"), through /usr/bin/security
+//   Windows Windows Data Protection (DPAPI): encrypted to the user's Windows account, in %APPDATA%\CruzCode\secrets
 //   other   the config file (readable only by the user), as before
 // The config file then keeps "@vault" in place of each secret. Secrets never travel on a command line: they go
 // to the helper programs on stdin, so other processes can't read them from the process list.
@@ -11,7 +11,7 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 
 export const VAULT_REF = '@vault';
-const SERVICE = () => process.env.CRUZ_VAULT_SERVICE || 'Cruz-Vibe';
+const SERVICE = () => process.env.CRUZ_VAULT_SERVICE || 'CruzCode';
 const cache = new Map<string, string | null>();
 
 export type VaultKind = 'keychain' | 'dpapi' | 'file';
@@ -28,7 +28,7 @@ export const vaultName = () => ({ keychain: 'macOS Keychain', dpapi: 'Windows Da
 const sq = (s: string) => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 
 function dpapiDir() {
-  const base = process.env.CRUZ_DATA || path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'Cruz-Vibe');
+  const base = process.env.CRUZ_DATA || path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'CruzCode');
   return path.join(base, 'secrets');
 }
 const dpapiFile = (name: string) => path.join(dpapiDir(), crypto.createHash('sha256').update(name).digest('hex').slice(0, 32) + '.dpapi');
@@ -43,7 +43,7 @@ export function vaultSet(name: string, secret: string): boolean {
     if (kind === 'keychain') {
       // `security -i` reads one command per line: a line break in a name or secret would start a second command
       if (/[\x00-\x1f\x7f]/.test(name + secret)) return false;
-      const r = spawnSync('/usr/bin/security', ['-i'], { input: `add-generic-password -U -s ${sq(SERVICE())} -a ${sq(name)} -l ${sq(`Cruz-Vibe: ${name}`)} -w ${sq(secret)}\n`, encoding: 'utf8', timeout: 20000 });
+      const r = spawnSync('/usr/bin/security', ['-i'], { input: `add-generic-password -U -s ${sq(SERVICE())} -a ${sq(name)} -l ${sq(`CruzCode: ${name}`)} -w ${sq(secret)}\n`, encoding: 'utf8', timeout: 20000 });
       if (r.status !== 0 || /error|fail/i.test(r.stderr ?? '')) return false;
     } else {
       const r = ps('[Console]::In.ReadToEnd() | ConvertTo-SecureString -AsPlainText -Force | ConvertFrom-SecureString', secret);
@@ -68,6 +68,14 @@ export function vaultGet(name: string): string | undefined {
     if (kind === 'keychain') {
       const r = spawnSync('/usr/bin/security', ['find-generic-password', '-s', SERVICE(), '-a', name, '-w'], { encoding: 'utf8', timeout: 20000 });
       if (r.status === 0) v = r.stdout.replace(/\n$/, '');
+      else if (!process.env.CRUZ_VAULT_SERVICE) {
+        // saved before the app was renamed (Keychain service "Cruz-Vibe"): copy it to the new name, keep the old one
+        const old = spawnSync('/usr/bin/security', ['find-generic-password', '-s', 'Cruz' + '-Vibe', '-a', name, '-w'], { encoding: 'utf8', timeout: 20000 });
+        if (old.status === 0) {
+          v = old.stdout.replace(/\n$/, '');
+          if (v) vaultSet(name, v);
+        }
+      }
     } else if (kind === 'dpapi' && fs.existsSync(dpapiFile(name))) {
       const r = ps(
         '$s = [Console]::In.ReadToEnd().Trim() | ConvertTo-SecureString; [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s))',

@@ -48,7 +48,7 @@ test('update feed: setting, checking, and bad feeds', async () => {
     assert.equal((await call('/api/update/install', {})).status, 400);
     // a broken feed is reported, not thrown
     body = '{"hello": 1}';
-    assert.match((await call('/api/update')).json.error, /not a Cruz-Vibe latest.json/);
+    assert.match((await call('/api/update')).json.error, /not a CruzCode latest.json/);
     body = 'not json';
     assert.ok((await call('/api/update')).json.error);
     await call('/api/config', { updateFeed: feed.replace('latest', 'missing') });

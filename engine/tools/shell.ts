@@ -127,7 +127,7 @@ export const Bash: Tool = {
         else if (ctx.signal.aborted) text += '\n[Interrupted by the user]';
         else if (code !== 0) text += `\n[Exit code ${code ?? sig}]`;
         if (lingering && !timedOut && !ctx.signal.aborted)
-          text += '\n[A process this command started is still running and holding its output; Cruz-Vibe stopped waiting for it. To run something in the background, use run_in_background.]';
+          text += '\n[A process this command started is still running and holding its output; CruzCode stopped waiting for it. To run something in the background, use run_in_background.]';
         resolve({ text, isError: timedOut || (code !== 0 && code !== null) || !!sig });
       }
     });

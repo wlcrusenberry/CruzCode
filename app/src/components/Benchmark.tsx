@@ -1,4 +1,4 @@
-// Settings → Benchmark: run Cruz-Vibe's coding tasks against a connected model and compare the results over time.
+// Settings → Benchmark: run CruzCode's coding tasks against a connected model and compare the results over time.
 import { useEffect, useState } from 'react';
 import clsx from 'clsx';
 import { Check, X, Play, Square } from 'lucide-react';
@@ -62,7 +62,7 @@ export function Benchmark() {
         <h2 className="text-[17px] font-semibold">Benchmark</h2>
         <p className="mt-1 text-[13px] text-fg-2">
           {tasks.length || 10} small coding tasks (fix a bug, add a function, rename across files, edit one line among look-alikes, make tests pass…), each in a fresh
-          folder and scored by code. Use it to see which of your models works best with Cruz-Vibe. Results also teach Auto which models do well at code.
+          folder and scored by code. Use it to see which of your models works best with CruzCode. Results also teach Auto which models do well at code.
         </p>
       </div>
 

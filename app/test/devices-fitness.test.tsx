@@ -68,7 +68,7 @@ describe('small models in Code mode', () => {
     const s = (model: string, passed: number) => ({ model, passed, total: 10, passRate: passed / 10, startedAt: '2026-12-19' });
     expect(codeFitness({ id: 'qwen3:4b' }).level).toBe('weak');
     expect(codeFitness({ id: 'qwen3:4b' }, [s('qwen3:4b', 9)]).level).toBe('good');
-    expect(codeFitness({ id: 'big:latest', params: '27B' }, [s('big', 2)])).toEqual({ level: 'weak', reason: 'It scored 2/10 on Cruz-Vibe’s coding benchmark.' });
+    expect(codeFitness({ id: 'big:latest', params: '27B' }, [s('big', 2)])).toEqual({ level: 'weak', reason: 'It scored 2/10 on CruzCode’s coding benchmark.' });
     expect(codeFitness({ id: 'gemma', params: '12B' }).level).toBe('good');
     expect(codeFitness({ id: '@auto' }).level).toBe('unknown');
   });

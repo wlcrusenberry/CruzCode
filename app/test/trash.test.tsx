@@ -91,7 +91,7 @@ describe('Files the AI deletes in Code mode', () => {
     };
     replies['/api/trash/restore'] = { ok: true, kind: 'ai-files', label: '3 files' };
     render(<Message node={c.nodes.a1} conv={c} isLast versionOf={() => ({ version: 1, versions: 1 })} />);
-    expect(screen.getByText(/The AI deleted 3 files\. Cruz-Vibe kept them in Recently Deleted for 7 days\./)).toBeTruthy();
+    expect(screen.getByText(/The AI deleted 3 files\. CruzCode kept them in Recently Deleted for 7 days\./)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
     await tick();
     expect(calls.find((x) => x.path === '/api/trash/restore')?.body).toEqual({ id: 'tkept123' });

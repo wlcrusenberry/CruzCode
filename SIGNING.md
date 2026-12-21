@@ -5,11 +5,11 @@ ad-hoc-signed Mac app, an unsigned Windows installer and no update feed.
 
 ## Updates
 
-Cruz-Vibe updates itself from a feed you host. Only bundles signed with your update key are installed: the
+CruzCode updates itself from a feed you host. Only bundles signed with your update key are installed: the
 public key is built into the app (`src-tauri/tauri.conf.json` → `plugins.updater.pubkey`).
 
 1. The key pair is in `~/.cruz-release/updater.key` (private, never commit it) and `updater.key.pub`.
-   Back up the private key: without it, installed copies of Cruz-Vibe can't be updated.
+   Back up the private key: without it, installed copies of CruzCode can't be updated.
    To make a new one: `npx tauri signer generate -w ~/.cruz-release/updater.key`, then put the contents of
    `updater.key.pub` in `tauri.conf.json`. Copies built with the old key won't accept updates signed with the new one.
    A password-protected key: set `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
@@ -19,14 +19,14 @@ public key is built into the app (`src-tauri/tauri.conf.json` → `plugins.updat
    The app reads the feed through its own local engine, so http addresses work too (a server on your
    network): what keeps updates safe is the signature check, which every download must pass. Prefer
    https for a feed on the internet.
-4. In Cruz-Vibe: **Settings → About → Update feed**, enter the address of `latest.json`. Cruz-Vibe checks 20 seconds
+4. In CruzCode: **Settings → About → Update feed**, enter the address of `latest.json`. CruzCode checks 20 seconds
    after it starts and every 6 hours after that. You can also use **Check for Updates…** in the menu.
    It asks before it installs.
 
 ## macOS: Developer ID and notarization
 
-Without this, every Mac except the one that built Cruz-Vibe blocks it on first launch (*"Cruz-Vibe" Not Opened*), and
-people have to allow it in System Settings → Privacy & Security. With it, Cruz-Vibe opens like any app.
+Without this, every Mac except the one that built CruzCode blocks it on first launch (*"CruzCode" Not Opened*), and
+people have to allow it in System Settings → Privacy & Security. With it, CruzCode opens like any app.
 
 One-time setup (needs an [Apple Developer](https://developer.apple.com/programs/) membership, $99/year):
 
@@ -57,7 +57,7 @@ Set `CRUZ_WIN_SIGN_COMMAND` to a command that signs the file `%1` in place. From
 (`brew install osslsigncode`) works with a .pfx certificate:
 
 ```bash
-export CRUZ_WIN_SIGN_COMMAND='osslsigncode sign -pkcs12 /path/cert.pfx -pass "$PFX_PASSWORD" -n Cruz-Vibe -t http://timestamp.digicert.com -in %1 -out %1.signed && mv %1.signed %1'
+export CRUZ_WIN_SIGN_COMMAND='osslsigncode sign -pkcs12 /path/cert.pfx -pass "$PFX_PASSWORD" -n CruzCode -t http://timestamp.digicert.com -in %1 -out %1.signed && mv %1.signed %1'
 ```
 
 Cloud signing services (Azure Trusted Signing, SignPath, a hardware token through jsign) work the same way:

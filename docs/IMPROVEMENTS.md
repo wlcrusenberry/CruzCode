@@ -1,4 +1,4 @@
-# Cruz-Vibe: code review and improvement plan
+# CruzCode: code review and improvement plan
 
 *Reviewed 2026-12-20, at version 0.0.2 (commit a7355c5). The review covers all ~29,000 lines in 180 files: engine, interface,
 desktop shell, build, release, CI, tests and docs. Each area was read in full, and the most important findings were checked
@@ -6,7 +6,7 @@ against the code by hand.*
 
 ## The short version
 
-Cruz-Vibe already does a great deal, and does most of it well:
+CruzCode already does a great deal, and does most of it well:
 - a real coding agent with repairs for small models;
 - three kinds of model server, with Auto routing that learns;
 - artifacts with offline previews;
@@ -49,9 +49,9 @@ Effort: **S** = under an hour, **M** = a few hours, **L** = a day or more.
 | S5 | **A paired phone can reach almost everything.** Only 5 routes are blocked (`server.ts:1203`). A phone, or anyone who sniffs its cookie on plain Wi-Fi, can still: open any file or app on the Mac (`/api/open`); write files anywhere (`/api/write-project` with an absolute folder); point a chat at `/` and read any file; switch the default permission mode to Full auto; change the update feed; send a saved key to any address (S6); take the Mac's GitHub CLI token; delete GitHub repositories; and install updates. | `server.ts:1203` | Turn this into an **allow-list**. Give every route a `remote: 'allow' \| 'deny'` flag, defaulting to deny. Phones get chat, send, stop, answer, state, events, conversations (without folder or permission changes) and uploads. Make Tailscale-only the default, or warn clearly on plain Wi-Fi. | M |
 | S6 | **Connect can send your saved API key to any address.** When the key field shows `••••`, the saved key for profile `name` is reused with whatever `url` is posted. | `server.ts:1527-1535` | Reuse the saved key only when the type and the normalized base URL match the saved profile. Otherwise require the key again. | S |
 | S7 | **A git command can be injected through `remote`.** `pull`, `push` and `remote-remove` put `b.remote` into git's arguments unchecked. `{"remote":"--upload-pack=touch /tmp/x"}` runs a command. | `git.ts:266, 274-276, 295` | Validate remote names with `^[\w.-]+$` (remote-add already does this) and branches with `safeRef`. Put `--` before positional arguments, including in `clone`. | S |
-| S8 | **The app window can be steered to an outside site.** Navigation is allowed if the address *starts with* the engine's text address. `http://127.0.0.1:47317@evil.example/` passes, and loads a remote page in the Cruz-Vibe window with no address bar. `data:` pages are also allowed. | `src-tauri/src/main.rs:211-226` | Parse the URL and compare scheme, host and port exactly. Drop `data:` for top-level navigation. | S |
+| S8 | **The app window can be steered to an outside site.** Navigation is allowed if the address *starts with* the engine's text address. `http://127.0.0.1:47317@evil.example/` passes, and loads a remote page in the CruzCode window with no address bar. `data:` pages are also allowed. | `src-tauri/src/main.rs:211-226` | Parse the URL and compare scheme, host and port exactly. Drop `data:` for top-level navigation. | S |
 | S9 | **Artifacts and Markdown can reach the internet** despite the "no network" promise. HTML and React previews can `fetch` anywhere. Markdown loads `![](https://…)` images from model output, which can serve as a tracking pixel via prompt injection. `tauri.conf.json` has `csp: null`. | `Panel.tsx:302`, `app/preview/runtime.ts`, `Markdown.tsx:24-48` | Inject a CSP into srcDoc and `preview.html`: `default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:`. Add an "Allow network" toggle per artifact. In Markdown, show remote images as click-to-load. | S |
-| S10 | **WebSearch is auto-approved**, so a prompt-injected model can leak secrets inside search queries. `@path` memory imports can also pull any file (e.g. `@~/.aws/credentials`) into the prompt. | `permissions.ts:132`, `tools/web.ts:99`, `context.ts:38` | Treat WebSearch like WebFetch: ask once per session, or allow it by rule. Limit `@` imports to the project and `~/.cruz-vibe`. | S |
+| S10 | **WebSearch is auto-approved**, so a prompt-injected model can leak secrets inside search queries. `@path` memory imports can also pull any file (e.g. `@~/.aws/credentials`) into the prompt. | `permissions.ts:132`, `tools/web.ts:99`, `context.ts:38` | Treat WebSearch like WebFetch: ask once per session, or allow it by rule. Limit `@` imports to the project and `~/.cruzcode`. | S |
 | S11 | **MCP tools are trusted when they claim to be read-only.** `readOnlyHint` decides both auto-approval and parallel running; the MCP spec says hints are untrusted. | `mcp.ts`, `permissions.ts` | Auto-allow an MCP tool only when the user has allowed that server or tool. | S |
 | S12 | **Secrets stored in plain text, plus Keychain command injection.** Custom `headers` (often `Authorization: Bearer …`) and MCP `env` are kept in plain text and returned unmasked by `GET /api/config`, including to phones. `vaultSet` writes commands to `security -i` without escaping newlines, so a newline in a profile name starts a new Keychain command. | `config.ts:34, 46, 243-253`, `vault.ts:44` | Reject control characters in profile names and secrets. Vault-store header values that look like auth and mask them in GET responses. | S |
 | S13 | **The GitHub token is visible to git hooks.** `CRUZ_GH_TOKEN` is in the environment of push, pull and fetch, so a repo's `pre-push` hook (which a Full-auto AI can write) can read it. | `git.ts:29-33` | Pass `-c core.hooksPath=/dev/null` when a token is in use, or hand the token over through a one-time pipe or temp file. | S |
@@ -95,7 +95,7 @@ Effort: **S** = under an hour, **M** = a few hours, **L** = a day or more.
 | B15 | **WebFetch reads the whole response into memory.** | `tools/web.ts:74` | Stream the body and stop at about 5 MB. |
 | B16 | **`/model` in the CLI keeps the old model's context window, vision and tool mode.** | `commands.ts:103-118` | Add `Provider.setModel()`, which resets those and describes the new model. |
 | B17 | **The refusal detector catches helpful answers** such as "I can't give live prices, but here's how…" and retries them, which pushes the model to invent data. The no-refusal rule stays; only the false matches change. | `direct.ts:39-60` | Ignore matches followed closely by "but", "however", "here's" or "instead". Drop the bare `^as an ai`. |
-| B18 | **Small engine bugs:** <br>• CRLF `SKILL.md` files leak their frontmatter. <br>• An object given for a string parameter becomes one-line JSON (pretty-print it). <br>• `git log` takes `n` unclamped. <br>• Help text and setup still say `~/.cruz` (now `~/.cruz-vibe`). | `tools/misc.ts:136`, `agent.ts:751`, `git.ts:227`, `cli.ts`, `setup.ts:61` | as described |
+| B18 | **Small engine bugs:** <br>• CRLF `SKILL.md` files leak their frontmatter. <br>• An object given for a string parameter becomes one-line JSON (pretty-print it). <br>• `git log` takes `n` unclamped. <br>• Help text and setup still say `~/.cruz` (now `~/.cruzcode`). | `tools/misc.ts:136`, `agent.ts:751`, `git.ts:227`, `cli.ts`, `setup.ts:61` | as described |
 
 ### Interface
 | # | Problem | Where | Fix |
@@ -111,7 +111,7 @@ Effort: **S** = under an hour, **M** = a few hours, **L** = a day or more.
 | U9 | **Permission cards can be answered twice**, and their errors are silent. | `Message.tsx:375-397` | Disable the buttons while sending, and show a toast on error. |
 | U10 | **The branch ‹ › arrows don't update when a reply starts or stops.** | `Message.tsx:29` | Subscribe: `useStore(s => !!s.lives[conv.id])`. |
 | U11 | **About 20 actions fail silently** (no `catch`), and two spinners can spin forever (Settings when `/api/config` fails; Connect when the engine is unreachable). | list in the interface review: `ChatView.tsx:141-151`, `Sidebar.tsx:54-164`, `Projects.tsx:181, 230`, `Settings.tsx:77, 125-191, 913`, `Benchmark.tsx`, `Composer.tsx:259` | One `act(fn)` helper that shows a toast on error, `try/finally` around busy flags, and the ESLint rule `no-floating-promises`. |
-| U12 | **Clicking Code on a new chat creates a folder at once**, so empty folders pile up in `~/Cruz-Vibe Projects`. | `Composer.tsx:188`, `tocode.ts:41` | Create the folder on the first send. |
+| U12 | **Clicking Code on a new chat creates a folder at once**, so empty folders pile up in `~/CruzCode Projects`. | `Composer.tsx:188`, `tocode.ts:41` | Create the folder on the first send. |
 | U13 | **In-page `#anchor` and footnote links break** (they are sent to the system browser). | `Markdown.tsx:28-38` | Handle `#…` links inside the page. |
 
 ## 4. Speed
@@ -149,10 +149,10 @@ Effort: **S** = under an hour, **M** = a few hours, **L** = a day or more.
 
 | # | Problem | Fix |
 |---|---|---|
-| R1 | **The release never runs the engine in its final, signed form.** Tauri re-signs it with the hardened runtime, so a wrong entitlement would ship an app whose engine dies at launch, and every check would still pass. | After `codesign --verify`, run the smoke test on `Cruz-Vibe.app/Contents/MacOS/cruz-engine`, with `CRUZ_RESOURCES` pointing into the app, and briefly launch the app. |
+| R1 | **The release never runs the engine in its final, signed form.** Tauri re-signs it with the hardened runtime, so a wrong entitlement would ship an app whose engine dies at launch, and every check would still pass. | After `codesign --verify`, run the smoke test on `CruzCode.app/Contents/MacOS/cruz-engine`, with `CRUZ_RESOURCES` pointing into the app, and briefly launch the app. |
 | R2 | **A failure after the version bump uses up a number.** Only the gates come before the bump; Rust compile errors show up inside `tauri build`, after it. | Add `cargo check` (and `cargo xwin check`) to the gates. Restore the 4 version files on any later failure. |
 | R3 | **A release can include a Windows installer CI never tested.** | Before building Windows, require a clean `git status` and a green Windows CI run for `HEAD` (`gh run list --commit`), or an explicit `--allow-untested-windows`. Tag every release (`git tag v0.0.x`). |
-| R4 | **Same-version rebuilds (`-build2`) can't reach users through the updater**, and the old Cruz 2.x/0.0.x files share `dist/updates` with Cruz-Vibe. | Refuse to rewrite `latest.json` for an already released version. Move the old product's files to `dist/legacy-cruz/`. Treat git tags as the list of used versions, not `dist/`. |
+| R4 | **Same-version rebuilds (`-build2`) can't reach users through the updater**, and the old Cruz 2.x/0.0.x files share `dist/updates` with CruzCode. | Refuse to rewrite `latest.json` for an already released version. Move the old product's files to `dist/legacy-cruz/`. Treat git tags as the list of used versions, not `dist/`. |
 | R5 | **Release output is matched with `includes(VERSION)`**, so 0.0.1 can pick up a stale 0.0.10 file. | Match exact file names, and clear `bundle/dmg` and `bundle/nsis` first. |
 | R6 | **No macOS CI, no checks on pull requests, no Rust cache.** | Add `pull_request:`, a `macos-latest` job (check, tests, engine build, `cargo check`), `Swatinem/rust-cache`, `permissions: contents: read`, `concurrency`, and pin Node to the release's exact version. |
 | R7 | **The no-Anthropic check misses files.** It doesn't scan `tauri.conf.json`, `capabilities/`, `test/`, `.github/`, root configs, the README or the bundled engine. | Scan the repo root recursively, plus `dist/.engine/*.cjs`, and run the check inside `build-engine.mjs`. |
@@ -160,7 +160,7 @@ Effort: **S** = under an hour, **M** = a few hours, **L** = a day or more.
 | R9 | **The heart of the interface is untested**: sending, editing, stopping, streaming into rendered blocks, `parseSegments`, panel tabs. | Add tests for those, plus regression tests for U1–U3 and a render-count test for P1. |
 | R10 | **Timing-based tests will flake on slow Windows runners.** They use fixed 100 ms sleeps, and pick a random port without checking it's free. | Wait on events (the SSE `hello`, a request count) with a deadline; bind port 0 to get a free port. |
 | R11 | **The engine bundler is a set of regexes with no tests.** It handles only single-line, single-quoted imports, and a stray npm `require` would pass the smoke test but fail in the app. | Fail the bundle on any non-`node:` `require`, and add a fixture test. Or switch to `esbuild --bundle --platform=node --format=cjs` (already installed via Vite). |
-| R12 | **Dev tools and the test harness use the real Keychain service**, so connecting GitHub in the dev harness overwrites the installed app's token. | Set `CRUZ_VAULT=file` (or a `Cruz-Vibe-dev` service) in `dev.mjs`, `gui-dev.ts` and the release smoke test. |
+| R12 | **Dev tools and the test harness use the real Keychain service**, so connecting GitHub in the dev harness overwrites the installed app's token. | Set `CRUZ_VAULT=file` (or a `CruzCode-dev` service) in `dev.mjs`, `gui-dev.ts` and the release smoke test. |
 | R13 | **No test checks that the 4 version files agree.** | A one-line test. |
 
 ## 7. Structure and code health
@@ -196,8 +196,8 @@ Effort: **S** = under an hour, **M** = a few hours, **L** = a day or more.
   - Tabs and menus need proper roles.
   - Muted text (#8f8c83 on #30302d, 3.9:1) needs to be about #a29f95 to pass WCAG AA.
 - **Docs drift:**
-  - `docs/ARCHITECTURE.md` is still the old Mac-only "Cruz-Vibe 2 proposal": rewrite it.
-  - The README says `~/.cruz` (now `~/.cruz-vibe`) and Node 25.5+ (while `engines` says 22.18).
+  - `docs/ARCHITECTURE.md` is still the old Mac-only "CruzCode 2 proposal": rewrite it.
+  - The README says `~/.cruz` (now `~/.cruzcode`) and Node 25.5+ (while `engines` says 22.18).
   - `vite.config.ts` says port 5317 (dev uses 5173).
   - The `npx tauri dev` instructions skip the two build steps they need.
 

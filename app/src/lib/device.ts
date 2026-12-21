@@ -1,4 +1,4 @@
-// What Cruz-Vibe is running on, so the layout fits it: a computer, a tablet or a phone. Decided from the screen width,
+// What CruzCode is running on, so the layout fits it: a computer, a tablet or a phone. Decided from the screen width,
 // the kind of pointer (mouse or finger) and the browser, and re-checked when the window is resized or the device
 // is rotated. <html> gets data-device="phone|tablet|desktop" and the class "touch" on touch screens.
 import { useStore } from '../store';

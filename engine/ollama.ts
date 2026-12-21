@@ -1,5 +1,5 @@
 // Ollama's native API (/api/tags, /api/show, /api/chat). Used instead of Ollama's OpenAI-compatible routes because
-// only the native API lets Cruz-Vibe set the context window (num_ctx): Ollama's default of a few thousand tokens is far
+// only the native API lets CruzCode set the context window (num_ctx): Ollama's default of a few thousand tokens is far
 // too small for coding.
 import type { Msg, ToolSpec, ModelInfo, ContentPart } from './provider.ts';
 
@@ -57,7 +57,7 @@ export async function ollamaShow(base: string, headers: Record<string, string>, 
 
 const b64 = (url: string) => url.replace(/^data:[^;]+;base64,/, '');
 
-/** OpenAI-style messages (as Cruz-Vibe keeps them) to Ollama's shape. */
+/** OpenAI-style messages (as CruzCode keeps them) to Ollama's shape. */
 export function toOllamaMessages(messages: any[]): any[] {
   return messages.map((m) => {
     if (m.role === 'user' && Array.isArray(m.content)) {

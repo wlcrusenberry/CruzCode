@@ -16,7 +16,7 @@ if (!real) {
 }
 const engine = spawn(process.execPath, [path.join(ROOT, 'bin', 'cruz.js'), '--gui-server'], { env, stdio: ['pipe', 'inherit', 'inherit'] });
 const vite = spawn(process.execPath, [path.join(ROOT, 'node_modules', 'vite', 'bin', 'vite.js'), '--port', '5173'], { cwd: ROOT, stdio: 'inherit' });
-console.log('\n  Cruz-Vibe dev: http://localhost:5173/?token=devtoken\n');
+console.log('\n  CruzCode dev: http://localhost:5173/?token=devtoken\n');
 const stop = () => (engine.kill(), vite.kill(), process.exit(0));
 process.on('SIGINT', stop);
 process.on('SIGTERM', stop);

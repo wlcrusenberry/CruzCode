@@ -32,7 +32,7 @@ export function git(cwd: string, args: string[], o: { token?: string; input?: st
       pre.push('-c', 'credential.https://github.com.helper=', '-c', `credential.https://github.com.helper=!f() { test "$1" = get || exit 0; echo username=x-access-token; echo "password=$CRUZ_GH_TOKEN"; }; f`);
       env.CRUZ_GH_TOKEN = o.token;
       // no hooks while the token is in the environment: a repository's own hook could read it
-      pre.push('-c', `core.hooksPath=${path.join(os.tmpdir(), 'cruz-vibe-no-hooks')}`);
+      pre.push('-c', `core.hooksPath=${path.join(os.tmpdir(), 'cruzcode-no-hooks')}`);
     }
     const child = spawn('git', [...pre, ...args], { cwd, env });
     let out = '';
@@ -177,7 +177,7 @@ async function identity(root: string, b: any): Promise<string[]> {
   const name = (await git(root, ['config', 'user.name'])).out.trim();
   const email = (await git(root, ['config', 'user.email'])).out.trim();
   const id: string[] = [];
-  if (!name) id.push('-c', `user.name=${b?.authorName || 'Cruz-Vibe user'}`);
+  if (!name) id.push('-c', `user.name=${b?.authorName || 'CruzCode user'}`);
   if (!email) id.push('-c', `user.email=${b?.authorEmail || 'cruz@localhost'}`);
   return id;
 }
@@ -248,7 +248,7 @@ export async function action(root: string, a: string, b: any, token?: string): P
       const r = await git(root, [...(await identity(root, b)), 'merge', '--no-edit', safeRef(b.branch)]);
       if (!r.ok) {
         const st = await status(root);
-        if (st.files.some((f) => f.conflicted)) return { ok: false, conflicts: st.files.filter((f) => f.conflicted).map((f) => f.path), message: 'Merge conflicts: resolve them (or ask Cruz-Vibe to), then commit. Or abort the merge.' };
+        if (st.files.some((f) => f.conflicted)) return { ok: false, conflicts: st.files.filter((f) => f.conflicted).map((f) => f.path), message: 'Merge conflicts: resolve them (or ask CruzCode to), then commit. Or abort the merge.' };
         throw new Error((r.err || r.out).trim());
       }
       return { ok: true, out: r.out.trim() };
@@ -262,7 +262,7 @@ export async function action(root: string, a: string, b: any, token?: string): P
       await must(root, ['branch', b.force ? '-D' : '-d', name]);
       const item = putInTrash('branch', name, { meta: { root, branch: name, sha }, detail: path.basename(root) });
       // a hidden ref keeps the branch's commits from being cleaned up by git while it waits in Recently Deleted
-      await git(root, ['update-ref', `refs/cruz-vibe-trash/${item.id}`, sha]);
+      await git(root, ['update-ref', `refs/cruzcode-trash/${item.id}`, sha]);
       return { ok: true, trashed: item.id };
     }
     case 'rename-branch':
@@ -286,7 +286,7 @@ export async function action(root: string, a: string, b: any, token?: string): P
       const r = await git(root, args, { token: await remoteToken(remote), timeoutMs: 300_000 });
       if (!r.ok) {
         const e = (r.err || r.out).trim();
-        if (/could not read Username|Authentication failed|403|terminal prompts disabled/i.test(e)) throw new Error(`${e}\n\nConnect GitHub in Settings → GitHub (or the Git panel) so Cruz-Vibe can push for you.`);
+        if (/could not read Username|Authentication failed|403|terminal prompts disabled/i.test(e)) throw new Error(`${e}\n\nConnect GitHub in Settings → GitHub (or the Git panel) so CruzCode can push for you.`);
         if (/rejected|fetch first|non-fast-forward/i.test(e)) throw new Error(`${e}\n\nThe remote has commits you don't have: pull first, then push.`);
         throw new Error(e);
       }
@@ -328,7 +328,7 @@ export async function clone(url: string, dest: string, token?: string): Promise<
 async function gh(token: string, p: string, init: RequestInit = {}) {
   const r = await fetch(GH_API + p, {
     ...init,
-    headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'Cruz-Vibe', ...(init.body ? { 'Content-Type': 'application/json' } : {}) },
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'CruzCode', ...(init.body ? { 'Content-Type': 'application/json' } : {}) },
     signal: AbortSignal.timeout(20_000),
   });
   const body: any = await r.json().catch(() => ({}));
@@ -448,7 +448,7 @@ export async function githubDeleteRepo(token: string, fullName: string, confirm:
   }
   const res = await fetch(GH_API + p, {
     method: 'DELETE',
-    headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'Cruz-Vibe' },
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'CruzCode' },
     signal: AbortSignal.timeout(20_000),
   });
   if (res.status === 403 || res.status === 404) {
@@ -470,11 +470,15 @@ onTrash('branch', {
     let name = branch;
     for (let i = 2; (await git(root, ['rev-parse', '--verify', '--quiet', `refs/heads/${name}`])).ok; i++) name = `${branch}-restored${i > 2 ? i - 1 : ''}`;
     await must(root, ['branch', name, sha]);
-    await git(root, ['update-ref', '-d', `refs/cruz-vibe-trash/${item.id}`]);
+    await git(root, ['update-ref', '-d', `refs/cruzcode-trash/${item.id}`]);
+    await git(root, ['update-ref', '-d', `refs/${'cruz' + '-vibe'}-trash/${item.id}`]); // kept before the rename
     return name !== branch ? `A branch named ${branch} exists now, so it came back as ${name}.` : undefined;
   },
   async purge(item) {
     const root = item.meta?.root;
-    if (root && fs.existsSync(root)) await git(root, ['update-ref', '-d', `refs/cruz-vibe-trash/${item.id}`]);
+    if (root && fs.existsSync(root)) {
+      await git(root, ['update-ref', '-d', `refs/cruzcode-trash/${item.id}`]);
+      await git(root, ['update-ref', '-d', `refs/${'cruz' + '-vibe'}-trash/${item.id}`]); // kept before the rename
+    }
   },
 });

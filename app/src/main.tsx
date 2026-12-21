@@ -8,7 +8,7 @@ window.addEventListener('error', (e) => console.error('[cruz]', e.error ?? e.mes
 window.addEventListener('unhandledrejection', (e) => console.error('[cruz] unhandled:', e.reason));
 
 createRoot(document.getElementById('root')!).render(
-  <ErrorBoundary label="The Cruz-Vibe window" full>
+  <ErrorBoundary label="The CruzCode window" full>
     <App />
   </ErrorBoundary>,
 );

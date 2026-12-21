@@ -9,7 +9,7 @@ earlier one: a rebuild of the same version is saved as `-build2`, `-build3`, …
 and fix any errors until the DMG exists. Templates are in this skill's `templates/` folder (path above): copy
 them into the project's `packaging/` folder rather than rewriting them.
 
-If the project has no `packaging/` folder yet, the Cruz-Vibe app's **Package as DMG** button (or you, by copying
+If the project has no `packaging/` folder yet, the CruzCode app's **Package as DMG** button (or you, by copying
 templates) creates it. If it already has `packaging/build-dmg.sh`, read it, then run it.
 
 ## 1. Identify the project type, then pick the route

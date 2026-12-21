@@ -1,4 +1,4 @@
-// One message: the user's bubble, or Cruz-Vibe's reply drawn from its blocks (thinking, text with artifacts, tool
+// One message: the user's bubble, or CruzCode's reply drawn from its blocks (thinking, text with artifacts, tool
 // cards, diffs, to-dos, permission questions), with copy / edit / regenerate and ‹ 1/2 › version switching.
 import { memo, useMemo, useState } from 'react';
 import clsx from 'clsx';
@@ -84,7 +84,7 @@ function UserMessage({ node, conv, onEdit }: { node: Node; conv: Conversation; o
       )}
       {node.auto && (
         <div className="flex items-center gap-1.5 text-[11.5px] text-muted">
-          <ShieldAlert size={12} className="text-warn" /> Sent automatically by Cruz-Vibe's validation
+          <ShieldAlert size={12} className="text-warn" /> Sent automatically by CruzCode's validation
         </div>
       )}
       {node.skill && (
@@ -213,7 +213,7 @@ function AssistantMessage({ node, conv, live, isLast, versionOf }: { node: Node;
         )}
         {!streaming && node.interrupted && !node.stopped && (
           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-warn/40 bg-warn/5 px-3 py-2 text-[12.5px] text-fg-2">
-            <CircleStop size={13} className="text-warn" /> Cruz-Vibe closed before this reply finished. What it wrote so far is saved.
+            <CircleStop size={13} className="text-warn" /> CruzCode closed before this reply finished. What it wrote so far is saved.
             {isLast && (
               <button
                 className="ml-auto rounded-md border border-line px-2.5 py-1 text-fg hover:bg-hover"
@@ -445,7 +445,7 @@ function DoInCode({ conv }: { conv: Conversation }) {
     <div className="flex flex-wrap items-center gap-3 rounded-xl border border-accent/40 bg-accent-soft/30 px-4 py-3 text-[13px]" role="group" aria-label="Do it in Code mode">
       <TerminalSquare size={16} className="shrink-0 text-accent" />
       <div className="min-w-0 flex-1 text-fg-2">
-        Chat can't install, build or run anything. Code mode can: Cruz-Vibe works in {conv.folder ? 'this chat\u2019s project folder' : 'a new project folder'} on your computer and carries out this request.
+        Chat can't install, build or run anything. Code mode can: CruzCode works in {conv.folder ? 'this chat\u2019s project folder' : 'a new project folder'} on your computer and carries out this request.
       </div>
       <Button
         size="sm"
@@ -470,7 +470,7 @@ function KeptNote({ id, label, count }: { id: string; label: string; count: numb
     <div className="flex w-fit max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-line bg-bg-2 px-3 py-2 text-[12.5px] text-fg-2">
       <Trash2 size={13} className="shrink-0 text-muted" />
       <span>
-        The AI deleted {count === 1 ? <b className="font-medium">{label}</b> : `${count} files`}. Cruz-Vibe kept {count === 1 ? 'it' : 'them'} in Recently Deleted for 7 days.
+        The AI deleted {count === 1 ? <b className="font-medium">{label}</b> : `${count} files`}. CruzCode kept {count === 1 ? 'it' : 'them'} in Recently Deleted for 7 days.
       </span>
       {state === 'done' ? (
         <span className="text-ok">Restored</span>

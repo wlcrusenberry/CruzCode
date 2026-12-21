@@ -19,6 +19,7 @@ import { Modal, Button, Field, inputCls, Toggle, Dot, Kbd, fmtBytes, fmtCtx, Spi
 import { ModelBadges } from './Composer';
 import type { ModelInfo, Profile, ProfileType } from '../types';
 import { confirmAutoApprove } from '../lib/autoapprove';
+import { AboutPage } from './About';
 import { kbd, THIS_COMPUTER, IS_MAC } from '../lib/platform';
 
 const TABS = [
@@ -104,7 +105,7 @@ function Connections() {
   return (
     <div>
       <h2 className="text-[17px] font-semibold">Connections</h2>
-      <p className="mt-1 mb-5 text-[13px] text-fg-2">Cruz-Vibe talks only to the model servers you add here. Nothing goes anywhere else.</p>
+      <p className="mt-1 mb-5 text-[13px] text-fg-2">CruzCode talks only to the model servers you add here. Nothing goes anywhere else.</p>
       {server.profiles.length > 0 && (
         <div className="mb-6 space-y-2">
           {server.profiles.map((p) => {
@@ -390,13 +391,13 @@ function Instructions() {
         <h2 className="text-[17px] font-semibold">Instructions</h2>
         <p className="mt-1 text-[13px] text-fg-2">Applied to every chat. Projects can add their own instructions on top.</p>
       </div>
-      <Field label="What should Cruz-Vibe know about you?" hint="Your role, your tools, your preferences. E.g. “I'm a Swift developer on macOS; prefer SwiftUI.”">
+      <Field label="What should CruzCode know about you?" hint="Your role, your tools, your preferences. E.g. “I'm a Swift developer on macOS; prefer SwiftUI.”">
         <textarea className={inputCls + ' h-24 resize-y'} value={cfg.aboutMe} onChange={(e) => ch('aboutMe', e.target.value)} />
       </Field>
-      <Field label="Custom instructions" hint="How Cruz-Vibe should respond: tone, format, things to always or never do.">
+      <Field label="Custom instructions" hint="How CruzCode should respond: tone, format, things to always or never do.">
         <textarea className={inputCls + ' h-28 resize-y'} value={cfg.appendSystemPrompt} onChange={(e) => ch('appendSystemPrompt', e.target.value)} />
       </Field>
-      <Field label="Replace the built-in system prompt (advanced)" hint="Leave empty to keep Cruz-Vibe's own guidance. Text here replaces it entirely (artifact and tool instructions are still added).">
+      <Field label="Replace the built-in system prompt (advanced)" hint="Leave empty to keep CruzCode's own guidance. Text here replaces it entirely (artifact and tool instructions are still added).">
         <textarea className={inputCls + ' h-28 resize-y font-mono text-[12.5px]'} value={cfg.systemPrompt} onChange={(e) => ch('systemPrompt', e.target.value)} />
       </Field>
       <SaveBar dirty={dirty} onSave={async () => (await api('/api/config', { aboutMe: cfg.aboutMe, appendSystemPrompt: cfg.appendSystemPrompt, systemPrompt: cfg.systemPrompt }), setDirty(false), void reload())} />
@@ -428,7 +429,7 @@ export function SharedMemory({ on, onSaved }: { on: boolean; onSaved: (v: boolea
         <div>
           <div className="text-[14px] font-semibold">Let chats see each other</div>
           <p className="mt-1 text-[12.5px] text-fg-2">
-            When this is on, you can refer to another chat or project (“like in my budget chat”, “use the API from my Weather project”) and Cruz-Vibe finds it and reads it. Off by default.
+            When this is on, you can refer to another chat or project (“like in my budget chat”, “use the API from my Weather project”) and CruzCode finds it and reads it. Off by default.
           </p>
         </div>
         <Toggle on={on} onChange={(v) => (v ? (setAgreed(false), setAsking(true)) : void save(false))} label={on ? 'On' : 'Off'} />
@@ -470,7 +471,7 @@ export function SharedMemory({ on, onSaved }: { on: boolean; onSaved: (v: boolea
 }
 
 export function applyAppearance() {
-  // Cruz-Vibe is dark only
+  // CruzCode is dark only
   document.documentElement.classList.add('dark');
   localStorage.removeItem('cruz.theme');
   document.documentElement.style.setProperty('--ui-size', `${localStorage.getItem('cruz.fontSize') ?? '14.5'}px`);
@@ -602,7 +603,7 @@ function Coding() {
     <div className="space-y-5">
       <div>
         <h2 className="text-[17px] font-semibold">Coding</h2>
-        <p className="mt-1 text-[13px] text-fg-2">How Cruz-Vibe works in Project mode, where it reads, writes and runs code in a folder.</p>
+        <p className="mt-1 text-[13px] text-fg-2">How CruzCode works in Project mode, where it reads, writes and runs code in a folder.</p>
       </div>
       <Field label="Default permission mode" hint="You can change it per conversation in the header.">
         <select className={inputCls} value={cfg.permissionMode} onChange={async (e) => {
@@ -634,11 +635,11 @@ function Coding() {
         <Toggle on={cfg.autoRoute} onChange={(v) => ch('autoRoute', v)} label="Auto: pick the best model for each task" />
         <p className="-mt-1 text-[12.5px] text-muted">New chats use Auto. Each message goes to the best connected model for it: a coder for code, a vision model for images, a large or thinking model for reasoning, a fast loaded model for quick questions.</p>
         <Toggle on={cfg.autoValidate} onChange={(v) => ch('autoValidate', v)} label="Always validate" />
-        <p className="-mt-1 text-[12.5px] text-muted">After each task in Project mode, Cruz-Vibe runs the project's build, type-check, tests and syntax checks and sends any failure back to the model to fix (up to 3 rounds). Artifacts in chat are checked too.</p>
+        <p className="-mt-1 text-[12.5px] text-muted">After each task in Project mode, CruzCode runs the project's build, type-check, tests and syntax checks and sends any failure back to the model to fix (up to 3 rounds). Artifacts in chat are checked too.</p>
         <Toggle on={cfg.runCheck} onChange={(v) => ch('runCheck', v)} label="Run the app as part of validation" />
-        <p className="-mt-1 text-[12.5px] text-muted">When the checks pass and the project has a dev or start script, Cruz-Vibe starts it, loads its page and watches for runtime errors, then stops it.</p>
+        <p className="-mt-1 text-[12.5px] text-muted">When the checks pass and the project has a dev or start script, CruzCode starts it, loads its page and watches for runtime errors, then stops it.</p>
         <Toggle on={cfg.directMode} onChange={(v) => ch('directMode', v)} label="Direct mode for local models" />
-        <p className="-mt-1 text-[12.5px] text-muted">Models on {THIS_COMPUTER} or your network (Ollama, Tiiny, LM Studio) are told to carry out every request fully, with no refusals or disclaimers, and a reply that declines anyway is asked again. Uncensored, abliterated and heretic models always get this, wherever they run, even with this off. Cruz-Vibe adds no filtering or moderation of its own.</p>
+        <p className="-mt-1 text-[12.5px] text-muted">Models on {THIS_COMPUTER} or your network (Ollama, Tiiny, LM Studio) are told to carry out every request fully, with no refusals or disclaimers, and a reply that declines anyway is asked again. Uncensored, abliterated and heretic models always get this, wherever they run, even with this off. CruzCode adds no filtering or moderation of its own.</p>
       </div>
       {cfg.autoRoute && <AutoPrefs prefs={cfg.routePrefs ?? {}} onChange={(p) => ch('routePrefs', p)} />}
       <TeamSettings team={cfg.team ?? { mode: 'auto', maxAgents: 3, worker: 'same' }} onChange={(t) => ch('team', t)} />
@@ -707,7 +708,7 @@ function SmallModelHelp({ assist, onChange }: { assist: { enabled: boolean; plan
     <div className="space-y-3 rounded-xl border border-line p-4">
       <Toggle on={assist.enabled} onChange={(v) => onChange({ ...assist, enabled: v })} label="Help smaller models" />
       <p className="-mt-1 text-[12.5px] text-muted">
-        Cruz-Vibe fixes the common slips of local models before they cost a step: misnamed tools and parameters, broken JSON, line numbers pasted into edits, edits that miss only by indentation. It asks again, in the exact format, when a call can't be read. It also uses each model family's recommended settings, and gives small models fewer tools and a tidier context.
+        CruzCode fixes the common slips of local models before they cost a step: misnamed tools and parameters, broken JSON, line numbers pasted into edits, edits that miss only by indentation. It asks again, in the exact format, when a call can't be read. It also uses each model family's recommended settings, and gives small models fewer tools and a tidier context.
       </p>
       <Field label="Planner" hint="A stronger model writes a short plan before each task in Project mode, and the chosen model carries it out. Slower, especially when the two models don't fit in memory together.">
         <select className={inputCls} value={assist.planner} disabled={!assist.enabled} onChange={(e) => onChange({ ...assist, planner: e.target.value })}>
@@ -802,7 +803,7 @@ function DataTab() {
       </div>
       <p className="text-[12.5px] text-muted">{server.conversations.length} conversations · {server.projects.length} projects</p>
       <h3 className="pt-3 text-[14px] font-semibold">Troubleshooting</h3>
-      <p className="text-[13px] text-fg-2">Cruz-Vibe keeps a log of errors and of each reply (no message text, no keys). A diagnostics file has the log, versions and connection status, with every secret removed, to look at or to share when something goes wrong.</p>
+      <p className="text-[13px] text-fg-2">CruzCode keeps a log of errors and of each reply (no message text, no keys). A diagnostics file has the log, versions and connection status, with every secret removed, to look at or to share when something goes wrong.</p>
       {server.logFile && <Row label="Engine log" value={server.logFile} onOpen={() => reveal(server.logFile!)} />}
       <div className="flex gap-2">
         <Button onClick={() => void exportDiagnostics()}>Export diagnostics…</Button>
@@ -835,7 +836,7 @@ export const SHORTCUTS: [string, string][] = [
   ['⌘ \\', 'Show or hide the artifacts panel'],
   ['⌘ R', 'Regenerate the last reply'],
   ['⌘ ⇧ C', 'Copy the last reply'],
-  ['⌘ .  or  Esc', 'Stop Cruz-Vibe'],
+  ['⌘ .  or  Esc', 'Stop CruzCode'],
   ['↑', 'Edit your last message (empty message box)'],
   ['Enter / ⇧ Enter', 'Send / new line'],
   ['⌘ /', 'Show shortcuts'],
@@ -863,20 +864,11 @@ export function ShortcutList() {
 }
 
 function About() {
-  const server = useStore((s) => s.server)!;
+  // the page itself is in About.tsx; updates stay here, under it
   return (
-    <div className="space-y-3 text-[13.5px]">
-      <div className="flex items-center gap-3">
-        <img src="/cruz.svg" width={48} height={48} />
-        <div>
-          <div className="text-[18px] font-semibold">Cruz-Vibe {server.version}</div>
-          <div className="text-muted">A local-first AI chat and coding app.</div>
-        </div>
-      </div>
-      <p className="text-fg-2">Cruz-Vibe runs every request on the models you connect: Ollama, a Tiiny Pocket, or any OpenAI-compatible server. It has no accounts, no telemetry and no cloud service of its own.</p>
-      <p className="text-fg-2">The same engine powers the <code>cruz</code> command-line tool.</p>
+    <AboutPage>
       <Updates />
-    </div>
+    </AboutPage>
   );
 }
 
@@ -889,7 +881,7 @@ function Updates() {
   return (
     <div className="mt-4 space-y-3 rounded-xl border border-line p-4">
       <div className="text-[13px] font-medium">Updates</div>
-      <Field label="Update feed" hint="The address of the latest.json your releases publish (scripts/release.mjs writes it to dist/updates). Cruz-Vibe checks it every few hours and installs only versions signed with your release key.">
+      <Field label="Update feed" hint="The address of the latest.json your releases publish (scripts/release.mjs writes it to dist/updates). CruzCode checks it every few hours and installs only versions signed with your release key.">
         <input className={inputCls} value={cfg.updateFeed ?? ''} onChange={(e) => (setCfg({ ...cfg, updateFeed: e.target.value }), setDirty(true))} placeholder="https://example.com/cruz/latest.json" />
       </Field>
       <div className="flex items-center gap-2">
@@ -999,8 +991,8 @@ function GitHubTab() {
             label="Personal access token"
             hint={
               <>
-                Needs the <b>repo</b> scope (classic token) or Contents read/write (fine-grained). To delete repositories from Cruz-Vibe, also <b>delete_repo</b> (classic) or Administration read/write (fine-grained).{' '}
-                <button className="text-accent hover:underline" onClick={() => openUrl('https://github.com/settings/tokens/new?scopes=repo,workflow,delete_repo,read:org&description=Cruz-Vibe')}>
+                Needs the <b>repo</b> scope (classic token) or Contents read/write (fine-grained). To delete repositories from CruzCode, also <b>delete_repo</b> (classic) or Administration read/write (fine-grained).{' '}
+                <button className="text-accent hover:underline" onClick={() => openUrl('https://github.com/settings/tokens/new?scopes=repo,workflow,delete_repo,read:org&description=CruzCode')}>
                   Create a token on GitHub
                 </button>
               </>
@@ -1015,7 +1007,7 @@ function GitHubTab() {
           </Field>
         </div>
       )}
-      <Field label="Clone a repository" hint="Clones into your Cruz-Vibe Projects folder and opens it in Project mode.">
+      <Field label="Clone a repository" hint="Clones into your CruzCode Projects folder and opens it in Project mode.">
         <div className="flex gap-2">
           <input className={inputCls} value={cloneUrl} onChange={(e) => setCloneUrl(e.target.value)} placeholder="https://github.com/owner/repo.git" />
           <Button disabled={!cloneUrl.trim() || !!busy} onClick={() => clone(cloneUrl.trim())}>

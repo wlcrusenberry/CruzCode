@@ -32,7 +32,7 @@ export function applyEvent(blocks: Block[], e: any): Block[] {
       else blocks.push({ t: 'text', text: e.text, open: true });
       break;
     case 'retract':
-      // a reply Cruz-Vibe is asking again for (the model declined): take back its text
+      // a reply CruzCode is asking again for (the model declined): take back its text
       if (last?.t === 'text') blocks.pop();
       break;
     case 'text_end':

@@ -14,7 +14,7 @@ function start(): ChildProcess | null {
       const ps = `$s='[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);'; $k=Add-Type -MemberDefinition $s -Name K -Namespace W -PassThru; $k::SetThreadExecutionState([uint32]'0x80000001') | Out-Null; while ($true) { Start-Sleep -Seconds 3600 }`;
       return spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', ps], { stdio: 'ignore', windowsHide: true });
     }
-    return spawn('systemd-inhibit', ['--what=sleep', '--why=Cruz-Vibe is working', 'sleep', 'infinity'], { stdio: 'ignore' });
+    return spawn('systemd-inhibit', ['--what=sleep', '--why=CruzCode is working', 'sleep', 'infinity'], { stdio: 'ignore' });
   } catch {
     return null;
   }

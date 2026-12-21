@@ -3,7 +3,7 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* Warm neutrals. Cruz-Vibe is dark only: index.html sets class="dark" on <html> and nothing removes it. */
+/* Warm neutrals. CruzCode is dark only: index.html sets class="dark" on <html> and nothing removes it. */
 :root {
   --bg: #faf9f5;
   --bg-2: #f3f1ea;
@@ -360,4 +360,56 @@ pre.code,
     opacity: 0;
     transform: translateY(3px);
   }
+}
+
+/* ---------- About ---------- */
+.about-hero {
+  background:
+    radial-gradient(120% 90% at 100% 0%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 60%),
+    radial-gradient(80% 60% at 0% 100%, color-mix(in srgb, var(--accent) 8%, transparent), transparent 70%),
+    var(--card);
+}
+.about-word {
+  background: linear-gradient(90deg, #f59a5f, #d9622b, #f59a5f);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: about-shimmer 6s linear infinite;
+}
+.about-arc {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation: about-draw 1.2s cubic-bezier(0.65, 0, 0.35, 1) 0.15s forwards;
+}
+.about-dot {
+  transform-origin: 700px 512px;
+  transform: scale(0);
+  animation:
+    about-pop 0.4s cubic-bezier(0.34, 1.56, 0.64, 1) 1.2s forwards,
+    about-pulse 2.8s ease-in-out 1.8s infinite;
+}
+.about-spin {
+  animation: about-turn 0.9s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.about-caret {
+  animation: about-blink 1s steps(1) infinite;
+}
+.about-card {
+  opacity: 0;
+  transform: translateY(6px);
+  animation: about-rise 0.45s ease-out forwards;
+}
+@keyframes about-shimmer { to { background-position: -200% 0; } }
+@keyframes about-draw { to { stroke-dashoffset: 0; } }
+@keyframes about-pop { to { transform: scale(1); } }
+@keyframes about-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.18); } }
+@keyframes about-turn { from { transform: rotate(0); } to { transform: rotate(360deg); } }
+@keyframes about-blink { 50% { opacity: 0; } }
+@keyframes about-rise { to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .about-word, .about-arc, .about-dot, .about-spin, .about-caret, .about-card { animation: none; }
+  .about-arc { stroke-dashoffset: 0; }
+  .about-dot { transform: none; }
+  .about-card { opacity: 1; transform: none; }
 }

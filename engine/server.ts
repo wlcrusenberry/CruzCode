@@ -1,5 +1,5 @@
 // The app's backend: a private HTTP server on 127.0.0.1 that runs chats and the coding agent and streams their
-// events to the window. Cruz-Vibe.app starts it (`cruz-engine --gui-server`); `cruz --gui` opens it in a browser.
+// events to the window. CruzCode.app starts it (`cruz-engine --gui-server`); `cruz --gui` opens it in a browser.
 //
 // Security: the API needs the random token printed at startup, only the 127.0.0.1 host name is accepted (no DNS
 // rebinding), and project previews are served under a second random token from sandboxed frames.
@@ -21,6 +21,7 @@ import { deviceAccess } from './devices.ts';
 import { Permissions, realish } from './permissions.ts';
 import { crossChatContext, crossChatTools } from './crosschat.ts';
 import { keepAwake } from './awake.ts';
+import { nameMigration } from './migrate.ts';
 import { builtinTools } from './tools/index.ts';
 import { WebFetch, WebSearch } from './tools/web.ts';
 import { discoverSkills, makeSkillTool } from './tools/misc.ts';
@@ -153,7 +154,8 @@ function looksLikeImage(b: Buffer, ext: string) {
 
 export async function startGuiServer(opts: { port?: number; openBrowser?: boolean; project?: string; app?: boolean }) {
   startLog(path.join(store.DATA_DIR, 'logs'));
-  log('info', `Cruz-Vibe ${VERSION} engine starting · ${process.platform} ${os.release()} ${process.arch} · Node ${process.version} · ${opts.app ? 'app' : 'browser'} mode`);
+  log('info', `CruzCode ${VERSION} engine starting · ${process.platform} ${os.release()} ${process.arch} · Node ${process.version} · ${opts.app ? 'app' : 'browser'} mode`);
+  for (const m of nameMigration) log('info', `renamed from the old name: ${m.from} → ${m.to}${m.linked ? ' (link left at the old name)' : ''}`);
   if (opts.app) adoptLoginPath();
   const token = process.env.CRUZ_GUI_TOKEN || crypto.randomBytes(24).toString('hex');
   const previewToken = process.env.CRUZ_PREVIEW_TOKEN || crypto.randomBytes(16).toString('hex');
@@ -340,7 +342,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     const conns = [...conn.entries()].map(([n, s]) => `  ${n}: ${s.ok ? 'connected' : `not connected (${s.error || 'unchecked'})`} · ${s.baseUrl} · ${s.models.length} models`);
     return redact(
       [
-        `Cruz-Vibe diagnostics · ${new Date().toISOString()}`,
+        `CruzCode diagnostics · ${new Date().toISOString()}`,
         `Version ${VERSION} · ${process.platform} ${os.release()} ${process.arch} · Node ${process.version}`,
         `Data: ${store.DATA_DIR}`,
         `Secrets: ${vaultName()}`,
@@ -370,7 +372,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     const r = await fetch(feed, { signal: AbortSignal.timeout(20000), headers: { accept: 'application/json' } });
     if (!r.ok) throw new Error(`The update feed answered ${r.status} ${r.statusText}`);
     const m: any = await r.json();
-    if (!m || typeof m.version !== 'string' || !m.platforms || typeof m.platforms !== 'object') throw new Error('The update feed is not a Cruz-Vibe latest.json');
+    if (!m || typeof m.version !== 'string' || !m.platforms || typeof m.platforms !== 'object') throw new Error('The update feed is not a CruzCode latest.json');
     for (const pl of Object.values(m.platforms) as any[]) if (pl?.url) pl.url = new URL(String(pl.url), feed).toString();
     return m;
   };
@@ -683,7 +685,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     return res.content.replace(/<think>[\s\S]*?<\/think>/g, '').replace(/^```\w*\n?|```$/g, '').trim();
   };
 
-  /** Cruz-Vibe checks the model's work after each task and hands failures back to it, a few rounds at most. */
+  /** CruzCode checks the model's work after each task and hands failures back to it, a few rounds at most. */
   const vlog = (run: Run, text: string) => {
     run.blocks.push({ t: 'log', text });
     broadcast({ type: 'ev', conv: run.convId, node: run.nodeId, e: { type: 'log', text } });
@@ -746,7 +748,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       vlog(run, `✗ Artifact check failed: ${problems.join('; ')}${attempt < 2 ? ' · fixing…' : ''}`);
       run.validation = 'fail';
       if (attempt === 2) return final;
-      const again = await agent.send(`Cruz-Vibe checked your artifact and found problems:\n${problems.map((p) => `- ${p}`).join('\n')}\n\nFix them and write the whole artifact again with the same id.`);
+      const again = await agent.send(`CruzCode checked your artifact and found problems:\n${problems.map((p) => `- ${p}`).join('\n')}\n\nFix them and write the whole artifact again with the same id.`);
       if (again) final = again;
     }
     return final;
@@ -788,7 +790,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
   // one turn at a time per conversation: `starting` closes the gap between the check and runs.set() while
   // startTurn awaits. Other conversations run alongside.
   const starting = new Set<string>();
-  /** A new, empty folder in ~/Cruz-Vibe Projects named after `name` ("My app", then "My app-2", …). */
+  /** A new, empty folder in ~/CruzCode Projects named after `name` ("My app", then "My app-2", …). */
   const makeProjectFolder = (name: string): string => {
     const safe = String(name || 'project').replace(/[^\w .-]+/g, '-').replace(/^[.\s-]+/, '').trim().slice(0, 60) || 'project';
     let root = path.join(store.PROJECTS_DIR, safe);
@@ -805,7 +807,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
 
   const send = async (b: any): Promise<{ conv: string; node: string }> => {
     const key = b.conv ? String(b.conv) : `new:${Math.random()}`;
-    if (runs.has(key) || starting.has(key)) throw Object.assign(new Error('Cruz-Vibe is still answering in this chat. Stop it first, or wait.'), { code: 409 });
+    if (runs.has(key) || starting.has(key)) throw Object.assign(new Error('CruzCode is still answering in this chat. Stop it first, or wait.'), { code: 409 });
     starting.add(key);
     try {
       return await startTurn(b);
@@ -1173,7 +1175,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     if (path.relative(root, file).startsWith('..') || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(root, 'index.html');
     if (!fs.existsSync(file)) {
       res.writeHead(500, { 'content-type': 'text/plain' });
-      return res.end(`The Cruz-Vibe interface is not built. Run: npm run build:ui  (looked in ${root})`);
+      return res.end(`The CruzCode interface is not built. Run: npm run build:ui  (looked in ${root})`);
     }
     const html = file.endsWith('.html');
     res.writeHead(200, {
@@ -1226,7 +1228,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     // phones and tablets were already checked (host, network, paired device) in engine/devices.ts
     if (!remote && req.headers.host !== `127.0.0.1:${port}` && req.headers.host !== `localhost:${port}`) return json(res, 403, { error: 'bad host' });
     const p = url.pathname;
-    if (remote && (p.startsWith('/u/') || p.startsWith('/api/devices') || p === '/api/github/install' || p === '/api/trash/purge' || p === '/api/trash/empty')) return json(res, 403, { error: 'Only the Cruz-Vibe app on this computer can do that.' });
+    if (remote && (p.startsWith('/u/') || p.startsWith('/api/devices') || p === '/api/github/install' || p === '/api/trash/purge' || p === '/api/trash/empty')) return json(res, 403, { error: 'Only the CruzCode app on this computer can do that.' });
 
     // the update manifest for the app's updater: the user's feed, with relative download links made absolute
     if (p === `/u/${updateToken}/latest.json`) {
@@ -1599,7 +1601,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
         }
         case 'POST /api/pick-folder': {
           const b = await readBody(req);
-          return json(res, 200, { path: await pickFolder(String(b.prompt ?? 'Choose a folder for Cruz-Vibe')) });
+          return json(res, 200, { path: await pickFolder(String(b.prompt ?? 'Choose a folder for CruzCode')) });
         }
         case 'POST /api/save-file': {
           // generated content saved where the user chooses (artifacts, exports, zips)
@@ -1615,7 +1617,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           return json(res, 200, { folder: makeProjectFolder(String(b.name ?? 'project')) });
         }
         case 'POST /api/write-project': {
-          // a "project" artifact becomes a real folder (~/Cruz-Vibe Projects/<name>, or one the user picked)
+          // a "project" artifact becomes a real folder (~/CruzCode Projects/<name>, or one the user picked)
           const b = await readBody(req);
           const safe = String(b.name ?? 'project').replace(/[^\w .-]+/g, '-').replace(/^[.\s]+/, '').trim().slice(0, 80) || 'project';
           let root = b.folder ? path.resolve(expandHome(String(b.folder))) : path.join(store.PROJECTS_DIR, safe);
@@ -1770,7 +1772,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           return json(res, 200, { folder: dest });
         }
         case 'POST /api/diagnostics': {
-          const dest = await pickSavePath(`Cruz-Vibe-diagnostics-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.txt`);
+          const dest = await pickSavePath(`CruzCode-diagnostics-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.txt`);
           if (!dest) return json(res, 200, { cancelled: true });
           fs.writeFileSync(dest, diagnostics());
           log('info', `diagnostics exported to ${dest}`);
@@ -1783,7 +1785,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
             return json(res, 200, { configured: !!updateFeed(), error: e?.message ?? String(e), current: VERSION });
           }
         case 'POST /api/update/install': {
-          if (!viaHost()) return json(res, 400, { error: 'Updates are installed by the Cruz-Vibe app.' });
+          if (!viaHost()) return json(res, 400, { error: 'Updates are installed by the CruzCode app.' });
           if (!updateFeed()) return json(res, 400, { error: 'Set an update feed first.' });
           if (runs.size) return json(res, 409, { error: 'Wait for the running replies to finish (or stop them) before updating.' });
           log('info', 'installing update');
@@ -1971,7 +1973,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
         case 'GET /api/diagnostics':
           return json(res, 200, { text: diagnostics() });
         case 'POST /api/export-all': {
-          const dest = await pickSavePath(`Cruz-Vibe-backup-${new Date().toISOString().slice(0, 10)}.zip`);
+          const dest = await pickSavePath(`CruzCode-backup-${new Date().toISOString().slice(0, 10)}.zip`);
           if (!dest) return json(res, 200, { cancelled: true });
           const r = zipFolder(store.DATA_DIR, dest);
           return json(res, r.ok ? 200 : 500, r.ok ? { path: dest } : { error: r.error });
@@ -2011,7 +2013,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       if (req.method === 'POST' && action === 'to-code') {
         // Chat → Code mode in one step: a folder of its own if it has none, then (optionally) the last request again
         const b = await readBody(req).catch(() => ({}));
-        if (runs.has(id) || starting.has(id)) return json(res, 409, { error: 'Cruz-Vibe is still answering in this chat. Stop it first, or wait.' });
+        if (runs.has(id) || starting.has(id)) return json(res, 409, { error: 'CruzCode is still answering in this chat. Stop it first, or wait.' });
         const created = !c.folder || !fs.existsSync(c.folder);
         const proj = store.getProject(c.projectId);
         // a chat in a project works in the project's folder; any other gets a folder of its own
@@ -2053,7 +2055,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     if (req.method === 'GET' && action === 'delete-plan') return json(res, 200, { plan: store.projectDeletePlan(id) });
     if (req.method === 'POST' && action === 'delete') {
       const b = await readBody(req).catch(() => ({}));
-      if (b.everything && remote) return json(res, 403, { error: 'Deleting a project with its files can only be done in the Cruz-Vibe app on the computer.' });
+      if (b.everything && remote) return json(res, 403, { error: 'Deleting a project with its files can only be done in the CruzCode app on the computer.' });
       if (b.everything) {
         // everything that belongs to the project goes: first make sure none of its chats is working
         const chats = store.listConversations().filter((m) => m.projectId === id);
@@ -2074,7 +2076,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       const name = String(b.name ?? 'file');
       const kind = classify(name, String(b.mime ?? ''), data);
       const text = extractText(name, kind, data);
-      if (!text) return json(res, 400, { error: `Cruz-Vibe can't read text from ${name}. Add text, code, Markdown, PDF or Word files.` });
+      if (!text) return json(res, 400, { error: `CruzCode can't read text from ${name}. Add text, code, Markdown, PDF or Word files.` });
       const k = store.addKnowledge(id, name, text, data.length);
       pushState();
       return json(res, 200, { knowledge: k });

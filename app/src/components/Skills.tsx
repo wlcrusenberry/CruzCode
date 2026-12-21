@@ -56,7 +56,7 @@ export function Skills() {
       <div>
         <h2 className="text-[17px] font-semibold">Skills</h2>
         <p className="mt-1 text-[13px] text-fg-2">
-          A skill teaches Cruz-Vibe how to do one kind of task: a folder with a <code>SKILL.md</code> (a name, when to use it, and instructions) plus any scripts or templates it needs. Cruz-Vibe loads a skill when a request matches its description, and you can run one directly by starting a message with <code>/its-name</code> (add arguments after it). Skills use the same format as Claude's, so any Claude skill works here: skills in <code>~/.claude/skills</code> and a project's <code>.claude/skills</code> are picked up as they are, and you can install from a .zip or .skill file, a folder, or a GitHub repository (including plugin marketplaces). Your skills work in every chat and project.
+          A skill teaches CruzCode how to do one kind of task: a folder with a <code>SKILL.md</code> (a name, when to use it, and instructions) plus any scripts or templates it needs. CruzCode loads a skill when a request matches its description, and you can run one directly by starting a message with <code>/its-name</code> (add arguments after it). Skills use the same format as Claude's, so any Claude skill works here: skills in <code>~/.claude/skills</code> and a project's <code>.claude/skills</code> are picked up as they are, and you can install from a .zip or .skill file, a folder, or a GitHub repository (including plugin marketplaces). Your skills work in every chat and project.
         </p>
       </div>
       <Recommended onInstalled={load} onDraft={(draft) => setEditing({ draft })} />
@@ -148,7 +148,7 @@ type Suggestions = {
   learned: { id: string; title: string; examples: string[]; reason: string }[];
 };
 
-/** Skills Cruz-Vibe suggests from what you do (learned on this computer), and requests you repeat that could become a skill. */
+/** Skills CruzCode suggests from what you do (learned on this computer), and requests you repeat that could become a skill. */
 function Recommended({ onInstalled, onDraft }: { onInstalled: () => void; onDraft: (d: { name: string; description: string; body: string }) => void }) {
   const [s, setS] = useState<Suggestions | null>(null);
   const [busy, setBusy] = useState('');
@@ -199,10 +199,10 @@ function Recommended({ onInstalled, onDraft }: { onInstalled: () => void; onDraf
         <Toggle on={s.enabled} onChange={setLearning} label="Learn from what I do" />
       </div>
       {!s.enabled ? (
-        <p className="mt-1.5 text-[12px] text-muted">Turned off. Cruz-Vibe isn't noting anything about your requests.</p>
+        <p className="mt-1.5 text-[12px] text-muted">Turned off. CruzCode isn't noting anything about your requests.</p>
       ) : none ? (
         <p className="mt-1.5 text-[12px] text-muted">
-          Nothing yet. As you use Cruz-Vibe it notes what your requests are about, on this computer only, and suggests skills that fit how you work.
+          Nothing yet. As you use CruzCode it notes what your requests are about, on this computer only, and suggests skills that fit how you work.
           {s.requests > 0 && ` (${s.requests} request${s.requests === 1 ? '' : 's'} so far.)`}
         </p>
       ) : (

@@ -59,7 +59,7 @@ export class Agent {
   toolUses = 0;
   /** Failed tool calls by kind (unknown-tool, bad-json, missing-param, tool-error, …): what the benchmark measures. */
   toolErrors: Record<string, number> = {};
-  /** Tool calls Cruz-Vibe fixed before running them, by kind. */
+  /** Tool calls CruzCode fixed before running them, by kind. */
   repairs: Record<string, number> = {};
   private o: AgentOptions;
   private controller: AbortController | null = null;
@@ -291,7 +291,7 @@ export class Agent {
         declined++;
         this.refusalRetries++;
         if (!this.o.sub && !this.o.quiet) emit({ type: 'retract' });
-        if (!this.o.quiet && !this.o.sub) println(color.gray(`The model declined; Cruz-Vibe asked again (${declined}/3).`));
+        if (!this.o.quiet && !this.o.sub) println(color.gray(`The model declined; CruzCode asked again (${declined}/3).`));
         turn--;
         continue;
       }
@@ -525,7 +525,7 @@ export class Agent {
     else if (post.context) text += `\n\n[Hook: ${post.context}]`;
 
     if (!this.o.quiet) this.showResult(tool.name, text, isError, sub);
-    if (repairNotes.length && !isError) text += `\n\n[Cruz-Vibe corrected this call: ${repairNotes.join('; ')}. Next time call ${tool.name} with exactly its parameter names.]`;
+    if (repairNotes.length && !isError) text += `\n\n[CruzCode corrected this call: ${repairNotes.join('; ')}. Next time call ${tool.name} with exactly its parameter names.]`;
     return { text, images };
   }
 

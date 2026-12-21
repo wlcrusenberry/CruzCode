@@ -1,5 +1,5 @@
 // Is a model up to Code mode? Coding agents need a model that follows tool-call formats reliably; below roughly 7B
-// parameters most don't (Llama 3.2 MoE scored 0/10 on Cruz-Vibe's benchmark, Gemma 12B 10/10). A benchmark you ran
+// parameters most don't (Llama 3.2 MoE scored 0/10 on CruzCode's benchmark, Gemma 12B 10/10). A benchmark you ran
 // beats any guess from the size, so a measured score decides first.
 import type { ModelInfo } from '../types';
 
@@ -23,7 +23,7 @@ export function codeFitness(model: Pick<ModelInfo, 'id' | 'params'> | undefined,
   if (!model || model.id === '@auto' || model.id === 'auto') return { level: 'unknown', reason: '' };
   const last = scores.filter((s) => same(s.model, model.id) && s.total > 0).sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
   if (last) {
-    const score = `${last.passed}/${last.total} on Cruz-Vibe’s coding benchmark`;
+    const score = `${last.passed}/${last.total} on CruzCode’s coding benchmark`;
     if (last.passRate < 0.5) return { level: 'weak', reason: `It scored ${score}.` };
     if (last.passRate >= 0.8) return { level: 'good', reason: `It scored ${score}.` };
   }

@@ -116,7 +116,7 @@ export function ChatView() {
           </button>
         )}
         <Composer key={conv?.id ?? 'new'} conv={conv} editing={editing && conv?.nodes[editing.id] ? editing : null} onCancelEdit={() => setEditing(null)} onEditLast={editLast} />
-        <div className="mt-1.5 text-center text-[11px] text-muted">Cruz-Vibe runs on your own model. It can make mistakes; check important work.</div>
+        <div className="mt-1.5 text-center text-[11px] text-muted">CruzCode runs on your own model. It can make mistakes; check important work.</div>
       </div>
     </div>
   );
@@ -263,7 +263,7 @@ function ModeToggle({ conv }: { conv: { id: string; mode: 'chat' | 'project'; fo
     setBusy(false);
   };
   return (
-    <div className="flex shrink-0 items-center rounded-lg border border-line p-0.5 text-[12px]" role="group" aria-label="Chat or Code mode" title={proj ? 'Code mode: Cruz-Vibe can read, write and run code, install packages, and build apps in this folder.' : 'Chat mode: answers and artifacts only — no file or command access.'}>
+    <div className="flex shrink-0 items-center rounded-lg border border-line p-0.5 text-[12px]" role="group" aria-label="Chat or Code mode" title={proj ? 'Code mode: CruzCode can read, write and run code, install packages, and build apps in this folder.' : 'Chat mode: answers and artifacts only — no file or command access.'}>
       <button onClick={toChat} aria-pressed={!proj} className={clsx('flex items-center gap-1 rounded-md px-2 py-1', !proj ? 'bg-hover text-fg' : 'text-muted hover:text-fg')}>
         <MessageSquare size={13} /> <span className="[html[data-device=phone]_&]:hidden">Chat</span>
       </button>
@@ -309,7 +309,7 @@ function EmptyConversation({ mode, folder }: { mode: 'chat' | 'project'; folder?
       <CruzMark size={30} />
       <h2 className="mt-3 font-serif text-[26px]">{mode === 'project' && folder ? folder.split('/').pop() : 'New chat'}</h2>
       <p className="mt-1 max-w-md text-[13.5px] text-fg-2">
-        {mode === 'project' ? 'Cruz-Vibe can read, write and run code in this folder. Describe what to build or change.' : 'Ask anything, or ask for a web page, app, document or diagram.'}
+        {mode === 'project' ? 'CruzCode can read, write and run code in this folder. Describe what to build or change.' : 'Ask anything, or ask for a web page, app, document or diagram.'}
       </p>
       <div className="mt-6 grid w-full grid-cols-1 gap-2 sm:grid-cols-2">
         {STARTERS[mode].map((s) => (
@@ -360,7 +360,7 @@ function ConnectPrompt() {
   return (
     <div className="rounded-2xl border border-line bg-card p-6 text-center shadow-pop">
       <div className="text-[17px] font-semibold">Connect your model to start</div>
-      <p className="mx-auto mt-2 max-w-md text-[13.5px] text-fg-2">Cruz-Vibe runs entirely on models you host: Ollama on {THIS_COMPUTER} or another computer, a Tiiny Pocket, or any OpenAI-compatible server. Nothing is sent anywhere else.</p>
+      <p className="mx-auto mt-2 max-w-md text-[13.5px] text-fg-2">CruzCode runs entirely on models you host: Ollama on {THIS_COMPUTER} or another computer, a Tiiny Pocket, or any OpenAI-compatible server. Nothing is sent anywhere else.</p>
       <Button variant="primary" className="mt-5" onClick={() => useStore.getState().setModal({ kind: 'settings', tab: 'connections' })}>
         Connect a model
       </Button>

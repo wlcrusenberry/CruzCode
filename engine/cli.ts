@@ -1,4 +1,6 @@
 // cruz: a coding agent for your terminal that runs on your own model (a Tiiny Pocket or any OpenAI-compatible server).
+// first: moves Cruz-Vibe's folders to CruzCode's names before anything reads them
+import { nameMigration } from './migrate.ts';
 import { shellFor } from './platform.ts';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -67,7 +69,7 @@ Options
       --max-turns <n>
       --output-format json     with -p: print JSON with the answer and token usage
       --setup                  (re)connect to a Tiiny or another endpoint
-      --gui [folder]           open the Cruz-Vibe window in your browser
+      --gui [folder]           open the CruzCode window in your browser
   -v, --version
   -h, --help
 
@@ -138,6 +140,7 @@ async function readStdin(): Promise<string> {
 }
 
 async function main() {
+  void nameMigration;
   if (process.argv[2] === 'bench') {
     try {
       process.exit(await benchMain(process.argv.slice(3)));
@@ -161,7 +164,7 @@ async function main() {
       process.exit(2);
     }
     if (!process.stdin.isTTY) {
-      console.error('Cruz-Vibe is not connected to a model yet. Run `cruz --setup` in a terminal, or set CRUZ_BASE_URL.');
+      console.error('CruzCode is not connected to a model yet. Run `cruz --setup` in a terminal, or set CRUZ_BASE_URL.');
       process.exit(2);
     }
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
@@ -288,7 +291,7 @@ async function main() {
 
   const banner = () => {
     const p = provider.profile;
-    println(`${color.orange('✻')} ${color.bold('Cruz-Vibe')} ${color.gray(`v${VERSION}`)}  ${color.gray('·')}  ${provider.model}  ${color.gray(`via ${cfg.activeProfile} (${p.type === 'tiiny' ? 'Tiiny Pocket' : provider.baseUrl})`)}`);
+    println(`${color.orange('✻')} ${color.bold('CruzCode')} ${color.gray(`v${VERSION}`)}  ${color.gray('·')}  ${provider.model}  ${color.gray(`via ${cfg.activeProfile} (${p.type === 'tiiny' ? 'Tiiny Pocket' : provider.baseUrl})`)}`);
     println(color.gray(`  ${root}`));
     println(color.gray('  /help for commands · esc to interrupt · shift+tab to change mode\n'));
   };

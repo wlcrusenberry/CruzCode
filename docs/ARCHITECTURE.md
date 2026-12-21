@@ -1,6 +1,6 @@
-# Cruz-Vibe 2: architecture proposal
+# CruzCode 2: architecture proposal
 
-Cruz-Vibe is a local-first Mac app for chatting and building software with your own models. The
+CruzCode is a local-first Mac app for chatting and building software with your own models. The
 interface and features follow Claude.ai and the Claude desktop app: chat, Projects, Artifacts and
 a strong coding mode. All inference goes to endpoints you configure (Ollama on this Mac or another
 machine, a Tiiny Pocket, or any OpenAI-compatible server). There are no Anthropic keys or endpoints
@@ -10,22 +10,22 @@ anywhere in the code, and a build check enforces that.
 
 | Layer | Choice | Why |
 |---|---|---|
-| App shell | **Tauri 2** (Rust) | Native WKWebView window, small shell, and a bundler that produces `Cruz-Vibe.app` and the `.dmg`. Tauri 2 crates are already on this Mac (tiiny-studio uses them). |
+| App shell | **Tauri 2** (Rust) | Native WKWebView window, small shell, and a bundler that produces `CruzCode.app` and the `.dmg`. Tauri 2 crates are already on this Mac (tiiny-studio uses them). |
 | UI | **React 19 + TypeScript + Vite + Tailwind CSS 4** | The stack the brief asks for; fast to build a Claude-like interface. |
 | Markdown | react-markdown + remark-gfm + remark-math + rehype-katex + **Shiki** | Tables, task lists, LaTeX and accurate syntax highlighting. KaTeX fonts and Shiki grammars are bundled, so nothing loads from a CDN. |
-| Engine | The existing **Cruz-Vibe engine** (TypeScript), compiled with Node's `--build-sea` into a single binary and shipped as a Tauri **sidecar** | It already has the agent loop, tools, permissions, MCP, hooks, sessions, compaction and local-model hardening, all tested. The `cruz` CLI keeps sharing it. |
-| State | Zustand (UI) · JSON files in `~/Library/Application Support/Cruz-Vibe` (data) | Simple, inspectable, easy to export; no native database module to rebuild. |
-| Icons | lucide-react, plus a generated Cruz-Vibe icon (SVG source → `.icns`) | |
+| Engine | The existing **CruzCode engine** (TypeScript), compiled with Node's `--build-sea` into a single binary and shipped as a Tauri **sidecar** | It already has the agent loop, tools, permissions, MCP, hooks, sessions, compaction and local-model hardening, all tested. The `cruz` CLI keeps sharing it. |
+| State | Zustand (UI) · JSON files in `~/Library/Application Support/CruzCode` (data) | Simple, inspectable, easy to export; no native database module to rebuild. |
+| Icons | lucide-react, plus a generated CruzCode icon (SVG source → `.icns`) | |
 
 Why not Electron: the engine would run in-process, but Electron adds ~250 MB and its own
 runtime. With Tauri the shell is a few MB and the engine sidecar (~150 MB, mostly the Node runtime)
-is the only large piece. Electron stays relevant **as a packaging target** for apps Cruz-Vibe builds for
+is the only large piece. Electron stays relevant **as a packaging target** for apps CruzCode builds for
 you (section 6).
 
 ## 2. Processes
 
 ```
-┌──────────────────────── Cruz-Vibe.app ────────────────────────┐
+┌──────────────────────── CruzCode.app ────────────────────────┐
 │  Tauri shell (Rust)                                      │
 │   • window, menus, shortcuts, window state               │
 │   • native dialogs: open folder, save file, attach files │
@@ -59,12 +59,12 @@ A single `Provider` interface: `listModels()`, `chat(messages, tools, stream cal
   - *Remote Ollama (e.g. a Windows PC):* base URL `http://192.168.x.x:11434`. The README explains
     `OLLAMA_HOST=0.0.0.0` and the Windows firewall rule.
 - **OpenAI-compatible** (vLLM, LM Studio, llama.cpp, LocalAI, …): `/v1/models` and
-  `/v1/chat/completions` (SSE), with native tool calls and the prompt-based fallback Cruz-Vibe already
+  `/v1/chat/completions` (SSE), with native tool calls and the prompt-based fallback CruzCode already
   has.
 - **Tiiny Pocket**: the OpenAI-compatible provider plus the Tiiny's own routes. `/api/v1/models/running`
   marks which models are loaded on the NPU, and the thinking switch is supported.
 
-**Model list on connect (required):** when you add or edit a connection and press *Connect*, Cruz-Vibe
+**Model list on connect (required):** when you add or edit a connection and press *Connect*, CruzCode
 lists every model the endpoint offers, with size, quantization, context length, whether it is
 loaded (Tiiny) and whether it supports tools or vision. You pick one. The model picker in the
 composer then shows the same list. The status dot shows *connected*, *connecting* or *error*, with
@@ -92,7 +92,7 @@ tool-call mode.
 - **Projects**: like Claude Projects. A project has a name, custom instructions, knowledge files and
   its own conversations. A project can also be **linked to a folder on disk**, which turns on
   Project (coding) mode.
-- **Settings**: Connections · Models · Instructions (global system prompt, "what Cruz-Vibe should know
+- **Settings**: Connections · Models · Instructions (global system prompt, "what CruzCode should know
   about you") · Appearance (dark by default, light, system) · Coding (permission mode, allowed
   commands) · Data (export everything, storage location).
 - **Shortcuts**:
@@ -135,12 +135,12 @@ Local models need a simple, forgiving format. The system prompt teaches one tag:
 - **Fallbacks for weaker models:** a large fenced code block automatically becomes a code artifact,
   and ```` ```html ```` blocks get a Preview button.
 - **Actions:** copy, download a single file, **Download project as .zip**, **Save to disk**
-  (`~/Cruz-Vibe Projects/<name>/`), and **Open as project**. The last one links the folder and switches
+  (`~/CruzCode Projects/<name>/`), and **Open as project**. The last one links the folder and switches
   to Project mode, so you can keep improving the code with the agent.
 
 ## 6. Coding mode and packaging (the critical part)
 
-**Project mode** is the existing Cruz-Vibe agent working inside the project folder:
+**Project mode** is the existing CruzCode agent working inside the project folder:
 - **Tools:** read, write, edit and multi-edit files · glob and grep · shell (background jobs) ·
   web fetch and search · to-do list · subagents · MCP.
 - **Approvals:** the same permission cards (Allow / Always / Deny) and modes (Ask, Auto-edit, Plan,
@@ -174,22 +174,22 @@ and fills in. That keeps results reliable on 7–30B local models.
 
 ## 7. Storage and export
 
-`~/Library/Application Support/Cruz-Vibe/` holds:
+`~/Library/Application Support/CruzCode/` holds:
 - `config.json` (0600, API keys)
 - `conversations/<id>.json`, including message branches and artifact versions
 - `projects/<id>.json`
 - `attachments/`
 
-Generated code lives in `~/Cruz-Vibe Projects/` (changeable).
+Generated code lives in `~/CruzCode Projects/` (changeable).
 
 Export options: a conversation as Markdown or JSON, a project as .zip, everything as one archive.
 
-## 8. Build and packaging of Cruz-Vibe itself
+## 8. Build and packaging of CruzCode itself
 
 ```
 npm install            # UI and build dependencies
-npm run build:engine   # Cruz-Vibe engine → Node single executable (sidecar)
-npm run tauri build    # Cruz-Vibe.app + Cruz_<version>_aarch64.dmg
+npm run build:engine   # CruzCode engine → Node single executable (sidecar)
+npm run tauri build    # CruzCode.app + Cruz_<version>_aarch64.dmg
 ```
 
 Apple Silicon first. The icon comes from `assets/cruz-icon.svg`, generated by the build. The

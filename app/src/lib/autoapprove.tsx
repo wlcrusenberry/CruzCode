@@ -1,4 +1,4 @@
-// Auto-approve (permission mode "yolo") in Code mode: Cruz-Vibe writes, deletes and runs commands without asking,
+// Auto-approve (permission mode "yolo") in Code mode: CruzCode writes, deletes and runs commands without asking,
 // so it can work while you're away. Turning it on always goes through this notice.
 import { useEffect, useState } from 'react';
 import { ShieldAlert } from 'lucide-react';
@@ -70,18 +70,18 @@ export function AutoApproveHost() {
       }
     >
       <div className="space-y-3 p-5 text-[13.5px] text-fg-2">
-        <p>With Auto-approve on, Cruz-Vibe works in this chat without asking you first, so you can start a task and walk away:</p>
+        <p>With Auto-approve on, CruzCode works in this chat without asking you first, so you can start a task and walk away:</p>
         <ul className="list-disc space-y-1.5 pl-5">
           <li>It writes, changes and deletes files, and runs any command: installing software, building, starting programs, using the network, committing and pushing with Git.</li>
           <li>When it would normally ask you a question, it decides by itself and tells you what it chose at the end.</li>
           <li>A model can misunderstand or make mistakes, and commands can reach outside the project folder. Your other files, accounts and systems can be affected.</li>
-          <li>Files the AI deletes inside the project folder are kept in Recently Deleted for 7 days. Changes to files, and anything outside the folder, can't be undone by Cruz-Vibe.</li>
+          <li>Files the AI deletes inside the project folder are kept in Recently Deleted for 7 days. Changes to files, and anything outside the folder, can't be undone by CruzCode.</li>
           <li>Your computer is kept awake while it works. Deny rules in your settings still apply, and you can press Stop at any time.</li>
         </ul>
         <p>Use it with models and projects you trust, and keep backups (for example, commit to Git first).</p>
         <label className="flex cursor-pointer items-start gap-2 pt-1 text-fg">
           <input type="checkbox" className="mt-0.5" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
-          <span>I understand that Cruz-Vibe will make changes and run commands on my computer without asking me.</span>
+          <span>I understand that CruzCode will make changes and run commands on my computer without asking me.</span>
         </label>
       </div>
     </Modal>
