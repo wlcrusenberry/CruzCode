@@ -16,6 +16,8 @@ export type Block =
   | { t: 'route'; text: string }
   /** Files the AI deleted this turn, kept in Recently Deleted (trash item id). */
   | { t: 'kept'; id: string; label: string; count: number }
+  /** The project folder after this reply was saved as a checkpoint (what changed, by count). */
+  | { t: 'checkpoint'; id: string; added: number; changed: number; removed: number }
   | { t: 'error'; text: string }
   | { t: 'ask'; id: string; req: AskReq; answer?: string }
   /** Team mode: the agents working on parts of the task at the same time. */

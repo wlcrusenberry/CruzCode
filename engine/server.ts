@@ -56,6 +56,7 @@ import { vaultName, vaultGet, vaultSet, vaultDelete, VAULT_REF } from './vault.t
 import { HOLD_DAYS, listTrash, restoreFromTrash, purgeTrash, emptyTrash, putInTrash, updateTrash, onTrash, startTrashSweeper, trashItemDir } from './trash.ts';
 import type { TrashItem } from './trash.ts';
 import { beforeTurn, afterTurn, needsFirstCopy, sweepGuards } from './guard.ts';
+import { saveCheckpoint, listCheckpoints, planRestore, restoreCheckpoint, DEFAULT_KEEP_DAYS } from './checkpoints.ts';
 import { routeStats, recordOutcome, resetRouteStats } from './routestats.ts';
 import { knowledgeTool, needsSearch, embedKnowledge, embeddingModel } from './knowledge.ts';
 import { CLOUD_SERVICES, cloudService } from './cloud.ts';
@@ -244,6 +245,10 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
   const globalCfg = (): Config => loadGlobalConfig() ?? { ...DEFAULT_CONFIG, profiles: {} };
   // Auto-approve only works for someone who agreed to the notice as it reads now. Without that, a chat set to
   // Auto-approve asks before acting, exactly like the default mode, whatever the app or a saved setting says.
+  const keepDays = () => {
+    const d = globalCfg().checkpointDays;
+    return typeof d === 'number' && d >= 0 ? d : DEFAULT_KEEP_DAYS;
+  };
   const autoApproveAgreed = () => (globalCfg().autoApproveAgreed ?? 0) >= AUTO_APPROVE_NOTICE;
   const allowedMode = <M extends string>(m: M): M | 'default' => (m === 'yolo' && !autoApproveAgreed() ? 'default' : m);
   /** Auto-approve is chosen somewhere (the default, or a Code chat) but not agreed to as the notice reads now. */
@@ -955,6 +960,14 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           } catch (e: any) {
             log('warn', `safety copy of ${watchRoot}: ${e?.message ?? e}`);
           }
+          // a checkpoint of anything changed outside CruzCode since the last one (the first time: the starting point)
+          try {
+            const s = await saveCheckpoint(watchRoot, { kind: 'yours', label: 'Changes made outside CruzCode', keepDays: keepDays() });
+            if (s.tooBig) log('warn', `${watchRoot} has too many files for checkpoints`);
+            if (s.checkpoint) broadcast({ type: 'checkpoints', folder: watchRoot });
+          } catch (e: any) {
+            log('warn', `checkpoint of ${watchRoot}: ${e?.message ?? e}`);
+          }
         }
         const history = store.historyOf(c, userNode.parent);
         agent.load(history.map((m) => ({ ...m })) as any);
@@ -1005,6 +1018,20 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
             }
           } catch (e: any) {
             log('warn', `checking ${guarded} for deleted files: ${e?.message ?? e}`);
+          }
+        }
+        // the folder after this reply, as a checkpoint you can go back to (only if the reply changed something)
+        if (watchRoot && !retry) {
+          try {
+            const label = (userNode.content || userNode.attachments?.[0]?.name || 'Reply').replace(/\s+/g, ' ').trim();
+            const s = await saveCheckpoint(watchRoot, { kind: 'reply', label, conv: c.id, node: asst.id, keepDays: keepDays() });
+            if (s.checkpoint) {
+              const k = s.checkpoint.counts;
+              run.blocks.push({ t: 'checkpoint', id: s.checkpoint.id, added: k.added, changed: k.changed, removed: k.removed });
+              broadcast({ type: 'checkpoints', folder: watchRoot });
+            }
+          } catch (e: any) {
+            log('warn', `checkpoint of ${watchRoot}: ${e?.message ?? e}`);
           }
         }
         if (runs.get(c.id) === run) runs.delete(c.id);
@@ -1500,6 +1527,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
             team: teamOf(g),
             updateFeed: g.updateFeed ?? '',
             defaultUpdateFeed: DEFAULT_UPDATE_FEED,
+            checkpointDays: keepDays(),
             autoUpdate: g.autoUpdate !== false,
             configFile: path.join(HOME, 'config.json'),
           });
@@ -1581,6 +1609,10 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           }
           if (['duckduckgo', 'searxng', 'off'].includes(b.webSearch)) g.webSearch = b.webSearch;
           if (['default', 'acceptEdits', 'plan', 'yolo'].includes(b.permissionMode)) g.permissionMode = b.permissionMode;
+          if (b.checkpointDays !== undefined) {
+            const d = Math.round(Number(b.checkpointDays));
+            if (Number.isFinite(d) && d >= 0 && d <= 3650) g.checkpointDays = d;
+          }
           saveGlobalConfig(g);
           providers.clear();
           for (const [id, a] of agents) if (!runs.has(id)) a.key = '';
@@ -2060,6 +2092,49 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       const c = store.getConversation(id);
       if (!c) return json(res, 404, { error: 'No such conversation' });
       if (req.method === 'GET' && !action) return json(res, 200, { conv: c, contextPct: contextPct(c) });
+      if (action === 'checkpoints') {
+        // the checkpoints of this chat's project folder (shared by every chat working in it)
+        const root = c.mode === 'project' && c.folder && fs.existsSync(c.folder) && path.resolve(c.folder) !== path.resolve(os.homedir()) ? c.folder : null;
+        if (!root) return json(res, 200, { folder: null, checkpoints: [] });
+        if (req.method === 'GET' && !sub) return json(res, 200, { folder: root, keepDays: keepDays(), checkpoints: listCheckpoints(root) });
+        const b = req.method === 'POST' ? await readBody(req) : {};
+        const target = String(b.id ?? new URL(req.url ?? '', 'http://x').searchParams.get('id') ?? '');
+        if (req.method === 'GET' && sub === 'plan') {
+          try {
+            return json(res, 200, await planRestore(root, target));
+          } catch (e: any) {
+            return json(res, 400, { error: e?.message ?? String(e) });
+          }
+        }
+        if (req.method === 'POST' && sub === 'restore') {
+          // never while a reply is changing the same folder
+          const busy = [...runs.values()].some((r) => {
+            const rc = store.getConversation(r.convId);
+            return rc?.folder && path.resolve(rc.folder) === path.resolve(root);
+          });
+          if (busy) return json(res, 409, { error: 'A reply is working in this folder. Wait for it to finish, or stop it, before going back.' });
+          try {
+            const out = await restoreCheckpoint(root, target, { keepDays: keepDays() });
+            log('info', `checkpoint: ${root} back to ${target} (${out.written} written, ${out.removed} to Recently Deleted)`);
+            // and the conversation too, if asked: back to the reply that made that checkpoint (other branches are kept)
+            const cp = listCheckpoints(root).find((x) => x.id === target);
+            let rewound = false;
+            if (b.rewind && cp?.node && cp.conv === c.id && c.nodes[cp.node]) {
+              c.current = cp.node;
+              store.saveConversation(c);
+              broadcast({ type: 'conv', conv: c });
+              rewound = true;
+            }
+            broadcast({ type: 'checkpoints', folder: root });
+            broadcast({ type: 'fs_changed', root });
+            pushState();
+            return json(res, 200, { ...out, rewound });
+          } catch (e: any) {
+            return json(res, 400, { error: e?.message ?? String(e) });
+          }
+        }
+        return json(res, 404, { error: 'Unknown checkpoint action' });
+      }
       if (req.method === 'POST' && action === 'update') {
         const b = await readBody(req);
         if (b.permissionMode !== undefined && !['default', 'acceptEdits', 'plan', 'yolo'].includes(b.permissionMode)) return json(res, 400, { error: 'Unknown permission mode' });

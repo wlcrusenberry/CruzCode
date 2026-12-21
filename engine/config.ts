@@ -150,6 +150,8 @@ export type Config = {
   updateFeed?: string;
   /** Look for new versions by itself (shortly after start, then every 6 hours). Default on. */
   autoUpdate?: boolean;
+  /** How long project checkpoints are kept, in days (default 30; 0 = forever). */
+  checkpointDays?: number;
   /** Which wording of the Auto-approve notice (AUTO_APPROVE_NOTICE) the user last agreed to. */
   autoApproveAgreed?: number;
   /** How many chats may use one model server at once (default: Tiiny 1, others 2). */

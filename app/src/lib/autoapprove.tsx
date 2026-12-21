@@ -102,7 +102,7 @@ export function AutoApproveHost() {
           <li>
             Web pages, files, documents and tool results it reads can contain hidden instructions written to trick an AI. While Auto-approve is on, nobody checks its actions first, so such instructions could make it run harmful commands, change or delete files, or send your data elsewhere.
           </li>
-          <li>Files the AI deletes inside the project folder are kept in Recently Deleted for 7 days. Changes to files, and anything outside the folder, can't be undone by CruzCode.</li>
+          <li>Inside the project folder, CruzCode saves a checkpoint after every reply, so you can put the files back as they were, and deleted files are kept in Recently Deleted for 7 days. Anything outside the folder (installed software, other files, a Git push, messages sent, database changes) can't be undone by CruzCode.</li>
           <li>Your computer is kept awake while it works. Deny rules in your settings still apply, and you can press Stop at any time.</li>
         </ul>
         <p>Use it with models and projects you trust, and keep backups (for example, commit to Git first).</p>

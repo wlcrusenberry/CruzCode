@@ -13,6 +13,7 @@ import { parseSegments } from '../lib/artifacts';
 import type { Artifact } from '../lib/artifacts';
 import { kbd } from '../lib/platform';
 import { offersCode, chatToCode } from '../lib/tocode';
+import { CheckpointNote } from './Checkpoints';
 
 type Props = { node: Node; conv: Conversation; live?: { blocks: Block[]; status: string | null } | null; isLast: boolean; onEdit?: (n: Node) => void; versionOf: (key: string) => { version: number; versions: number } };
 
@@ -171,6 +172,8 @@ function AssistantMessage({ node, conv, live, isLast, versionOf }: { node: Node;
               );
             case 'kept':
               return <KeptNote key={i} id={b.id} label={b.label} count={b.count} />;
+            case 'checkpoint':
+              return <CheckpointNote key={i} id={b.id} added={b.added} changed={b.changed} removed={b.removed} />;
             case 'route':
               return (
                 <div key={i} className="flex w-fit items-center gap-1.5 rounded-full border border-line bg-bg-2 px-2.5 py-1 text-[12px] text-fg-2" title="Auto picked this model for the task">

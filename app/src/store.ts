@@ -6,7 +6,7 @@ import type { Block, Conversation, ServerState, Node } from './types';
 import type { Artifact } from './lib/artifacts';
 
 export type View = { kind: 'chat' } | { kind: 'projects' } | { kind: 'project'; id: string } | { kind: 'trash' };
-export type PanelTab = 'artifact' | 'files' | 'preview' | 'git';
+export type PanelTab = 'artifact' | 'files' | 'preview' | 'git' | 'checkpoints';
 export type Toast = { id: number; text: string; kind?: 'ok' | 'err' | 'info'; action?: { label: string; run: () => void } };
 
 type Live = { conv: string; node: string; blocks: Block[]; status: string | null };
@@ -25,6 +25,8 @@ type S = {
   lives: Record<string, Live>;
   /** Draft settings for the next new chat. */
   draft: { mode: 'chat' | 'project'; folder: string | null; projectId: string | null; webSearch: boolean; model?: string; profile?: string };
+  /** goes up when a project folder's checkpoints change (the panel reloads) */
+  checkpointsTick: number;
   panel: { open: boolean; tab: PanelTab; artifactKey: string | null; adhoc: Artifact | null; file: string | null; width: number };
   sidebarOpen: boolean;
   modal: null | { kind: 'settings'; tab?: string } | { kind: 'search' } | { kind: 'shortcuts' } | { kind: 'package' } | { kind: 'newProject' } | { kind: 'publish' } | { kind: 'update'; update: import('./lib/updates').UpdateInfo };
@@ -64,6 +66,7 @@ export const useStore = create<S>((set, get) => ({
   live: null,
   lives: {},
   draft: { mode: 'chat', folder: null, projectId: null, webSearch: false },
+  checkpointsTick: 0,
   panel: { open: false, tab: 'artifact', artifactKey: null, adhoc: null, file: null, width: Number(localStorage.getItem('cruz.panelWidth')) || 560 },
   sidebarOpen: localStorage.getItem('cruz.sidebar') !== '0',
   modal: null,
@@ -191,6 +194,9 @@ export function handleEvent(e: any) {
         if (e.node) return { ...l, [e.conv]: { conv: e.conv, node: e.node, blocks: [], status: e.text } };
         return l;
       });
+      break;
+    case 'checkpoints':
+      useStore.setState({ checkpointsTick: st.checkpointsTick + 1 });
       break;
     case 'ai_deleted': {
       // Code mode: the AI deleted files this turn; they're held in Recently Deleted for 7 days

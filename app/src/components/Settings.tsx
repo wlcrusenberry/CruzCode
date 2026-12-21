@@ -718,6 +718,15 @@ function Coding() {
           <option value="yolo">Auto-approve: never ask (writes, deletes and runs commands on its own)</option>
         </select>
       </Field>
+      <Field label="Keep checkpoints for" hint="CruzCode saves the project folder after every AI reply that changes it, so you can go back to any point (Checkpoints, in the project's header). Older ones are removed.">
+        <select className={inputCls} value={String(cfg.checkpointDays ?? 30)} onChange={(e) => ch('checkpointDays', Number(e.target.value))}>
+          <option value="7">7 days</option>
+          <option value="30">30 days</option>
+          <option value="90">90 days</option>
+          <option value="365">1 year</option>
+          <option value="0">Forever</option>
+        </select>
+      </Field>
       <Field label="Web search" hint="Used by Project mode and by chats with the globe turned on. Queries go to the search engine you pick.">
         <select className={inputCls} value={cfg.webSearch} onChange={(e) => ch('webSearch', e.target.value)}>
           <option value="duckduckgo">DuckDuckGo</option>
@@ -757,7 +766,7 @@ function Coding() {
       <p className="text-[12.5px] text-muted">
         Per-project rules, hooks and MCP servers live in <code>.cruz/settings.json</code> inside the project (the same format as the <code>cruz</code> command-line tool).
       </p>
-      <SaveBar dirty={dirty} onSave={async () => (await api('/api/config', { permissionMode: cfg.permissionMode, webSearch: cfg.webSearch, searxngUrl: cfg.searxngUrl, webFetch: cfg.webFetch, autoRoute: cfg.autoRoute, autoValidate: cfg.autoValidate, directMode: cfg.directMode, runCheck: cfg.runCheck, routePrefs: cfg.routePrefs ?? {}, parallelPerServer: cfg.parallelPerServer ?? 0, assist: cfg.assist, team: cfg.team }), setDirty(false), void reload())} />
+      <SaveBar dirty={dirty} onSave={async () => (await api('/api/config', { permissionMode: cfg.permissionMode, webSearch: cfg.webSearch, searxngUrl: cfg.searxngUrl, webFetch: cfg.webFetch, autoRoute: cfg.autoRoute, autoValidate: cfg.autoValidate, directMode: cfg.directMode, runCheck: cfg.runCheck, routePrefs: cfg.routePrefs ?? {}, parallelPerServer: cfg.parallelPerServer ?? 0, assist: cfg.assist, team: cfg.team, checkpointDays: cfg.checkpointDays ?? 30 }), setDirty(false), void reload())} />
     </div>
   );
 }

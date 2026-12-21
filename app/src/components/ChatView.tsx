@@ -2,7 +2,7 @@
 import { ErrorBoundary } from './ErrorBoundary';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import clsx from 'clsx';
-import { ArrowDown, Star, MoreHorizontal, Download, Pencil, Trash2, PanelRight, FolderOpen, Package, Code2, FolderTree, Eye, Terminal, Boxes, Sparkles, LayoutTemplate, Bug, FileCode2, ShieldCheck, ChevronDown, GitBranch, MessageSquare, Upload } from 'lucide-react';
+import { ArrowDown, Star, MoreHorizontal, Download, Pencil, Trash2, PanelRight, FolderOpen, Package, Code2, FolderTree, Eye, Terminal, Boxes, Sparkles, LayoutTemplate, Bug, FileCode2, ShieldCheck, ChevronDown, GitBranch, MessageSquare, Upload, History } from 'lucide-react';
 import { useStore, branchPath } from '../store';
 import { api, reveal, openPath } from '../api';
 import { chatToCode } from '../lib/tocode';
@@ -213,6 +213,9 @@ function ChatHeader() {
           </Button>
           <Button variant="ghost" size="icon" title="Git" onClick={() => setPanel({ open: !(panel.open && panel.tab === 'git'), tab: 'git' })} className={clsx(panel.open && panel.tab === 'git' && 'text-accent')}>
             <GitBranch size={16} />
+          </Button>
+          <Button variant="ghost" size="icon" title="Checkpoints: go back to any earlier point" onClick={() => setPanel({ open: !(panel.open && panel.tab === 'checkpoints'), tab: 'checkpoints' })} className={clsx(panel.open && panel.tab === 'checkpoints' && 'text-accent')}>
+            <History size={16} />
           </Button>
           <Button variant="ghost" size="icon" title="Live preview" onClick={() => setPanel({ open: !(panel.open && panel.tab === 'preview'), tab: 'preview' })} className={clsx(panel.open && panel.tab === 'preview' && 'text-accent')}>
             <Eye size={16} />

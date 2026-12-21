@@ -12,8 +12,8 @@ import { putInTrash, hashFile, holdMs } from './trash.ts';
 import type { TrashItem } from './trash.ts';
 
 /** Downloaded dependencies, caches and heavy build output: re-creatable, so not copied. */
-const SKIP_DIRS = new Set(['node_modules', '.git', '.hg', '.svn', '.venv', 'venv', '__pycache__', '.mypy_cache', '.pytest_cache', '.ruff_cache', '.next', '.nuxt', '.svelte-kit', '.turbo', '.parcel-cache', '.cache', '.gradle', 'target', 'DerivedData', 'Pods', '.cruzcode-guard', '.cruz' + '-vibe-guard']);
-const SKIP_FILES = new Set(['.DS_Store', 'Thumbs.db']);
+export const SKIP_DIRS = new Set(['node_modules', '.git', '.hg', '.svn', '.venv', 'venv', '__pycache__', '.mypy_cache', '.pytest_cache', '.ruff_cache', '.next', '.nuxt', '.svelte-kit', '.turbo', '.parcel-cache', '.cache', '.gradle', 'target', 'DerivedData', 'Pods', '.cruzcode-guard', '.cruz' + '-vibe-guard']);
+export const SKIP_FILES = new Set(['.DS_Store', 'Thumbs.db']);
 /** Bigger files aren't copied (a 64 MB cap keeps a video or a built installer from filling the disk). */
 export const MAX_FILE = 64 * 1024 * 1024;
 /** Past this many files the folder is too big to watch this way (a home folder picked by mistake, say). */

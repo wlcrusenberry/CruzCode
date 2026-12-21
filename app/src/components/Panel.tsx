@@ -4,13 +4,14 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import clsx from 'clsx';
 import {
   X, Copy, Check, Download, ChevronLeft, ChevronRight, Code2, Eye, FolderDown, ExternalLink, RotateCw, Folder, FolderOpen, File as FileIcon,
-  ChevronDown, Boxes, FolderTree, Terminal, Wand2, Package, GitBranch,
+  ChevronDown, Boxes, FolderTree, Terminal, Wand2, Package, GitBranch, History,
 } from 'lucide-react';
 import JSZip from 'jszip';
 import { useStore } from '../store';
 import { api, openPath, reveal, textToBase64, fileToBase64 } from '../api';
 import { useArtifacts } from './ChatView';
 import { GitPanel } from './GitPanel';
+import { CheckpointsPanel } from './Checkpoints';
 import { CodeBlock, Markdown } from './Markdown';
 import { Button, Menu, copyText, Spinner, fmtBytes } from './ui';
 import { fileNameFor, langOfPath, slugify } from '../lib/artifacts';
@@ -64,6 +65,7 @@ export function Panel() {
         {isProject && <TabBtn active={tab === 'files'} onClick={() => setPanel({ tab: 'files' })} icon={<FolderTree size={14} />} label="Files" />}
         {isProject && <TabBtn active={tab === 'preview'} onClick={() => setPanel({ tab: 'preview' })} icon={<Eye size={14} />} label="Preview" />}
         {isProject && <TabBtn active={tab === 'git'} onClick={() => setPanel({ tab: 'git' })} icon={<GitBranch size={14} />} label="Git" />}
+        {isProject && <TabBtn active={tab === 'checkpoints'} onClick={() => setPanel({ tab: 'checkpoints' })} icon={<History size={14} />} label="Checkpoints" />}
         <div className="flex-1" />
         <Button variant="ghost" size="iconSm" onClick={() => setPanel({ open: false })} title="Close panel">
           <X size={16} />
@@ -74,6 +76,7 @@ export function Panel() {
         {tab === 'files' && isProject && <FilesView />}
         {tab === 'preview' && isProject && <LivePreview />}
         {tab === 'git' && isProject && <GitPanel />}
+        {tab === 'checkpoints' && isProject && <CheckpointsPanel />}
       </div>
     </div>
   );
