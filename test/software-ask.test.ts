@@ -12,7 +12,8 @@ for (const k of ['CRUZ_HOME', 'CRUZ_DATA', 'CRUZ_TOOLS', 'CRUZ_PROJECTS_DIR']) p
 process.env.CRUZ_GUI_TOKEN = 'tok';
 process.env.CRUZ_GUI_PORT = '0';
 
-test('dialog, Settings routes, and nobody there', { timeout: 60_000 }, async () => {
+// a fresh Windows machine takes up to 10 s to start each program for the first time, longer with every test running
+test('dialog, Settings routes, and nobody there', { timeout: process.platform === 'win32' ? 240_000 : 60_000 }, async () => {
   const { startGuiServer } = await import('../engine/server.ts');
   const { askInstall } = await import('../engine/software.ts');
   const out = process.stdout.write;

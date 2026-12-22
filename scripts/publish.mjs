@@ -93,17 +93,26 @@ for (const repo of [CODE_REPO, RELEASES_REPO]) if (gh(['release', 'view', TAG, '
 console.log('  ✓ signed in, committed, pushed, nothing to overwrite');
 
 // ---------- the Linux AppImage: built by the Linux check for this commit, signed here ----------
-step('Getting the Linux AppImage from the Linux check for this commit');
-const runFor = () => JSON.parse(gh(['run', 'list', '-R', CODE_REPO, '--workflow', 'linux.yml', '--commit', head, '--limit', '1', '--json', 'databaseId,status,conclusion']).out || '[]')[0];
-let lrun = runFor();
-for (let i = 0; i < 6 && !lrun; i++) (await new Promise((res) => setTimeout(res, 10000)), (lrun = runFor()));
-if (!lrun) fail(`No Linux check has started for ${head.slice(0, 7)}. Look at Actions → Linux on GitHub.`);
-if (lrun.status !== 'completed') {
-  console.log(`  waiting for Linux check ${lrun.databaseId} to finish (it builds and opens the AppImage: about 20 minutes)…`);
-  gh(['run', 'watch', String(lrun.databaseId), '-R', CODE_REPO, '--interval', '30'], { stdio: ['ignore', 'ignore', 'ignore'] });
-  lrun = runFor();
+step('Waiting for the Windows and Linux checks of this commit, and getting the Linux AppImage');
+const runFor = (file) => JSON.parse(gh(['run', 'list', '-R', CODE_REPO, '--workflow', file, '--commit', head, '--limit', '1', '--json', 'databaseId,status,conclusion']).out || '[]')[0];
+/** The check of this exact commit on that system, finished and passed: nothing is published without it. */
+async function passed(name, file) {
+  let run = runFor(file);
+  for (let i = 0; i < 6 && !run; i++) (await new Promise((res) => setTimeout(res, 10000)), (run = runFor(file)));
+  if (!run) fail(`No ${name} check has started for ${head.slice(0, 7)}. Look at Actions → ${name} on GitHub.`);
+  // watching can end early (a lost connection): ask again until it really is over
+  for (let i = 0; i < 20 && run.status !== 'completed'; i++) {
+    if (!i) console.log(`  waiting for ${name} check ${run.databaseId} to finish (up to 20 minutes)…`);
+    gh(['run', 'watch', String(run.databaseId), '-R', CODE_REPO, '--interval', '30'], { stdio: ['ignore', 'ignore', 'ignore'] });
+    await new Promise((res) => setTimeout(res, 5000));
+    run = runFor(file) ?? run;
+  }
+  if (run.conclusion !== 'success') fail(`The ${name} check for this commit didn't pass (${run.conclusion || run.status}): https://github.com/${CODE_REPO}/actions/runs/${run.databaseId}`);
+  return run;
 }
-if (lrun.conclusion !== 'success') fail(`The Linux check for this commit didn't pass (${lrun.conclusion}): https://github.com/${CODE_REPO}/actions/runs/${lrun.databaseId}`);
+const wrun = await passed('Windows', 'windows.yml');
+console.log(`  ✓ Windows check ${wrun.databaseId} passed`);
+const lrun = await passed('Linux', 'linux.yml');
 const ldir = path.join(stage, 'linux');
 r0 = gh(['run', 'download', String(lrun.databaseId), '-R', CODE_REPO, '-n', 'cruz-linux-appimage', '-D', ldir]);
 if (!r0.ok) fail(`Couldn't download the AppImage from the Linux check: ${r0.err}`);

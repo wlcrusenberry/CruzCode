@@ -21,7 +21,8 @@ process.env.CRUZ_GUI_PORT = '0';
 const GOOD = `export default function App() {\n  return <main className="p-8"><h1>Tea Timer</h1></main>;\n}\n`;
 const BAD = `export default function App() {\n  return <main className="p-8"><h1>Tea Timer</main>;\n}\n`;
 
-test('a web app chat: starter, preview, a caught mistake, and the app routes', { timeout: 175_000 }, async (t) => {
+// 140 to 150 s is normal on GitHub's Windows machine, most of it npm install
+test('a web app chat: starter, preview, a caught mistake, and the app routes', { timeout: process.platform === 'win32' ? 400_000 : 175_000 }, async (t) => {
   if (!(await fetch('https://registry.npmjs.org/react/latest').then((r) => r.ok, () => false))) return t.skip('no internet');
   const asked: string[] = [];
   const mock = await startMock({
