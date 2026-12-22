@@ -267,7 +267,8 @@ function FromGitHub({ onInstalled }: { onInstalled: () => void }) {
   const [choices, setChoices] = useState<{ repo: string; list: { path: string; name: string; description: string }[] } | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const toast = (t: string, k?: 'ok' | 'err') => useStore.getState().toast(t, k);
-  const looksLikeGitHub = (t: string) => /^(https?:\/\/)?(www\.)?(github\.com|raw\.githubusercontent\.com)\/\S+/i.test(t.trim()) || /^[\w.-]+\/[\w.-]+$/.test(t.trim());
+  const looksLikeGitHub = (t: string) =>
+    /^(https?:\/\/)?(www\.)?(github\.com|raw\.githubusercontent\.com|skills\.sh)\/\S+/i.test(t.trim()) || /^[\w.-]+\/[\w.-]+(@[\w.:-]+)?$/.test(t.trim()) || /^(npx|bunx|pnpm dlx|yarn dlx)\s+(-y\s+)?skills/i.test(t.trim());
   const install = async (u: string, pick?: string[]) => {
     setBusy(true);
     try {
@@ -291,7 +292,7 @@ function FromGitHub({ onInstalled }: { onInstalled: () => void }) {
   return (
     <div className="rounded-xl border border-line p-3">
       <div className="mb-1.5 flex items-center gap-1.5 text-[13px] font-medium">
-        <Github size={14} /> Install from GitHub
+        <Github size={14} /> Install from GitHub or skills.sh
       </div>
       <div className="flex gap-2">
         <input
@@ -307,14 +308,14 @@ function FromGitHub({ onInstalled }: { onInstalled: () => void }) {
             }
           }}
           onKeyDown={(e) => e.key === 'Enter' && url.trim() && !busy && install(url.trim())}
-          placeholder="Paste a link: https://github.com/owner/repo/tree/main/skills/my-skill"
+          placeholder="Paste a GitHub or skills.sh link, or an npx skills add command"
           aria-label="GitHub link to a skill"
         />
         <Button variant="primary" disabled={!url.trim() || busy} onClick={() => install(url.trim())}>
           {busy ? <Spinner size={12} /> : <Download size={13} />} Install
         </Button>
       </div>
-      <p className="mt-1.5 text-[11.5px] text-muted">A repository, a folder in one, or a SKILL.md link. Private repositories work once GitHub is connected.</p>
+      <p className="mt-1.5 text-[11.5px] text-muted">A GitHub repository, a folder in one, or a SKILL.md link; a skill's page on skills.sh; or the “npx skills add …” command it shows. Private repositories work once GitHub is connected.</p>
       {choices && (
         <div className="mt-3 rounded-lg border border-line">
           <div className="flex items-center gap-2 border-b border-line px-3 py-2 text-[12.5px]">

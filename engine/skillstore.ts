@@ -257,15 +257,24 @@ function installFromZip(zip: Map<string, () => Buffer>, names: string[], prefix:
 
 // ---------- from GitHub ----------
 
-export type GitHubSkillRef = { owner: string; repo: string; ref?: string; path: string };
+/** skill: a skill named by skills.sh (owner/repo@skill, or skills.sh/owner/repo/skill), found by name in the repository */
+export type GitHubSkillRef = { owner: string; repo: string; ref?: string; path: string; skill?: string };
 
 /**
  * Read a GitHub link to a skill: a repository, a folder in it (…/tree/<branch>/<path>), its SKILL.md
- * (…/blob/<branch>/<path>/SKILL.md, or raw.githubusercontent.com), or plain owner/repo.
+ * (…/blob/<branch>/<path>/SKILL.md, or raw.githubusercontent.com), or plain owner/repo. Also what skills.sh shows:
+ * its page (skills.sh/owner/repo/skill), owner/repo@skill, and the whole `npx skills add …` command.
  */
 export function parseGitHubSkillUrl(input: string): GitHubSkillRef {
-  let t = String(input ?? '').trim().replace(/[?#].*$/, '').replace(/\/+$/, '');
+  let t = String(input ?? '').trim();
+  // the command skills.sh shows: npx skills add <what> [flags]
+  const cmd = t.match(/^(?:npx|pnpm dlx|bunx|yarn dlx)\s+(?:-y\s+)?skills(?:@\S+)?\s+(?:add|install|i)\s+(\S+)(?:[\s\S]*?(?:--skill|-s)\s+(\S+))?/i);
+  if (cmd) t = cmd[2] && !cmd[1].includes('@') ? `${cmd[1]}@${cmd[2]}` : cmd[1];
+  t = t.replace(/^['"]|['"]$/g, '').replace(/[?#].*$/, '').replace(/\/+$/, '');
+  const at = t.match(/^(?:https?:\/\/(?:www\.)?github\.com\/)?([\w.-]+)\/([\w.-]+)@([\w.:-]+)$/i);
+  if (at) return { owner: at[1], repo: at[2].replace(/\.git$/, ''), path: '', skill: at[3] };
   if (/^[\w.-]+\/[\w.-]+$/.test(t)) t = `https://github.com/${t}`;
+  if (/^(www\.)?skills\.sh\//i.test(t)) t = `https://${t}`;
   if (/^(github\.com|raw\.githubusercontent\.com)\//i.test(t)) t = `https://${t}`;
   let u: URL;
   try {
@@ -285,7 +294,12 @@ export function parseGitHubSkillUrl(input: string): GitHubSkillRef {
     if (seg.length < 3) throw new Error('That raw GitHub link is incomplete.');
     return { owner: seg[0], repo: seg[1], ref: seg[2], path: clean(seg.slice(3)) };
   }
-  if (host !== 'github.com') throw new Error('Only GitHub links can be installed this way. For other places, download the skill and upload it.');
+  if (host === 'skills.sh') {
+    // skills.sh/<owner>/<repo>/<skill>: the skill lives in that GitHub repository
+    if (seg.length < 2 || !/^[\w.-]+$/.test(seg[0]) || !/^[\w.-]+$/.test(seg[1])) throw new Error('Open the skill\'s own page on skills.sh and paste that link.');
+    return { owner: seg[0], repo: seg[1], path: '', ...(seg[2] ? { skill: seg[2] } : {}) };
+  }
+  if (host !== 'github.com') throw new Error('Paste a link to the skill on GitHub or skills.sh. For skills from other places, download them and use Upload.');
   if (seg.length < 2) throw new Error('Link to a repository, like https://github.com/owner/repo.');
   const [owner, repoRaw, kind, ref, ...rest] = seg;
   const repo = repoRaw.replace(/\.git$/, '');
@@ -338,6 +352,13 @@ export async function installSkillFromGitHub(
     const s = parseSkill(zip.get(md)!().toString('utf8'), rel.split('/').pop() || r.repo);
     return { path: rel, name: s.name, description: s.description };
   };
+  if (r.skill) {
+    // named by skills.sh: the skill whose folder or name matches
+    const want = r.skill.toLowerCase();
+    const hit = found.find((pre) => pre.replace(/\/$/, '').split('/').pop()!.toLowerCase() === want) ?? found.find((pre) => choice(pre).name.toLowerCase() === want);
+    if (!hit) throw new Error(`There's no skill called “${r.skill}” in ${repoName}.`);
+    return { installed: [installFromZip(zip, names, hit, r.repo)], repo: repoName };
+  }
   if (found.length === 1) return { installed: [installFromZip(zip, names, found[0], r.repo)], repo: repoName };
   if (!o.pick?.length) return { choices: found.slice(0, 200).map(choice), repo: repoName };
   const want = new Set(o.pick.map((p) => String(p).replace(/^\/+|\/+$/g, '')));

@@ -107,7 +107,17 @@ test('GitHub links: every link shape is understood; others are refused', () => {
   assert.deepEqual(p('https://github.com/acme/skills/tree/main/skills/pdf'), { owner: 'acme', repo: 'skills', ref: 'main', path: 'skills/pdf' });
   assert.deepEqual(p('https://github.com/acme/skills/blob/v2/skills/pdf/SKILL.md?plain=1'), { owner: 'acme', repo: 'skills', ref: 'v2', path: 'skills/pdf' });
   assert.deepEqual(p('https://raw.githubusercontent.com/acme/skills/main/pdf/SKILL.md'), { owner: 'acme', repo: 'skills', ref: 'main', path: 'pdf' });
-  assert.throws(() => p('https://gitlab.com/acme/skills'), /Only GitHub/);
+  // what skills.sh shows: its page, owner/repo@skill, and the npx command (with or without -g, -y, --skill)
+  const named = { owner: 'acme', repo: 'skills', path: '', skill: 'csv-tools' };
+  assert.deepEqual(p('https://www.skills.sh/acme/skills/csv-tools'), named);
+  assert.deepEqual(p('skills.sh/acme/skills/csv-tools/'), named);
+  assert.deepEqual(p('acme/skills@csv-tools'), named);
+  assert.deepEqual(p('npx skills add acme/skills@csv-tools'), named);
+  assert.deepEqual(p('npx skills add acme/skills@csv-tools -g -y'), named);
+  assert.deepEqual(p('npx skills add https://github.com/acme/skills --skill csv-tools'), named);
+  assert.deepEqual(p('npx skills add https://github.com/acme/skills/tree/main/skills/pdf'), { owner: 'acme', repo: 'skills', ref: 'main', path: 'skills/pdf' });
+  assert.deepEqual(p('https://skills.sh/acme/skills'), { owner: 'acme', repo: 'skills', path: '' });
+  assert.throws(() => p('https://gitlab.com/acme/skills'), /GitHub or skills\.sh/);
   assert.throws(() => p('https://github.com/acme/skills/tree/main/a/%2F..%2F..%2Fx'), /unsafe/);
   assert.throws(() => p('not a link'), /Paste a GitHub link/);
 });
@@ -140,6 +150,13 @@ test('GitHub install: one skill installs; a repository with several asks, then i
   assert.ok(!S.listSkills(null).some((s) => s.name === 'slides'), 'nothing installed before choosing');
   const picked = (await S.installSkillFromGitHub('acme/skills', { fetchImpl, pick: ['skills/slides'] })) as any;
   assert.deepEqual(picked.installed.map((s: any) => s.name), ['slides']);
+
+  // a skill named by skills.sh installs just that one, by folder name or by its own name
+  const viaSh = (await S.installSkillFromGitHub('https://www.skills.sh/acme/skills/csv-tools', { fetchImpl })) as any;
+  assert.deepEqual(viaSh.installed.map((s: any) => s.name), ['csv-tools']);
+  const viaCmd = (await S.installSkillFromGitHub('npx skills add acme/skills@slides', { fetchImpl })) as any;
+  assert.deepEqual(viaCmd.installed.map((s: any) => s.name), ['slides']);
+  await assert.rejects(S.installSkillFromGitHub('acme/skills@nope', { fetchImpl }), /no skill called “nope” in acme\/skills/);
 
   await assert.rejects(S.installSkillFromGitHub('https://github.com/acme/missing', { fetchImpl }), /couldn't find acme\/missing/);
   await assert.rejects(S.installSkillFromGitHub('https://github.com/acme/skills/tree/main/nope', { fetchImpl }), /no SKILL\.md in nope/);
