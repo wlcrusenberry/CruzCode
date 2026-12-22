@@ -145,6 +145,10 @@ fix (Ollama not running, a wrong address, a missing API key, a firewall).
 | **Auto-approve** | The **Auto-approve** switch beside the folder in Code mode lets CruzCode write, delete and run commands without asking, so you can start a series of tasks and walk away. Turning it on shows a notice you must agree to (also when chosen from the header menu or as the default in Settings → Coding). While it's on, questions the model would ask you are decided by the model and listed in its summary, team workers work the same way, and the computer is kept from sleeping until the work ends. Deny rules still apply, files deleted in the project go to Recently Deleted, and Stop works at any time. Turning it off returns the chat to the mode it had. |
 | **Sidebar: Projects and Chats** | The left menu has a **Projects** section and a **Chats** section. The **+** beside each adds a category (Work, Personal, Recipes…). Drag a project or chat onto a category, or use its ⋯ menu → *In “…”*; drag it onto the section's title to take it out. Categories fold open and closed, and their ⋯ menu renames or deletes them; deleting a category never deletes what's in it. A project's chats are listed under it (the arrow beside it); chats outside projects show under Chats: your categories, then Starred, then the rest by date. |
 | **Safety copies** | Updates never change your chats, projects or settings: they live apart from the app (see *Where your data lives*), and updating only replaces the app. As extra protection CruzCode saves a copy of your data before every update and keeps the last 5 (Settings → Data → **Safety copies**, also **Make a copy now**). **Put back** returns everything to that moment, after first copying how things are now. Copies leave out project checkpoints, Recently Deleted and logs. The Windows check on GitHub installs the last release, adds chats, a project and a skill, updates to the new build exactly as the updater does, and fails if anything changed. |
+| **Bots** | **Bots** in the sidebar: an assistant you set up once and use again. Describe it in your own words, start from a ready-made one, or import one (a CruzCode bot file, a character card, an Open WebUI model, a SKILL.md). Each has its own instructions, model, skills and files to answer from. It can work on a **schedule** while CruzCode is open, and answer you (only you) on **Telegram**. Bots run in Chat mode: no commands and no files on your computer. |
+| **Tiiny Models** | With a Tiiny connected: see what's installed and loaded, how much space and memory is left, load and unload models, browse the Tiiny's Model Store, and download, update or delete. While you type, CruzCode suggests the model that suits the job. A loaded model is never deleted. |
+| **Installing software** | When a project needs something that's missing (Node.js, Java, Python, Go, Rust, npm packages…), CruzCode asks, installs it, then checks that it works. Settings → Software lists what it installed and removes it again. |
+| **Projects with their own settings** | A project can bring settings that start programs or let the model skip questions. CruzCode leaves them off, shows what they would do, and uses them only if you agree; if they change, it asks again. |
 | **Checkpoints** | In Code mode, CruzCode saves the project folder after every reply that changed it (and, before a reply, any changes you made yourself), so you can **go back to any earlier point**: the clock button in the header, the Checkpoints tab, or the note under a reply. Going back shows what will change first, saves where you are (so going back can be undone too), moves files that didn't exist then to Recently Deleted, and can return the conversation to that reply as well. Checkpoints live in CruzCode's data folder, never in your project or its Git; dependency folders, what `.gitignore` excludes and files over 64 MB are skipped. They can't undo anything outside the folder (installed software, a Git push, messages sent). Settings → Coding → Keep checkpoints for 7, 30, 90 or 365 days, or forever. |
 | **Feedback** | Help → **Report a Problem**, **Suggest a Feature** or **Message the Developer** (also in Settings → About). You write it, see and can edit everything that's included, then continue on GitHub, where it's posted on the public downloads page: problems as issues with a short summary that's safe to share (version, system, which connections work without their addresses, recent warnings with your home folder shown as `~`; no chats, files or settings), suggestions and messages as discussions. Or **Copy** it and send it any other way. Nothing is sent from CruzCode itself. |
 | **Model check** | When you connect a model on your own devices, CruzCode runs a short test in the background (call a tool correctly, use its result, write a file exactly) and labels it **Good for Code mode**, **Limited in Code mode** or **Best for chat**, in the model picker and Connections (**Check again** there). Auto uses the result when choosing a model for coding in a project. |
@@ -468,13 +472,13 @@ tools. Artifact previews run in sandboxed frames that cannot reach the network.
 
 | | |
 |---|---|
-| `~/.cruz/config.json` | connections, instructions and settings (readable only by you) |
+| `~/.cruzcode/config.json` | connections, instructions and settings (readable only by you) |
 | `~/Library/Application Support/CruzCode/` (Windows: `%APPDATA%\CruzCode`) | conversations, projects, knowledge files, attachments |
 | `~/CruzCode Projects/` | projects CruzCode saves for you (artifacts saved to folders) |
 | macOS Keychain, service "CruzCode" (Windows: `%APPDATA%\CruzCode\secrets`, DPAPI-encrypted) | API keys and the GitHub token |
 | `…/CruzCode/logs/engine.log` | the engine's log (rotated at 2 MB, secrets removed); **Help → Export Diagnostics…** saves it with system details for a bug report |
 | `…/CruzCode/routing.json` | what Auto has learned about your models |
-| `~/.cruz/skills/` | your skills |
+| `~/.cruzcode/skills/` | your skills |
 | `…/CruzCode/tools/` | Node.js, PocketBase and flyctl for Web App and Mobile App mode, downloaded when first needed and checked against known fingerprints |
 | `.cruzapp/` in an app's folder | the preview's working files, test data and what was published; never published or zipped |
 | `…/CruzCode/backgrounds/` | background pictures you uploaded |
@@ -495,7 +499,7 @@ cruz -c                             # continue the last conversation here
 cruz bench --model <id>             # measure a model on real coding tasks
 ```
 
-It shares `~/.cruz/config.json` with the app. It supports `/model`, `/mode`, `/plan`, `/compact`,
+It shares `~/.cruzcode/config.json` with the app. It supports `/model`, `/mode`, `/plan`, `/compact`,
 `/resume`, `/init`, MCP servers (`mcpServers` in the config or `.mcp.json`), hooks, skills,
 `CRUZ.md` memory files, and permission rules (`Bash(npm test:*)`, `Edit(src/**)`) in
 `.cruz/settings.json`.

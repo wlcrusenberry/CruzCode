@@ -36,7 +36,7 @@ rules and the release process here rather than only in one machine's memory.
 | Path | What it is |
 |---|---|
 | `src-tauri/` | Tauri 2 shell (Rust): window, menus, updater; starts the engine sidecar |
-| `app/` | React 18 + TypeScript + Tailwind v4 interface (zustand store, `api()` helper) |
+| `app/` | React 19 + TypeScript + Tailwind v4 interface (zustand store, `api()` helper) |
 | `engine/` | Node engine, TypeScript compiled to a single executable (SEA): agent, tools, server, store |
 | `engine/skills/` | Built-in skills (Claude's SKILL.md format) |
 | `engine/templates/` | Starter apps for Web App and Mobile App mode (pinned lock files), and the data helpers they get |
@@ -54,6 +54,13 @@ rules and the release process here rather than only in one machine's memory.
   reads them).
 - Server routes are `case 'METHOD /api/…'` in `engine/server.ts`; requests from a paired phone have `remote` set and
   must not reach anything that touches the computer outside the app.
+- **Never call `confirm()`, `prompt()` or `alert()` in the interface:** in the desktop app they don't ask, they just
+  carry on. Use `sure()` and `askText()` from `components/Ask.tsx` (a test checks this).
+- **A project's own files are not trusted** (`engine/trust.ts`): settings, hooks, MCP servers, skill commands and npm
+  scripts from a project folder do nothing until the user agrees, and changed ones are asked about again.
+- Chats and bots read public web pages only (`webPublicOnly`); page text is untrusted.
+- A key that can't be read from the system's key store is not a missing key: never delete or overwrite it (`vaultUnread`).
+- Software is installed only through `engine/software.ts` / `consent.ts`, after the user says yes.
 - Tests that touch user data set `CRUZ_HOME`, `CRUZ_DATA` and `CRUZ_PROJECTS_DIR` to temp folders, and
   `CRUZ_VAULT=file` (never the real Keychain).
 - Tests that use Auto-approve (`yolo`) must agree to the notice first: `POST /api/auto-approve {agree: N}`.
