@@ -1,64 +1,65 @@
-// Feedback: problem reports carry a safe, editable summary; suggestions and messages carry only the version; each
-// opens the right GitHub page filled in; nothing opens before something is written.
+// Feedback: a problem report carries a safe, editable summary; suggestions and messages carry only the version; Send
+// hands it to the engine; a failure keeps the text; nothing is sent before something is written.
 import { describe, expect, it } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { FeedbackModal, feedbackUrl } from '../src/components/ReportProblem';
+import { FeedbackModal } from '../src/components/ReportProblem';
+import { useStore } from '../src/store';
 import { calls, replies } from './setup';
 
 const tick = () => act(() => new Promise((r) => setTimeout(r, 30)));
-const SUMMARY = '**CruzCode 0.0.7** on Linux 6.8 (x64)\n\n**Connections**\n- ollama: connected, 3 models';
-const opened = () => new URL(calls.find((c) => c.path === '/api/open')!.body.target);
+const SUMMARY = 'CruzCode 0.0.7 on Linux 6.8 (x64)\n\nConnections\n- ollama: connected, 3 models';
+const sent = () => calls.filter((c) => c.path === '/api/feedback').map((c) => c.body);
+const type = (hint: RegExp, value: string) => fireEvent.change(screen.getByPlaceholderText(hint), { target: { value } });
+const open = async (kind?: any) => {
+  replies['/api/report-summary'] = { text: SUMMARY };
+  replies['/api/feedback'] = { ok: true };
+  calls.length = 0;
+  useStore.setState({ modal: { kind: 'feedback', tab: kind } } as any);
+  render(<FeedbackModal kind={kind} />);
+  await tick();
+};
 
 describe('Feedback', () => {
-  it('a problem report shows what is included and opens a filled-in issue', async () => {
-    replies['/api/report-summary'] = { text: SUMMARY };
-    render(<FeedbackModal />);
+  it('a problem report shows what is included, sends it and closes', async () => {
+    await open();
+    expect(screen.getByText(/isn’t posted anywhere public/).textContent).toMatch(/Formspree/);
+    expect(screen.getByText('Send').closest('button')!.disabled).toBe(true);
+    type(/What you did/, 'It closes when I click Settings');
+    type(/only if you'd like a reply/, 'sam@example.com');
+    fireEvent.change(screen.getByLabelText('Included details'), { target: { value: 'edited details' } });
+    fireEvent.click(screen.getByText('Send'));
     await tick();
-    expect((screen.getByLabelText('Included details') as HTMLTextAreaElement).value).toMatch(/ollama: connected/);
-    const go = screen.getByText('Continue on GitHub').closest('button')!;
-    expect(go.disabled).toBe(true);
-    fireEvent.change(screen.getByPlaceholderText(/What you did/), { target: { value: 'The AppImage closes when I click Settings' } });
-    fireEvent.click(go);
-    await tick();
-    const u = opened();
-    expect(u.origin + u.pathname).toBe('https://github.com/wlcrusenberry/CruzCode-releases/issues/new');
-    expect(u.searchParams.get('labels')).toBe('bug');
-    expect(u.searchParams.get('title')).toBe('The AppImage closes when I click Settings');
-    expect(u.searchParams.get('body')).toMatch(/What happened\?\*\*\nThe AppImage closes[\s\S]*ollama: connected, 3 models/);
+    expect(sent()).toEqual([{ kind: 'problem', first: 'It closes when I click Settings', second: '', details: 'edited details', email: 'sam@example.com' }]);
+    expect(useStore.getState().modal).toBe(null);
   });
 
-  it('a suggestion is an Ideas discussion with just the version', async () => {
-    replies['/api/report-summary'] = { text: SUMMARY };
-    render(<FeedbackModal kind="idea" />);
-    await tick();
+  it('a suggestion or message carries only the version', async () => {
+    await open('idea');
     expect(screen.queryByLabelText('Included details')).toBeNull();
-    fireEvent.change(screen.getByPlaceholderText(/A new feature/), { target: { value: 'Dark and light themes' } });
-    fireEvent.click(screen.getByText('Continue on GitHub'));
+    type(/A new feature/, 'Themes');
+    fireEvent.click(screen.getByText('Send'));
     await tick();
-    const u = opened();
-    expect(u.pathname).toBe('/wlcrusenberry/CruzCode-releases/discussions/new');
-    expect(u.searchParams.get('category')).toBe('ideas');
-    expect(u.searchParams.get('body')).toMatch(/Dark and light themes[\s\S]*CruzCode 0\.0\.7/);
-    expect(u.searchParams.get('body')).not.toMatch(/ollama/);
+    expect(sent()[0]).toMatchObject({ kind: 'idea', first: 'Themes', details: 'CruzCode 0.0.7 on Linux 6.8 (x64)' });
   });
 
-  it('a message opens a discussion; switching tabs keeps it one window', async () => {
-    replies['/api/report-summary'] = { text: SUMMARY };
-    render(<FeedbackModal />);
+  it('a failure says why, keeps the text and can be tried again', async () => {
+    await open('message');
+    replies['/api/feedback'] = { __status: 502, error: 'Too many messages have been sent for now.' };
+    type(/A question/, 'Hello');
+    fireEvent.click(screen.getByText('Send'));
     await tick();
-    fireEvent.click(screen.getByRole('tab', { name: /Message the developer/ }));
-    fireEvent.change(screen.getByPlaceholderText(/A question/), { target: { value: 'Love it, thanks!' } });
-    fireEvent.click(screen.getByText('Continue on GitHub'));
-    await tick();
-    const u = opened();
-    expect(u.pathname).toBe('/wlcrusenberry/CruzCode-releases/discussions/new');
-    expect(u.searchParams.get('category')).toBe('general');
-    expect(u.searchParams.get('body')).toMatch(/^Love it, thanks!\n\n_Sent from CruzCode 0\.0\.7 on Linux/);
+    expect(screen.getByRole('alert').textContent).toMatch(/Too many messages/);
+    expect((screen.getByPlaceholderText(/A question/) as HTMLTextAreaElement).value).toBe('Hello');
+    expect(screen.getByText('Send').closest('button')!.disabled).toBe(false);
   });
 
-  it('keeps the link short enough for a browser', () => {
-    const u = feedbackUrl('problem', 'x', 'y'.repeat(50_000));
-    expect(u.length).toBeLessThanOrEqual(7200);
-    expect(new URL(u).searchParams.get('body')).toMatch(/shortened to fit/);
+  it('a wrong email address is caught before sending', async () => {
+    await open('message');
+    type(/A question/, 'Hello');
+    type(/only if you'd like a reply/, 'sam');
+    fireEvent.click(screen.getByText('Send'));
+    await tick();
+    expect(screen.getByRole('alert').textContent).toMatch(/email address/);
+    expect(sent()).toEqual([]);
   });
 });

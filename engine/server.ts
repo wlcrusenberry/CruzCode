@@ -76,6 +76,7 @@ import { helperById, installSoftware, listSoftware, offerInstall, offerSoftwareO
 import { appAction, isBuild, previewData, keysRoute, rememberReport } from './buildapi.ts';
 import type { BuildDeps } from './buildapi.ts';
 import { makeBackup, listBackups, restoreBackup } from './backup.ts';
+import { FEEDBACK_FORM, feedbackProblem, sendFeedback } from './feedback.ts';
 import { routeStats, recordOutcome, resetRouteStats } from './routestats.ts';
 import { knowledgeTool, needsSearch, embedKnowledge, embeddingModel } from './knowledge.ts';
 import { CLOUD_SERVICES, cloudService } from './cloud.ts';
@@ -528,7 +529,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     );
   };
 
-  /** For Report a problem: short and safe to post publicly (no addresses, paths, settings or chat text), shown to
+  /** For Report a problem: short and safe to share (no addresses, paths, settings or chat text), shown to
    *  the user to read and edit before anything is sent. */
   const reportSummary = () => {
     const home = os.homedir();
@@ -544,15 +545,13 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       .slice(-25)
       .map((l) => tidy(l).slice(0, 300));
     return [
-      `**CruzCode ${VERSION}** on ${{ darwin: 'macOS', win32: 'Windows', linux: 'Linux' }[process.platform as string] ?? process.platform} ${os.release()} (${process.arch})${process.env.CRUZ_IN_DOCKER ? ', in Docker' : ''}`,
+      `CruzCode ${VERSION} on ${{ darwin: 'macOS', win32: 'Windows', linux: 'Linux' }[process.platform as string] ?? process.platform} ${os.release()} (${process.arch})${process.env.CRUZ_IN_DOCKER ? ', in Docker' : ''}`,
       '',
-      '**Connections**',
+      'Connections',
       ...(conns.length ? conns : ['- none']),
       '',
-      `**Recent warnings and errors** (${problems.length})`,
-      '```',
+      `Recent warnings and errors (${problems.length})`,
       ...(problems.length ? problems : ['none']),
-      '```',
     ].join('\n');
   };
 
@@ -2478,6 +2477,21 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           if (!globalCfg().profiles[name] || !b.model) return json(res, 400, { error: 'Pick a connection and a model' });
           void startModelCheck(name, String(b.model));
           return json(res, 200, { started: true });
+        }
+        case 'POST /api/feedback': {
+          const url = process.env.CRUZ_FEEDBACK_URL || (FEEDBACK_FORM ? `https://formspree.io/f/${FEEDBACK_FORM}` : '');
+          if (!url) return json(res, 503, { error: 'Feedback is turned off for now.' });
+          const fb = await readBody(req);
+          const bad = feedbackProblem(fb);
+          if (bad) return json(res, 400, { error: bad });
+          try {
+            await sendFeedback(fb, { app: 'CruzCode', version: VERSION, url });
+          } catch (e: any) {
+            log('warn', `feedback wasn't sent: ${e?.message ?? e}`);
+            return json(res, 502, { error: e?.message ?? String(e) });
+          }
+          log('info', 'feedback sent');
+          return json(res, 200, { ok: true });
         }
         case 'GET /api/report-summary':
           return json(res, 200, { text: reportSummary(), version: VERSION, platform: process.platform });

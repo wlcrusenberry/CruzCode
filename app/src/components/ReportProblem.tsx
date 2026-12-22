@@ -1,39 +1,25 @@
-// Help → Report a Problem / Suggest a Feature / Message the Developer. The tester writes it here, sees and can edit
-// everything that's included, then opens it on CruzCode's public downloads repository on GitHub (problems and
-// suggestions as issues, messages as discussions) or copies it to send another way. Nothing is sent from here.
+// Help → Report a Problem / Suggest a Feature / Message the Developer. The user writes it here, sees and can edit
+// everything that's included, and Send delivers it privately to the developer's email through a form service
+// (engine/feedback.ts). If sending fails, the text stays here, and Copy keeps it.
 import { useEffect, useState } from 'react';
 import clsx from 'clsx';
-import { Bug, Copy, ExternalLink, Lightbulb, MessageCircle } from 'lucide-react';
-import { api, openUrl } from '../api';
+import { Bug, Copy, Lightbulb, MessageCircle, Send } from 'lucide-react';
+import { FEEDBACK_FORM, FEEDBACK_SERVICE, feedbackProblem, feedbackText, type FeedbackKind } from '@engine/feedback.ts';
+import { api } from '../api';
 import { useStore } from '../store';
 import { Button, Modal, copyText } from './ui';
 import { exportDiagnostics } from '../lib/diagnostics';
 
-export const REPORT_REPO = 'wlcrusenberry/CruzCode-releases';
-/** Off for now: what people sent was public on GitHub. The buttons and menu items stay, greyed out, until there's a private
- *  way to send. To turn it on again, change this and FEEDBACK_ON in src-tauri/src/main.rs. */
-export const FEEDBACK_ON: boolean = false;
-export type FeedbackKind = 'problem' | 'idea' | 'message';
-const MAX_URL = 7000; // the text travels in the link's address; keep it well under browser limits
+/** On when there's a form to send to; without one the buttons and menu items are greyed out. */
+export const FEEDBACK_ON: boolean = FEEDBACK_FORM !== '';
+export type { FeedbackKind };
 
-const KINDS: Record<FeedbackKind, { tab: string; icon: any; first: string; firstHint: string; second: string; secondHint: string; withSystem: boolean; where: string }> = {
-  problem: { tab: 'Report a problem', icon: Bug, first: 'What happened?', firstHint: 'What you did, and what went wrong. An exact error message helps a lot.', second: 'What did you expect?', secondHint: 'Optional', withSystem: true, where: 'a new problem report' },
-  idea: { tab: 'Suggest a feature', icon: Lightbulb, first: 'What would you like CruzCode to do?', firstHint: 'A new feature, or a change to how something works.', second: 'How would it help you?', secondHint: 'Optional: what you are trying to get done', withSystem: false, where: 'a new idea, where others can upvote it,' },
-  message: { tab: 'Message the developer', icon: MessageCircle, first: 'Your message', firstHint: 'A question, thanks, or anything else.', second: '', secondHint: '', withSystem: false, where: 'a new discussion' },
+const KINDS: Record<FeedbackKind, { tab: string; icon: any; first: string; firstHint: string; second: string; secondHint: string; withSystem: boolean }> = {
+  problem: { tab: 'Report a problem', icon: Bug, first: 'What happened?', firstHint: 'What you did, and what went wrong. An exact error message helps a lot.', second: 'What did you expect?', secondHint: 'Optional', withSystem: true },
+  idea: { tab: 'Suggest a feature', icon: Lightbulb, first: 'What would you like it to do?', firstHint: 'A new feature, or a change to how something works.', second: 'How would it help you?', secondHint: 'Optional: what you are trying to get done', withSystem: false },
+  message: { tab: 'Message the developer', icon: MessageCircle, first: 'Your message', firstHint: 'A question, thanks, or anything else.', second: '', secondHint: '', withSystem: false },
 };
-
-/** The GitHub page that opens filled in (shortened, with a note, if it's too long for an address). */
-export function feedbackUrl(kind: FeedbackKind, title: string, body: string) {
-  // problems are issues (labels only stick for the owner, so the title says what it is); suggestions go to the
-  // Ideas discussions, where others can upvote them; messages to the General discussions
-  const base =
-    kind === 'problem'
-      ? `https://github.com/${REPORT_REPO}/issues/new?labels=bug&title=${encodeURIComponent(title)}&body=`
-      : `https://github.com/${REPORT_REPO}/discussions/new?category=${kind === 'idea' ? 'ideas' : 'general'}&title=${encodeURIComponent(title)}&body=`;
-  let b = body;
-  while (base.length + encodeURIComponent(b).length > MAX_URL && b.length > 200) b = b.slice(0, Math.floor(b.length * 0.85));
-  return base + encodeURIComponent(b === body ? b : `${b}\n\n_(shortened to fit: use Copy for the full text)_`);
-}
+const box = 'mt-1 w-full rounded-lg border border-line bg-bg px-3 py-2 text-[13.5px] text-fg outline-none focus:border-accent';
 
 export function FeedbackModal({ kind: start = 'problem' }: { kind?: FeedbackKind }) {
   const close = () => useStore.getState().setModal(null);
@@ -41,32 +27,45 @@ export function FeedbackModal({ kind: start = 'problem' }: { kind?: FeedbackKind
   const [kind, setKind] = useState<FeedbackKind>(start);
   const [first, setFirst] = useState('');
   const [second, setSecond] = useState('');
+  const [email, setEmail] = useState('');
   const [summary, setSummary] = useState<string | null>(null);
   const [err, setErr] = useState('');
+  const [failed, setFailed] = useState('');
+  const [sending, setSending] = useState(false);
   const K = KINDS[kind];
   useEffect(() => {
     api<{ text: string }>('/api/report-summary').then((r) => setSummary(r.text), (e) => setErr(e.message));
   }, []);
   const version = (summary ?? '').split('\n')[0];
-  const title = first.trim().split('\n')[0].slice(0, 80) || K.tab;
-  const body =
-    kind === 'message'
-      ? [first.trim(), '', `_Sent from ${version.replace(/\*\*/g, '') || 'CruzCode'}_`].join('\n')
-      : [`**${K.first}**`, first.trim() || '_(not filled in)_', '', ...(K.second ? [`**${K.second}**`, second.trim() || '_(not filled in)_', ''] : []), K.withSystem ? (summary ?? '') : version].join('\n');
+  const f = { kind, first, second: K.second ? second : '', details: K.withSystem ? (summary ?? '') : version, email };
+  const send = async () => {
+    const bad = feedbackProblem(f);
+    if (bad) return setFailed(bad);
+    setFailed('');
+    setSending(true);
+    try {
+      await api('/api/feedback', f);
+      toast('Sent. Thank you!', 'ok');
+      close();
+    } catch (e: any) {
+      setFailed(e.message);
+      setSending(false);
+    }
+  };
   return (
     <Modal title={<span className="flex items-center gap-2">Feedback</span>} onClose={close} width={640}
       footer={
         <>
           {kind === 'problem' && (
-            <Button variant="ghost" className="mr-auto" onClick={() => void exportDiagnostics()} title="A fuller file with the log and settings (no secrets). Read it before sharing it.">
+            <Button variant="ghost" className="mr-auto" onClick={() => void exportDiagnostics()} title="A fuller file with the log and settings (no secrets). It's saved on your computer, not sent.">
               Save full diagnostics…
             </Button>
           )}
-          <Button variant="outline" disabled={!first.trim()} onClick={async () => (await copyText(`${title}\n\n${body}`), toast('Copied. Paste it into an email or message.', 'ok'))}>
+          <Button variant="outline" disabled={!first.trim()} onClick={async () => (await copyText(feedbackText(f)), toast('Copied.', 'ok'))}>
             <Copy size={14} /> Copy
           </Button>
-          <Button disabled={!first.trim() || (K.withSystem && summary === null)} title={first.trim() ? '' : 'Write something first'} onClick={async () => (await openUrl(feedbackUrl(kind, title, body))) && close()}>
-            <ExternalLink size={14} /> Continue on GitHub
+          <Button disabled={!first.trim() || sending || (summary === null && !err)} title={first.trim() ? '' : 'Write something first'} onClick={() => void send()}>
+            <Send size={14} /> {sending ? 'Sending…' : 'Send'}
           </Button>
         </>
       }
@@ -76,7 +75,7 @@ export function FeedbackModal({ kind: start = 'problem' }: { kind?: FeedbackKind
           {(Object.keys(KINDS) as FeedbackKind[]).map((k) => {
             const I = KINDS[k].icon;
             return (
-              <button key={k} role="tab" aria-selected={kind === k} onClick={() => setKind(k)} className={clsx('flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[12.5px]', kind === k ? 'bg-card text-fg shadow-sm' : 'text-muted hover:text-fg')}>
+              <button key={k} role="tab" aria-selected={kind === k} disabled={sending} onClick={() => setKind(k)} className={clsx('flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[12.5px]', kind === k ? 'bg-card text-fg shadow-sm' : 'text-muted hover:text-fg')}>
                 <I size={13} /> {KINDS[k].tab}
               </button>
             );
@@ -84,14 +83,18 @@ export function FeedbackModal({ kind: start = 'problem' }: { kind?: FeedbackKind
         </div>
         <label className="block">
           <span className="text-fg">{K.first}</span>
-          <textarea className="mt-1 h-24 w-full rounded-lg border border-line bg-bg px-3 py-2 text-[13.5px] text-fg outline-none focus:border-accent" value={first} onChange={(e) => setFirst(e.target.value)} placeholder={K.firstHint} autoFocus />
+          <textarea className={clsx(box, 'h-24')} value={first} onChange={(e) => setFirst(e.target.value)} placeholder={K.firstHint} autoFocus />
         </label>
         {K.second && (
           <label className="block">
             <span className="text-fg">{K.second}</span>
-            <textarea className="mt-1 h-14 w-full rounded-lg border border-line bg-bg px-3 py-2 text-[13.5px] text-fg outline-none focus:border-accent" value={second} onChange={(e) => setSecond(e.target.value)} placeholder={K.secondHint} />
+            <textarea className={clsx(box, 'h-14')} value={second} onChange={(e) => setSecond(e.target.value)} placeholder={K.secondHint} />
           </label>
         )}
+        <label className="block">
+          <span className="text-fg">Your email</span>
+          <input type="email" className={box} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Optional: only if you'd like a reply" />
+        </label>
         {K.withSystem ? (
           <div>
             <div className="mb-1 text-fg">Also included (you can edit it)</div>
@@ -99,15 +102,20 @@ export function FeedbackModal({ kind: start = 'problem' }: { kind?: FeedbackKind
             {summary === null && !err ? (
               <p className="text-muted">Collecting…</p>
             ) : (
-              <textarea aria-label="Included details" className="h-36 w-full rounded-lg border border-line bg-bg-2 px-3 py-2 font-mono text-[12px] text-fg-2 outline-none focus:border-accent" value={summary ?? ''} onChange={(e) => setSummary(e.target.value)} />
+              <textarea aria-label="Included details" className="h-32 w-full rounded-lg border border-line bg-bg-2 px-3 py-2 font-mono text-[12px] text-fg-2 outline-none focus:border-accent" value={summary ?? ''} onChange={(e) => setSummary(e.target.value)} />
             )}
-            <p className="mt-1 text-[12px] text-muted">Your CruzCode version and system, which connections work (no addresses or keys), and recent warnings, with your home folder shown as ~. No chats, files or settings.</p>
+            <p className="mt-1 text-[12px] text-muted">Your version and system, which connections work (no addresses or keys), and recent warnings, with your home folder shown as ~. No chats, files or settings.</p>
           </div>
         ) : (
-          <p className="text-[12px] text-muted">Only your CruzCode version and system are added.</p>
+          <p className="text-[12px] text-muted">Also included: {version || 'your version and system'}</p>
+        )}
+        {failed && (
+          <p role="alert" className="rounded-lg border border-err/40 px-3 py-2 text-[12.5px] text-err">
+            {failed}
+          </p>
         )}
         <p className="rounded-lg border border-line bg-bg-2 px-3 py-2 text-[12.5px]">
-          Continuing opens {K.where} on CruzCode's public downloads page on GitHub, already filled in, for you to check and send there. You need a free GitHub account, and what you post there is public. No account? Use Copy and send it however you like.
+          Send delivers this privately to the developer by email, through {FEEDBACK_SERVICE}, a form service that handles the message and keeps a copy. It isn’t posted anywhere public. Leave out passwords and keys.
         </p>
       </div>
     </Modal>

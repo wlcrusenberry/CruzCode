@@ -14,7 +14,7 @@ use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 use tauri_plugin_updater::UpdaterExt;
 
-/// Report a Problem, Suggest a Feature and Message the Developer: greyed out for now (see FEEDBACK_ON in ReportProblem.tsx).
+/// Report a Problem, Suggest a Feature and Message the Developer: greyed out unless there's a form to send to (FEEDBACK_FORM in engine/feedback.ts).
 const FEEDBACK_ON: bool = false;
 
 struct Engine {
