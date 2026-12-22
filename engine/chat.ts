@@ -13,7 +13,7 @@ import { listingText } from './skillformat.ts';
 import { getProject, knowledgeText } from './store.ts';
 import type { Conversation } from './store.ts';
 import { skillsDir } from './paths.ts';
-import { buildGuide, IDEA_GUIDE } from './buildprompt.ts';
+import { buildGuide, BUILD_CORE, IDEA_GUIDE } from './buildprompt.ts';
 
 export const ARTIFACTS = `# Artifacts
 For substantial, self-contained content the user will want to view, run, reuse or save (web pages, apps, components, complete programs, documents, diagrams, SVG images), write an artifact instead of a plain code block:
@@ -113,15 +113,16 @@ export function systemPromptFor(o: PromptInput): string {
   if (o.shared) extra.push(o.shared);
 
   if (conv.mode === 'project') {
+    const building = conv.build === 'web' || conv.build === 'mobile';
     const base = buildSystemPrompt({
       cwd: o.cwd,
       model: o.model,
       mode: o.mode,
       skills: o.skills,
-      core: customCore(cfg),
+      core: customCore(cfg) ?? (building ? BUILD_CORE : undefined),
       extra: [cfg.appendSystemPrompt, ...extra].filter(Boolean).join('\n\n'),
     }).replace("runs in the user's terminal", 'runs on the user\'s Mac inside the CruzCode app').replace('Markdown is rendered in the terminal.', 'Markdown is rendered in the app.');
-    if (conv.build === 'web' || conv.build === 'mobile') return [directApplies(o.model, !!o.local, o.directMode) ? DIRECT_MODE : '', base, buildGuide(conv.build, conv.folder ?? o.cwd)].filter(Boolean).join('\n\n');
+    if (building) return [directApplies(o.model, !!o.local, o.directMode) ? DIRECT_MODE : '', base, buildGuide(conv.build as 'web' | 'mobile', conv.folder ?? o.cwd)].filter(Boolean).join('\n\n');
     return [directApplies(o.model, !!o.local, o.directMode) ? DIRECT_MODE : '', base, VALIDATE_PROJECT, `# Showing results\nFiles you write go straight to the project folder and the user sees them in the Files panel. When you create a web page or app, the user can preview its index.html live. Small standalone demos may also be given as artifacts:\n<artifact id="…" type="html|react|svg|markdown|mermaid" title="…">…</artifact>`, guide].filter(Boolean).join('\n\n');
   }
 

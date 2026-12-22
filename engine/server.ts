@@ -40,6 +40,7 @@ import { systemPromptFor } from './chat.ts';
 import { classify as classifyTask, route as routeTask, isLocalUrl, paramsB } from './router.ts';
 import { assistOf } from './assist.ts';
 import { teamOf } from './team.ts';
+import { BUILD_DROP } from './buildprompt.ts';
 import { recordActivity, recommendSkills, learnedSuggestions, dismissSuggestion, forgetActivity, activityCount, newSuggestionToAnnounce, draftFromExamples } from './activity.ts';
 import { SKILL_CATALOG } from './skill-catalog.ts';
 import { runBench, listTasks, listReports, loadReport } from './bench.ts';
@@ -623,7 +624,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     const skills = discoverSkills(c.mode === 'project' ? root : null);
     let mcp: McpClient[] = cached?.mcp ?? [];
     if (c.mode === 'project' && !cached && Object.keys(cfg.mcpServers ?? {}).length) mcp = await startMcpServers(cfg.mcpServers, root);
-    const tools = c.mode === 'project' ? [...builtinTools(cfg, skills), ...mcp.flatMap((m) => m.tools)] : [...(c.webSearch ? [WebSearch, WebFetch] : []), ...(skills.length ? [makeSkillTool(skills)] : [])];
+    const tools = c.mode === 'project' ? [...builtinTools(cfg, skills).filter((t) => !isBuild(c) || !BUILD_DROP.has(t.name)), ...mcp.flatMap((m) => m.tools)] : [...(c.webSearch ? [WebSearch, WebFetch] : []), ...(skills.length ? [makeSkillTool(skills)] : [])];
     if (shared) tools.push(...crossChatTools(c.id));
     if (hasKnowledge && c.projectId) {
       const pid = c.projectId;
@@ -645,7 +646,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       skills,
       state: cached?.agent.state,
       planner: c.mode === 'project' ? () => plannerFor(provider) : undefined,
-      team: c.mode === 'project' ? { worker: () => workerFor(provider) } : undefined,
+      team: c.mode === 'project' && !isBuild(c) ? { worker: () => workerFor(provider) } : undefined, // one small app is one job
       systemPrompt: () =>
         systemPromptFor({
           conv: store.getConversation(c.id) ?? c,
