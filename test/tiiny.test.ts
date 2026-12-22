@@ -404,7 +404,7 @@ describe('changing things', () => {
     await jobs.resume(d, Q30);
     f.advance(100);
     await eventually(() => f.rows.get(TINY)?.status === 'downloading', 'the next one starts');
-    assert.equal(jobs.local(d).queue.length, 0);
+    await eventually(() => jobs.local(d).queue.length === 0, 'and leaves the queue');
   });
 
   test('a download started in TiinyOS counts too', async () => {

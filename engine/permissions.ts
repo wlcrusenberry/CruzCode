@@ -4,7 +4,7 @@
 // "mcp__github", "mcp__github__create_issue", or a bare tool name. Deny rules win over allow rules.
 import fs from 'node:fs';
 import path from 'node:path';
-import { addProjectAllowRule } from './config.ts';
+import { addProjectRule } from './trust.ts';
 import type { Config, PermissionMode } from './config.ts';
 import type { Tool } from './tools/types.ts';
 import { choose, canAsk, ask, color, truncateMiddle } from './ui.ts';
@@ -13,37 +13,71 @@ export type Decision = { allow: true } | { allow: false; reason: string };
 
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit']);
 
-// commands that only read, run without asking (each part of a pipeline / && chain is checked)
-const SAFE_CMDS = new Set([
-  'ls', 'pwd', 'cat', 'head', 'tail', 'wc', 'echo', 'printf', 'which', 'whoami', 'date', 'uname', 'file', 'stat', 'du', 'df',
-  'grep', 'egrep', 'fgrep', 'rg', 'tree', 'basename', 'dirname', 'realpath', 'readlink', 'sort', 'uniq', 'cut', 'tr', 'diff', 'cmp',
-  'printenv', 'true', 'false', 'test', 'type', 'jq', 'less', 'more', 'nl', 'column', 'md5', 'md5sum', 'shasum', 'sha256sum',
-  'hostname', 'id', 'uptime', 'ps', 'lsof', 'node', 'python3', 'python', 'npm', 'git', 'cargo', 'go', 'find',
-]);
-// for these, only some sub-commands / flags are read-only
-const SAFE_SUB: Record<string, RegExp> = {
-  git: /^git\s+(?!.*--output)(status|diff|log|show|branch(\s+(-a|-r|--list|-v+))*\s*$|remote(\s+-v)?\s*$|rev-parse|ls-files|blame|describe|tag\s*$|config\s+--get|stash\s+list|shortlog|grep)\b/,
-  npm: /^npm\s+(ls|list|view|outdated|--version|-v)\b/,
-  cargo: /^cargo\s+(--version|tree|metadata)\b/,
-  go: /^go\s+(version|env|list|doc)\b/,
-  node: /^node\s+(--version|-v)\s*$/,
-  python: /^python3?\s+(--version|-V)\s*$/,
-  python3: /^python3?\s+(--version|-V)\s*$/,
-  find: /^find\b(?!.*\s-(delete|exec|execdir|ok|okdir|fprint\w*|fls)\b)/,
-  sort: /^sort\b(?!.*\s(-\w*o|--output|--compress-program))/,
+// Commands that only read run without asking. The line is read the way a shell reads it (quotes and all) and anything
+// that isn't plainly understood asks: a variable, a backslash, a wildcard next to options, a redirect, a program given by
+// its path (./ls could be anything). Options are listed, not excluded, because "-o" can also be written "--outp".
+const ANY = /^/;
+const SAFE: Record<string, RegExp> = {
+  ls: ANY, pwd: ANY, cat: ANY, head: ANY, tail: ANY, wc: ANY, echo: ANY, which: ANY, whoami: ANY, uname: ANY, stat: ANY, du: ANY, df: ANY, printf: /^[^-]/,
+  grep: ANY, egrep: ANY, fgrep: ANY, basename: ANY, dirname: ANY, realpath: ANY, readlink: ANY, cut: ANY, tr: ANY, cmp: ANY,
+  printenv: ANY, true: ANY, false: ANY, test: ANY, type: ANY, jq: ANY, nl: ANY, column: ANY, md5: ANY, md5sum: ANY, shasum: ANY, sha256sum: ANY, id: ANY, uptime: ANY, ps: ANY, lsof: /^-[^D]*$/,
+  diff: ANY,
+  file: /^(-[bhiIkLnNprsv]+|--brief|--mime(-type|-encoding)?)$/,
+  tree: /^(-[adfghilpqrstuvACDFNS]+|-[LIP])$/,
+  rg: /^(-[acFhHiIlLnNoPqsSuUvwx]+|-[ABCegmtT]\d*|--(files|hidden|no-ignore|glob|type|type-not|count|json|heading|no-heading|line-number|no-line-number|ignore-case|smart-case|fixed-strings|files-with-matches|files-without-match|max-count|max-depth|context|after-context|before-context|sort|stats|multiline|only-matching|word-regexp|no-messages|color|iglob)(=.*)?)$/,
+  sort: /^(-[bdfgiMhnRrVcCmsuz]+|-[kt].*|--(reverse|unique|numeric-sort|human-numeric-sort|version-sort|ignore-case))$/,
+  find: /^-(i?name|i?path|i?regex|type|maxdepth|mindepth|size|[acm]time|[acm]min|newer|empty|not|o|a|and|or|print0?|prune|perm|user|group|L|H|P|E)$/,
 };
-// flags that make an otherwise read-only command run a program or write a file
-const UNSAFE_FLAGS: Record<string, RegExp> = {
-  rg: /\s--pre(-glob)?\b/,
-  git: /\s(-O|--open-files-in-pager|--ext-diff|--textconv)/,
-  tree: /\s(-\w*o|--output)\b/,
-  less: /\s(-\w*[oO]|--log-file|--LOG-FILE)/,
-};
+// options that name no program and write no file, for the parts of git below ("-O" and "--output" are not among them)
+const GIT_OPT = /^(--|-\d+|-[abcdeghiklmnprstuvwz]+|-[UMCn]\d+|-[LSG].*|--(stat|shortstat|numstat|dirstat|name-only|name-status|oneline|cached|staged|short|long|branch|show-current|graph|all|decorate|no-decorate|no-color|patch|no-patch|raw|summary|follow|abbrev-commit|abbrev-ref|show-toplevel|show-prefix|git-dir|is-inside-work-tree|verify|others|exclude-standard|modified|deleted|ignored|stage|word-diff|reverse|merges|no-merges|merge-base|first-parent|tags|always|dirty|exact-match|list|ignore-all-space|ignore-space-change|ignore-blank-lines|check|find-renames|minimal|histogram|patience|line-porcelain|porcelain|no-ext-diff|no-textconv|numbered|email|cc)|--(porcelain|decorate|since|until|after|before|author|committer|grep|max-count|skip|format|pretty|date|unified|untracked-files|ignored|diff-filter|abbrev|sort|color|word-diff|color-moved|find-renames|stat|match|inter-hunk-context)=.*)$/;
+const GIT_READS = new Set(['status', 'diff', 'log', 'show', 'rev-parse', 'ls-files', 'blame', 'describe', 'shortlog']);
 
-/** uniq's second file name is where it writes. */
-function uniqWrites(p: string): boolean {
-  const args = p.split(/\s+/).slice(1).filter((a) => !a.startsWith('-'));
-  return args.length > 1;
+function gitSafe(a: string[]): boolean {
+  const [sub, ...rest] = a;
+  if (GIT_READS.has(sub)) return rest.every((x) => !x.startsWith('-') || GIT_OPT.test(x));
+  if (sub === 'grep') return rest.every((x) => !x.startsWith('-') || /^-(-|[nilwEFcvah]+)$/.test(x));
+  if (sub === 'branch') return rest.every((x) => /^(-a|-r|-v+|--list|--all|--show-current)$/.test(x));
+  if (sub === 'remote') return !rest.length || (rest.length === 1 && rest[0] === '-v');
+  if (sub === 'tag') return !rest.length || (rest.length === 1 && /^(-l|--list)$/.test(rest[0]));
+  if (sub === 'stash') return rest.length === 1 && rest[0] === 'list';
+  if (sub === 'config') return rest.length === 2 && rest[0] === '--get' && !rest[1].startsWith('-');
+  return false;
+}
+
+type Word = { text: string; glob: boolean };
+/** The commands in a line, each as its words, or null when the line does more than run plain commands. */
+function readLine(cmd: string): Word[][] | null {
+  // harmless redirects first: joining stderr to stdout, or throwing output away
+  const s = cmd.replace(/\s\d?>&\d\b/g, ' ').replace(/\s(?:\d|&)?>>?\s*\/dev\/null(?=\s|$)/g, ' ');
+  const lines: Word[][] = [[]];
+  let word: Word | null = null;
+  const put = (t: string) => ((word ??= { text: '', glob: false }).text += t);
+  const end = () => (word && lines.at(-1)!.push(word), (word = null));
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === "'" || c === '"') {
+      const j = s.indexOf(c, i + 1);
+      if (j < 0) return null;
+      const inner = s.slice(i + 1, j);
+      if (c === '"' ? /[$`\\!\n]/.test(inner) || (process.platform === 'win32' && inner.includes('%')) : /[\n]/.test(inner)) return null;
+      put(inner);
+      i = j;
+    } else if (c === ' ' || c === '\t') end();
+    else if (c === ';' || c === '|' || c === '&') {
+      end();
+      if (s[i + 1] === c && c !== ';') i++;
+      else if (c === '&') return null; // left running in the background
+      lines.push([]);
+    } else if (/[$`\\<>(){}\n\r^#!]/.test(c) || (c === '%' && process.platform === 'win32')) return null;
+    else {
+      put(c);
+      if (/[*?[\]]/.test(c)) word!.glob = true;
+    }
+  }
+  end();
+  // "a |" or "a && && b" isn't a line to reason about; one ";" at the end is
+  if (!lines.at(-1)!.length && lines.length > 1 && /;\s*$/.test(s)) lines.pop();
+  return lines.every((l) => l.length) ? lines : null;
 }
 
 function splitCommand(cmd: string): string[] | null {
@@ -55,17 +89,42 @@ function splitCommand(cmd: string): string[] | null {
 }
 
 export function isSafeBash(cmd: string): boolean {
-  const parts = splitCommand(cmd.trim());
-  if (!parts) return false;
-  return parts.every((p) => {
-    const first = p.split(/\s+/)[0].replace(/^.*\//, '');
-    if (!SAFE_CMDS.has(first)) return false;
-    const sub = SAFE_SUB[first];
-    if (UNSAFE_FLAGS[first]?.test(p)) return false;
-    if (first === 'uniq' && uniqWrites(p)) return false;
-    return sub ? sub.test(p.replace(/^\S*\//, '')) : true;
+  const lines = readLine(cmd.trim());
+  return !!lines?.every((words) => {
+    const [name, ...args] = words.map((w) => w.text);
+    if (words[0].glob) return false;
+    if (/^(node|npm|cargo|go|python3?)$/.test(name) && args.length === 1 && args[0] !== 'ls' && args[0] !== 'list') return name === 'go' ? args[0] === 'version' : args[0] === '--version' || args[0] === (name.startsWith('python') || name === 'cargo' ? '-V' : '-v');
+    if (name === 'npm') return /^(ls|list)$/.test(args[0] ?? '') && args.slice(1).every((x) => !x.startsWith('-') || /^(-g|--all|--json|--depth=\d+)$/.test(x));
+    if (name === 'git') return !words.some((w) => w.glob) && gitSafe(args);
+    if (name === 'date') return args.every((x) => x.startsWith('+') || x === '-u');
+    if (name === 'hostname') return !args.length;
+    if (name === 'uniq') return args.filter((x) => !x.startsWith('-')).length < 2; // the second file is where it writes
+    if (!Object.hasOwn(SAFE, name)) return false;
+    const rule = SAFE[name];
+    if (rule === ANY) return true;
+    // a wildcard can turn into an option when a file is named like one
+    return !words.slice(1).some((w) => w.glob && /^[*?[]/.test(w.text)) && args.every((x) => !x.startsWith('-') || x === '--' || rule.test(x));
   });
 }
+
+/** This repository's own git settings run programs (a diff or filter command, a file watcher): git then asks first. */
+export function gitRunsPrograms(root: string): boolean {
+  for (let d = root, i = 0; i < 40; i++) {
+    try {
+      const g = path.join(d, '.git');
+      const dir = fs.statSync(g).isDirectory() ? g : path.resolve(d, fs.readFileSync(g, 'utf8').replace(/^gitdir:\s*/, '').trim());
+      const cfg = [path.join(dir, 'config'), path.join(dir, 'config.worktree'), path.join(dir, '..', '..', 'config')].map((f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } }).join('\n');
+      return /^\s*(textconv|clean|smudge|process|fsmonitor|external|command|cmd|program|pager|path|sshcommand)\s*=|^\s*\[\s*(include|alias|pager)/im.test(cfg.replace(/^\s*fsmonitor\s*=\s*(true|false)\s*$/gim, ''));
+    } catch {}
+    const up = path.dirname(d);
+    if (up === d) return false;
+    d = up;
+  }
+  return false;
+}
+
+/** Files that decide what runs later: changing one always asks, also when edits are accepted. */
+const DECIDES = /(^|[\\/])(\.git|\.cruz|\.claude|\.husky|\.vscode|\.githooks)([\\/]|$)|(^|[\\/])(\.mcp\.json|\.npmrc|\.yarnrc(\.yml)?|\.pnpmfile\.cjs|\.envrc|\.gitattributes)$/i;
 
 /** The real path of p (links followed), or of its nearest folder that exists with the rest added back. */
 export function realish(p: string): string {
@@ -142,7 +201,7 @@ export class Permissions {
       // allow: every piece has to be covered, so "npm test && rm -rf ~" or "npm test | sh" doesn't ride on "npm test:*";
       // and a rule never covers command substitution, backgrounding, redirects to files or several lines
       const parts = splitCommand(cmd);
-      return !!parts && parts.length > 0 && parts.every((p) => bashMatches(r.spec, p) || isSafeBash(p));
+      return !!parts && parts.length > 0 && parts.every((p) => bashMatches(r.spec, p) || this.onlyReads(p));
     }
     if (r.tool === 'Edit' && EDIT_TOOLS.has(name)) {
       if (!r.spec) return true;
@@ -166,6 +225,11 @@ export class Permissions {
     return (rules ?? []).some((r) => this.ruleMatches(r, tool, input, deny));
   }
 
+  /** A command that only reads, here in this project. */
+  onlyReads(cmd: string): boolean {
+    return isSafeBash(cmd) && !(/\bgit\b/.test(cmd) && gitRunsPrograms(this.cwd()));
+  }
+
   private insideProject(p: string) {
     const abs = path.resolve(this.cwd(), p);
     // checked as written and again with links followed, so editing through a link that leads outside still asks
@@ -176,6 +240,11 @@ export class Permissions {
     return true;
   }
 
+  private decides(p: string) {
+    const abs = path.resolve(this.cwd(), p);
+    return [[this.projectRoot, abs], [realish(this.projectRoot), realish(abs)]].some(([root, f]) => DECIDES.test(path.relative(root, f)));
+  }
+
   /** Rules a skill's allowed-tools grants: used without asking for the rest of this session. Deny rules still win. */
   allowForSession(rules: string[]) {
     for (const r of rules) if (r && !this.sessionRules.includes(r)) this.sessionRules.push(r);
@@ -184,7 +253,7 @@ export class Permissions {
   /** Would this call go ahead without asking anyone? (For a skill's !`command` lines, which never prompt.) */
   allowedWithoutAsking(tool: Tool, input: any, mode: PermissionMode): boolean {
     if (this.matchesAny(this.cfg.permissions?.deny, tool, input, true)) return false;
-    const bashSafe = tool.name === 'Bash' && isSafeBash(String(input.command ?? ''));
+    const bashSafe = tool.name === 'Bash' && this.onlyReads(String(input.command ?? ''));
     if (mode === 'plan') return bashSafe;
     if (mode === 'yolo' || bashSafe) return true;
     return this.matchesAny(this.cfg.permissions?.allow, tool, input) || this.matchesAny(this.sessionRules, tool, input);
@@ -194,9 +263,10 @@ export class Permissions {
     if (this.matchesAny(this.cfg.permissions?.deny, tool, input, true))
       return { allow: false, reason: `A deny rule in the settings blocks this ${tool.name} call.` };
 
-    const bashSafe = tool.name === 'Bash' && !input.run_in_background && isSafeBash(String(input.command ?? ''));
+    const bashSafe = tool.name === 'Bash' && !input.run_in_background && this.onlyReads(String(input.command ?? ''));
 
-    if (mode === 'plan' && !tool.readOnly && !bashSafe)
+    // other programs' tools (MCP) can't be taken at their word that they only read, so in Plan mode they ask
+    if (mode === 'plan' && !tool.readOnly && !bashSafe && !tool.name.startsWith('mcp__'))
       return { allow: false, reason: 'Plan mode is on: nothing may be changed yet. Keep researching with read-only tools, then present the plan with ExitPlanMode.' };
 
     if (mode === 'yolo') return { allow: true };
@@ -204,7 +274,7 @@ export class Permissions {
     if (tool.readOnly && tool.name !== 'WebFetch' && tool.name !== 'WebSearch') return { allow: true };
     if (bashSafe) return { allow: true };
     if (this.matchesAny(this.cfg.permissions?.allow, tool, input) || this.matchesAny(this.sessionRules, tool, input)) return { allow: true };
-    if (EDIT_TOOLS.has(tool.name) && mode === 'acceptEdits' && this.insideProject(String(input.file_path ?? ''))) return { allow: true };
+    if (EDIT_TOOLS.has(tool.name) && mode === 'acceptEdits' && this.insideProject(String(input.file_path ?? '')) && !this.decides(String(input.file_path ?? ''))) return { allow: true };
 
     return this.askUser(tool, input, setMode);
   }
@@ -244,7 +314,7 @@ export class Permissions {
       else {
         this.sessionRules.push(rule);
         try {
-          addProjectAllowRule(this.projectRoot, rule);
+          addProjectRule(this.projectRoot, rule);
         } catch {}
       }
       return { allow: true };

@@ -66,15 +66,19 @@ async function askStarter() {
 /** A version, a range or a tag from npm: not an address, a folder or another package under this name. */
 const plainSpec = (spec: string) => spec.split('||').every((p) => /^[\^~<>=v]*\s*\d[\w.+-]*(\s+(-\s+)?[<>=]*\s*\d[\w.+-]*)?$|^[a-z][\w-]*$|^\*?$/i.test(p.trim()));
 const NAME = /^(@[a-z0-9~-][\w.~-]*\/)?[a-z0-9~-][\w.~-]*$/i;
-/** Packages this project asks for that weren't agreed to: not in the starter, not allowed before, not there already. */
+/** Packages this project asks for that weren't agreed to: not in the starter, not allowed before.
+ *  (Being in node_modules proves nothing: the model can write there too.) */
 export function newPackages(root: string): string[] {
   const all = (pkg: any): Record<string, string> => ({ ...(pkg?.peerDependencies ?? {}), ...(pkg?.optionalDependencies ?? {}), ...(pkg?.devDependencies ?? {}), ...(pkg?.dependencies ?? {}) });
+  // "overrides" can swap a package deep inside for another one
+  const swaps = (o: any, at = ''): [string, string][] => Object.entries(o && typeof o === 'object' ? o : {}).flatMap(([k, v]) => (v && typeof v === 'object' ? swaps(v, `${at}${k} › `) : plainSpec(String(v)) ? [] : [[`${at}${k}`, String(v)] as [string, string]]));
   const mine = agreed().projects?.[path.resolve(root)];
   if (mine?.always) return [];
   const starter = all(readJson(path.join(templatesDir(), kindOf(root) ?? 'web', 'package.json')));
-  return Object.entries(all(readJson(path.join(root, 'package.json'))))
+  const pkg = readJson(path.join(root, 'package.json'));
+  return [...Object.entries(all(pkg)), ...swaps(pkg?.overrides), ...swaps(pkg?.resolutions)]
     .map(([name, spec]) => ({ name, plain: plainSpec(String(spec)), key: plainSpec(String(spec)) ? name : `${name} (from ${String(spec).slice(0, 120)})` }))
-    .filter((p) => !mine?.packages?.includes(p.key) && !(p.plain && (Object.hasOwn(starter, p.name) || (NAME.test(p.name) && fs.existsSync(path.join(root, 'node_modules', p.name, 'package.json'))))))
+    .filter((p) => !mine?.packages?.includes(p.key) && !(p.plain && Object.hasOwn(starter, p.name)))
     .map((p) => p.key);
 }
 

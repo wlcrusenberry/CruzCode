@@ -399,7 +399,8 @@ export class Agent {
       runSubagent: (p, kind, desc) => this.runSubagent(p, kind as any, desc, signal),
       skillAccess: {
         allow: (rules) => this.o.permissions.allowForSession(rules),
-        run: (command) => this.skillShell(command),
+        // only where the model has a shell of its own: never in a plain chat or for a bot
+        run: this.o.tools.some((t) => t.name === 'Bash') ? (command) => this.skillShell(command) : undefined,
         sessionId: this.o.session?.id,
         projectDir: this.cwd,
       },
@@ -411,6 +412,9 @@ export class Agent {
   allowSkillTools(rules: string[]) {
     this.o.permissions.allowForSession(rules);
   }
+
+  /** Tool calls that were allowed and could have changed something. */
+  changes = 0;
 
   skillShell(command: string): { ok: boolean; out: string } | null {
     if (!this.o.permissions.allowedWithoutAsking({ name: 'Bash', readOnly: false } as any, { command }, this.mode)) return null;
@@ -507,6 +511,7 @@ export class Agent {
       return { text: `A PreToolUse hook blocked this call: ${pre.message}` };
     }
 
+    if (!tool.readOnly && !(tool.name === 'Bash' && this.o.permissions.onlyReads(String(input.command ?? '')))) this.changes++;
     let out: ToolOutput;
     let isError = false;
     try {

@@ -3,6 +3,7 @@ import { VAULT_REF, vaultGet, vaultSet, vaultDelete, vaultKind } from './vault.t
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { projectRules, settingsTrusted } from './trust.ts';
 
 export const VERSION = '0.0.8';
 /** CruzCode's releases: a public repository that holds only installers and signed update files (the code is private). */
@@ -294,13 +295,11 @@ export function saveGlobalConfig(cfg: Config) {
   } catch {}
 }
 
-/** Global config with this project's settings layered on top (permissions, hooks and MCP servers merge). */
-export function loadConfig(cwd: string): Config {
+/** Global config with this project's settings layered on top (permissions, hooks and MCP servers merge). Until the user
+ *  trusts the folder (trust.ts), only its deny rules count: everything else could run programs or skip questions. */
+export function loadConfig(cwd: string | null): Config {
   const base: Config = loadGlobalConfig() ?? { ...DEFAULT_CONFIG };
-  const layers = [
-    path.join(cwd, '.cruz', 'settings.json'),
-    path.join(cwd, '.cruz', 'settings.local.json'),
-  ].map(readJson).filter(Boolean);
+  const layers = (cwd ? ['settings.json', 'settings.local.json'].map((n) => path.join(cwd, '.cruz', n)) : []).map(readJson).filter(Boolean);
 
   const cfg: Config = structuredClone(base);
   cfg.permissions = { allow: [...(base.permissions?.allow ?? [])], deny: [...(base.permissions?.deny ?? [])] };
@@ -308,12 +307,15 @@ export function loadConfig(cwd: string): Config {
   cfg.hooks = structuredClone(base.hooks ?? {});
 
   // .mcp.json in the project root (same shape as Claude Code's), read for compatibility
-  const mcpJson = readJson(path.join(cwd, '.mcp.json'));
+  const trusted = !!cwd && settingsTrusted(cwd);
+  if (cwd) cfg.permissions.allow!.push(...projectRules(cwd));
+  const mcpJson = trusted ? readJson(path.join(cwd, '.mcp.json')) : null;
   if (mcpJson?.mcpServers) Object.assign(cfg.mcpServers, mcpJson.mcpServers);
 
   for (const l of layers) {
+    if (Array.isArray(l.permissions?.deny)) cfg.permissions.deny!.push(...l.permissions.deny);
+    if (!trusted) continue;
     if (l.permissions?.allow) cfg.permissions.allow!.push(...l.permissions.allow);
-    if (l.permissions?.deny) cfg.permissions.deny!.push(...l.permissions.deny);
     if (l.mcpServers) Object.assign(cfg.mcpServers, l.mcpServers);
     if (l.hooks) for (const [k, v] of Object.entries(l.hooks)) ((cfg.hooks as any)[k] ??= []).push(...(v as any[]));
     for (const k of ['permissionMode', 'webSearch', 'searxngUrl', 'webFetch', 'showThinking', 'maxTurns', 'autoCompactAt', 'systemPrompt', 'systemPromptFile', 'appendSystemPrompt'] as const)
@@ -334,17 +336,6 @@ export function loadConfig(cwd: string): Config {
   return cfg;
 }
 
-/** Remember an "always allow" rule for this project (in .cruz/settings.local.json, meant to stay out of git). */
-export function addProjectAllowRule(cwd: string, rule: string) {
-  const dir = path.join(cwd, '.cruz');
-  const file = path.join(dir, 'settings.local.json');
-  const cur = readJson(file) ?? {};
-  cur.permissions ??= {};
-  cur.permissions.allow ??= [];
-  if (!cur.permissions.allow.includes(rule)) cur.permissions.allow.push(rule);
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(cur, null, 2) + '\n');
-}
 
 export function activeProfile(cfg: Config): Profile | undefined {
   return cfg.profiles[cfg.activeProfile];

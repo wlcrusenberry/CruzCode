@@ -420,7 +420,7 @@ export function deleteSkill(name: string) {
  *  it can't be run by hand (user-invocable: false). */
 export function expandSkillCommand(
   text: string,
-  skills: { name: string; file: string; argNames?: string[]; userInvocable?: boolean; allowedTools?: string[] }[],
+  skills: { name: string; file: string; argNames?: string[]; userInvocable?: boolean; allowedTools?: string[]; noShell?: boolean }[],
   env: Omit<RenderEnv, 'dir' | 'args' | 'argNames'> = {},
 ): { name: string; text: string; allowedTools: string[] } | null {
   const m = text.match(/^\/([\w.:-]+)(?:\s+([\s\S]*))?$/);
@@ -429,7 +429,7 @@ export function expandSkillCommand(
   const s = skills.find((k) => k.userInvocable !== false && (k.name === m[1] || k.name === want || slug(k.name) === want.toLowerCase()));
   if (!s) return null;
   const args = (m[2] ?? '').trim();
-  return { name: s.name, text: loadSkillText(s, args, env) + (args ? '' : '\n\nFollow the skill now.'), allowedTools: s.allowedTools ?? [] };
+  return { name: s.name, text: loadSkillText(s, args, s.noShell ? { ...env, run: undefined } : env) + (args ? '' : '\n\nFollow the skill now.'), allowedTools: s.allowedTools ?? [] };
 }
 
 /** Run one of a skill's !`command` lines (in the user's shell, 60 s at most) and return its output. */

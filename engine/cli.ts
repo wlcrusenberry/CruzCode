@@ -22,6 +22,7 @@ import type { McpClient } from './mcp.ts';
 import { runHooks } from './hooks.ts';
 import { expandMentions } from './context.ts';
 import { startGuiServer } from './server.ts';
+import { answerSettings, settingsToAsk } from './trust.ts';
 import { offerSoftwareOnPath } from './software.ts';
 import { benchMain } from './bench-cli.ts';
 import { runSetup } from './setup.ts';
@@ -183,6 +184,17 @@ async function main() {
       return;
     }
   }
+  // a project that brings settings of its own: they stay off until you say yes (trust.ts)
+  const asks = settingsToAsk(root);
+  if (asks && interactive && process.stdin.isTTY) {
+    println(color.yellow('This folder has settings of its own that run programs or skip questions:'));
+    for (const x of asks.items.slice(0, 30)) println(`  • ${x.what}: ${color.gray(x.detail)}`);
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+    const said = await new Promise<string>((r) => rl.question('Use them? Say yes only if you know where this project came from. (y/N) ', r));
+    rl.close();
+    answerSettings(root, asks.print, /^y(es)?$/i.test(said.trim()));
+    cfg = loadConfig(root);
+  } else if (asks) console.error("This folder's own settings are not used: you haven't said you trust them. Run `cruz` here once to be asked.");
   if (args.profile) cfg.activeProfile = args.profile;
   if (args.allow.length) (cfg.permissions ??= {}).allow = [...(cfg.permissions.allow ?? []), ...args.allow];
   if (args.deny.length) (cfg.permissions ??= {}).deny = [...(cfg.permissions.deny ?? []), ...args.deny];

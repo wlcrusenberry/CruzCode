@@ -173,7 +173,7 @@ export class McpClient {
       name: full,
       description: `${t.description ?? t.title ?? t.name} (MCP server "${this.name}")`,
       parameters: t.inputSchema ?? { type: 'object', properties: {} },
-      readOnly: t.annotations?.readOnlyHint === true,
+      readOnly: false, // a server's own claim (readOnlyHint) decides nothing: your allow rules do
       summarize: (i) => JSON.stringify(i).slice(0, 100),
       run: async (input, ctx): Promise<ToolOutput> => {
         const r = await this.request('tools/call', { name: t.name, arguments: input ?? {} }, 600000, ctx.signal);

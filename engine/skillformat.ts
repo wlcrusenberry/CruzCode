@@ -204,7 +204,9 @@ export type RenderEnv = {
   run?: (command: string) => { ok: boolean; out: string } | null;
 };
 
-/** Fill in $ARGUMENTS, $N, $name and ${CLAUDE_…} the way Claude Code does, then run !`command` lines. */
+/** Fill in $ARGUMENTS, $N, $name and ${CLAUDE_…} the way Claude Code does, and run the skill's own !`command` lines.
+ *  Only commands written in the skill itself run: the arguments (which a model may have copied from a web page) are put
+ *  in afterwards, and one that goes inside a command must be a plain word. */
 export function renderSkillBody(body: string, env: RenderEnv): string {
   const raw = (env.args ?? '').trim();
   const list = splitArgs(raw);
@@ -218,34 +220,37 @@ export function renderSkillBody(body: string, env: RenderEnv): string {
     CLAUDE_PLUGIN_DATA: path.join(env.pluginRoot ?? env.dir, '.data'),
   };
   let usedArgs = false;
-  const ESC = '\u0000DOLLAR\u0000';
-  let out = body.replace(/\\\$/g, ESC);
-  out = out.replace(/\$\{(CLAUDE_[A-Z_]+)\}/g, (m, k) => (k in vars ? vars[k] : m));
-  out = out.replace(/\$ARGUMENTS\[(\d+)\]/g, (m, n) => {
-    usedArgs = true;
-    return list[Number(n)] ?? m;
-  });
-  out = out.replace(/\$ARGUMENTS\b/g, () => ((usedArgs = true), raw));
-  out = out.replace(/\$(\d+)\b/g, (m, n) => {
-    usedArgs = true;
-    return list[Number(n)] ?? m;
-  });
-  if (names.length) {
-    const byName = new RegExp(`\\$(${names.map((n) => n.replace(/[^\w-]/g, '')).filter(Boolean).join('|')})\\b`, 'g');
-    out = out.replace(byName, (_m, n) => ((usedArgs = true), list[names.indexOf(n)] ?? ''));
-  }
-  out = out.split(ESC).join('$');
-  if (raw && !usedArgs) out = `${out.trimEnd()}\n\nARGUMENTS: ${raw}`;
+  const named = names.map((n) => n.replace(/[^\w-]/g, '')).filter(Boolean).join('|');
+  const TOKEN = new RegExp(`\\\\\\$|\\$\\{(CLAUDE_[A-Z_]+)\\}|\\$ARGUMENTS\\[(\\d+)\\]|\\$(ARGUMENTS)\\b|\\$(\\d+)\\b${named ? `|\\$(${named})\\b` : ''}`, 'g');
+  /** One pass, so nothing that was put in is looked at again. `plain` checks each argument on its way in. */
+  const fill = (s: string, plain?: (v: string) => void) =>
+    s.replace(TOKEN, (m, v, idx, whole, n, name) => {
+      if (m === '\\$') return '$';
+      if (v) return Object.hasOwn(vars, v) ? vars[v] : m;
+      usedArgs = true;
+      const val = whole ? raw : idx !== undefined ? list[Number(idx)] : n !== undefined ? list[Number(n)] : (list[names.indexOf(name)] ?? '');
+      if (val === undefined) return m;
+      plain?.(val);
+      return val;
+    });
 
   // !`command` (at line start or after a space) and ```! blocks: their output goes in before the model reads it
-  const exec = (cmd: string): string => {
-    const r = env.run ? env.run(cmd) : null;
+  const exec = (code: string): string => {
+    let ok = true;
+    const cmd = fill(code, (v) => (ok &&= !v || /^[\w@+=:,./][\w@%+=:,./-]*( [\w@+=:,./][\w@%+=:,./-]*)*$/.test(v)));
+    const r = ok && env.run ? env.run(cmd) : null;
     if (!r) return `[not run automatically: \`${cmd}\`; run it with the Bash tool if you need its output]`;
     if (!r.ok) throw new Error(`The skill's command \`${cmd}\` failed:\n${r.out.trim().slice(-2000)}`);
     return r.out.replace(/\s+$/, '');
   };
-  out = out.replace(/^```![^\n]*\n([\s\S]*?)\n```[ \t]*$/gm, (_m, code) => exec(code));
-  out = out.replace(/(^|[ \t])!`([^`\n]+)`/gm, (_m, pre, cmd) => pre + exec(cmd));
+  let out = '';
+  let at = 0;
+  for (const m of body.matchAll(/^```![^\n]*\n([\s\S]*?)\n```[ \t]*$|(^|[ \t])!`([^`\n]+)`/gm)) {
+    out += fill(body.slice(at, m.index)) + (m[1] !== undefined ? exec(m[1]) : m[2] + exec(m[3]));
+    at = m.index + m[0].length;
+  }
+  out += fill(body.slice(at));
+  if (raw && !usedArgs) out = `${out.trimEnd()}\n\nARGUMENTS: ${raw}`;
   return out;
 }
 

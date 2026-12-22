@@ -9,6 +9,7 @@ import { chatToCode } from '../lib/tocode';
 import { deletedToast, HOLD_NOTE } from '../lib/trash';
 import { BotFace, BotWelcome } from './Bots';
 import { Message } from './Message';
+import { TrustNotice } from './TrustNotice';
 import { Composer } from './Composer';
 import { Menu, Button, CruzMark, Spinner } from './ui';
 import type { Node, PermissionMode } from '../types';
@@ -119,6 +120,7 @@ export function ChatView() {
             <ArrowDown size={15} />
           </button>
         )}
+        <TrustNotice conv={conv} />
         <Composer key={conv?.id ?? 'new'} conv={conv} editing={editing && conv?.nodes[editing.id] ? editing : null} onCancelEdit={() => setEditing(null)} onEditLast={editLast} />
         <div className="mt-1.5 text-center text-[11px] text-muted">CruzCode runs on your own model. It can make mistakes; check important work.</div>
       </div>

@@ -1,50 +1,15 @@
 // WebFetch and WebSearch. Both go straight to the site (or your own SearXNG); the page text is read by your model.
 import net from 'node:net';
 import dns from 'node:dns/promises';
+import http from 'node:http';
+import https from 'node:https';
+import zlib from 'node:zlib';
+import { decodeEntities, htmlToText } from '../htmltext.ts';
 import { obj, ToolError } from './types.ts';
 import type { Tool } from './types.ts';
 import { clip } from './shell.ts';
 
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
-
-const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', mdash: '—', ndash: '–', hellip: '…', copy: '©', rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“' };
-export function decodeEntities(s: string) {
-  return s.replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (m, e: string) => {
-    if (e[0] === '#') {
-      const n = e[1].toLowerCase() === 'x' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
-      return n >= 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m;
-    }
-    return ENTITIES[e.toLowerCase()] ?? m;
-  });
-}
-
-/** Readable text from HTML, keeping headings, links, list items and code blocks in a markdown-ish form. */
-export function htmlToText(html: string): string {
-  let s = html;
-  const main = s.match(/<(main|article)[\s>][\s\S]*?<\/\1>/i);
-  if (main && main[0].length > 500) s = main[0];
-  s = s
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<(script|style|noscript|svg|iframe|template|head)[\s\S]*?<\/\1>/gi, '')
-    .replace(/<(nav|footer|aside)[\s\S]*?<\/\1>/gi, '')
-    .replace(/<pre[^>]*>([\s\S]*?)<\/pre>/gi, (_, c) => '\n```\n' + c.replace(/<[^>]+>/g, '') + '\n```\n')
-    .replace(/<code[^>]*>([\s\S]*?)<\/code>/gi, (_, c) => '`' + c.replace(/<[^>]+>/g, '') + '`')
-    .replace(/<h([1-6])[^>]*>([\s\S]*?)<\/h\1>/gi, (_, n, t) => `\n\n${'#'.repeat(Number(n))} ${t.replace(/<[^>]+>/g, '').trim()}\n\n`)
-    .replace(/<a\s[^>]*href=["']([^"'#][^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi, (_, u, t) => {
-      const txt = t.replace(/<[^>]+>/g, '').trim();
-      return txt ? `[${txt}](${u})` : '';
-    })
-    .replace(/<li[^>]*>/gi, '\n- ')
-    .replace(/<(br|hr)\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|section|tr|table|ul|ol|blockquote|h\d)>/gi, '\n\n')
-    .replace(/<t[dh][^>]*>/gi, ' | ')
-    .replace(/<[^>]+>/g, '');
-  s = decodeEntities(s)
-    .replace(/[ \t\f\v]+/g, ' ')
-    .replace(/ *\n */g, '\n')
-    .replace(/\n{3,}/g, '\n\n');
-  return s.trim();
-}
 
 const PRIVATE = new net.BlockList();
 for (const [a, bits] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 3]] as const) PRIVATE.addSubnet(a, bits, 'ipv4');
@@ -57,22 +22,47 @@ export const isPrivateAddress = (ip: string): boolean => {
   if (hex) v4 = [hex[1], hex[2]].flatMap((h) => [parseInt(h, 16) >> 8, parseInt(h, 16) & 255]).join('.');
   return PRIVATE.check(v4 ?? ip, net.isIPv6(v4 ?? ip) ? 'ipv6' : 'ipv4');
 };
-async function assertPublic(u: URL) {
+const NOT_PUBLIC = 'Only public web pages can be opened here, not addresses on this computer or network. (Code mode can, after asking.)';
+type Page = { status: number; statusText: string; ok: boolean; url: string; headers: Headers; body: AsyncIterable<Uint8Array> | null };
+
+/** One request to a public address. The address that was checked is the one connected to, so a name that answers
+ *  differently the second time (DNS rebinding) gets nowhere. */
+function getPublic(u: URL, headers: Record<string, string>, signal: AbortSignal): Promise<Page> {
   const host = u.hostname.replace(/^\[|\]$/g, '');
-  const ips = net.isIP(host) ? [host] : (await dns.lookup(host, { all: true }).catch(() => [])).map((x) => x.address);
-  if (!ips.length) throw new ToolError(`There is no website at ${host}.`);
-  if (ips.some(isPrivateAddress)) throw new ToolError('Bots can only open public web pages, not addresses on this computer or network.');
+  if (net.isIP(host) && isPrivateAddress(host)) throw new ToolError(NOT_PUBLIC);
+  const lookup: net.LookupFunction = (name, o, cb) => {
+    dns.lookup(name, { all: true }).then(
+      (all) => {
+        if (!all.length || all.some((x) => isPrivateAddress(x.address))) return cb(Object.assign(new Error(NOT_PUBLIC), { code: 'ENOTPUBLIC' }), '', 4);
+        if (o.all) (cb as any)(null, all);
+        else cb(null, all[0].address, all[0].family);
+      },
+      (e) => cb(e, '', 4),
+    );
+  };
+  return new Promise((resolve, reject) => {
+    const req = (u.protocol === 'https:' ? https : http).request(u, { headers: { ...headers, 'Accept-Encoding': 'gzip, br' }, signal, lookup }, (r) => {
+      const how = r.headers['content-encoding'];
+      const un = how === 'gzip' ? zlib.createGunzip() : how === 'br' ? zlib.createBrotliDecompress() : null;
+      if (un) r.on('error', (e) => un.destroy(e)).pipe(un);
+      const h = new Headers();
+      for (const [k, v] of Object.entries(r.headers)) if (v !== undefined) h.set(k, String(v));
+      const status = r.statusCode ?? 0;
+      resolve({ status, statusText: r.statusMessage ?? '', ok: status >= 200 && status < 300, url: u.href, headers: h, body: un ?? r });
+    });
+    req.on('error', (e: any) => reject(e.code === 'ENOTPUBLIC' ? new ToolError(NOT_PUBLIC) : e.code === 'ENOTFOUND' ? new ToolError(`There is no website at ${host}.`) : e));
+    req.end();
+  });
 }
 /** Like fetch, but with `publicOnly` every address on the way (redirects too) must be on the public internet. */
-async function fetchPage(url: URL, init: RequestInit, publicOnly: boolean): Promise<Response> {
-  if (!publicOnly) return fetch(url, { ...init, redirect: 'follow' });
+async function fetchPage(url: URL, init: { headers: Record<string, string>; signal: AbortSignal }, publicOnly: boolean): Promise<Page> {
+  if (!publicOnly) return (await fetch(url, { ...init, redirect: 'follow' })) as any as Page;
   let at = url;
   for (let i = 0; i < 6; i++) {
-    await assertPublic(at);
-    const r = await fetch(at, { ...init, redirect: 'manual' });
+    const r = await getPublic(at, init.headers, init.signal);
     const to = r.status >= 300 && r.status < 400 ? r.headers.get('location') : null;
     if (!to) return r;
-    await r.body?.cancel().catch(() => {});
+    (r.body as any)?.destroy?.();
     at = new URL(to, at);
     if (!/^https?:$/.test(at.protocol)) throw new ToolError('That page leads somewhere that isn’t a web page.');
   }
@@ -80,11 +70,11 @@ async function fetchPage(url: URL, init: RequestInit, publicOnly: boolean): Prom
 }
 
 /** A page's text, up to 8 MB: an endless or enormous page must not fill the memory. */
-async function readText(res: Response, max = 8_000_000): Promise<string> {
+async function readText(res: Page, max = 8_000_000): Promise<string> {
   const parts: Uint8Array[] = [];
   let n = 0;
   if (res.body)
-    for await (const c of res.body as any as AsyncIterable<Uint8Array>) {
+    for await (const c of res.body) {
       parts.push(c);
       if ((n += c.length) >= max) break; // leaving the loop closes the connection
     }

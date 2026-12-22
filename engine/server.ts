@@ -19,6 +19,7 @@ import type { ContentPart, ModelInfo } from './provider.ts';
 import { Agent } from './agent.ts';
 import { deviceAccess } from './devices.ts';
 import { Permissions, realish } from './permissions.ts';
+import { allowChecks, answerSettings, checksAllowed, settingsToAsk, settingsTrusted } from './trust.ts';
 import { crossChatContext, crossChatTools } from './crosschat.ts';
 import { keepAwake } from './awake.ts';
 import { tiinyApi } from './tiinyapi.ts';
@@ -191,12 +192,15 @@ function looksLikeImage(b: Buffer, ext: string) {
 
 /** What a paired phone or tablet can't do: reach saved keys, install or replace software, erase for good, or act on the
  *  computer's own windows and files. Everything else is the point of pairing: chats, projects and coding. */
+/** Header and environment values are often keys: shown as set, never what they are. */
+const hideValues = (o: Record<string, unknown>) => Object.fromEntries(Object.keys(o).map((k) => [k, '••••']));
+
 const COMPUTER_ONLY = new Set([
   '/api/trash/purge', '/api/trash/empty', '/api/connect',
   '/api/github/install', '/api/github/connect', '/api/github/disconnect', '/api/github/repos/delete',
   '/api/update/install', '/api/backups', '/api/backups/restore', '/api/export-all',
   '/api/skills/install-url', '/api/skills/install', '/api/skills/update',
-  '/api/open', '/api/pick-folder',
+  '/api/open', '/api/pick-folder', '/api/save-file', '/api/diagnostics', '/api/github/repos/update', '/api/trust',
 ]);
 
 export async function startGuiServer(opts: { port?: number; openBrowser?: boolean; project?: string; app?: boolean }) {
@@ -256,12 +260,11 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     if (e.type === 'user' || e.type === 'state' || e.type === 'turn_end' || e.type === 'reset') return;
     if (e.type === 'tool' && !e.sub) {
       if (/^(Write|Edit|MultiEdit|NotebookEdit)$/.test(e.name)) {
-        run.worked = true;
         const f = String(e.summary ?? '').split(/\s+[(·—-]\s*|\s{2,}/)[0].trim();
         if (f) run.changed.add(f);
-      } else if (e.name === 'Bash') run.worked = true;
+      }
     }
-    if (e.type === 'diff' && e.file) run.changed.add(e.file);
+    if (e.type === 'diff' && e.file) (run.changed.add(e.file), (run.worked = true));
     applyEvent(run.blocks, e);
     broadcast({ type: 'ev', conv: run.convId, node: run.nodeId, e });
   };
@@ -473,7 +476,11 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
   const diagnostics = () => {
     const g = globalCfg();
     const safe = structuredClone(g) as any;
-    for (const p of Object.values(safe.profiles ?? {}) as any[]) if (p.apiKey) p.apiKey = '••••';
+    for (const p of Object.values(safe.profiles ?? {}) as any[]) {
+      if (p.apiKey) p.apiKey = '••••';
+      if (p.headers) p.headers = hideValues(p.headers);
+    }
+    for (const m of Object.values(safe.mcpServers ?? {}) as any[]) for (const k of ['env', 'headers']) if (m?.[k]) m[k] = hideValues(m[k]);
     if (safe.github?.token) safe.github.token = '••••';
     if (safe.devices?.devices) safe.devices.devices = safe.devices.devices.map((d: any) => ({ ...d, hash: '••••' }));
     const conns = [...conn.entries()].map(([n, s]) => `  ${n}: ${s.ok ? 'connected' : `not connected (${s.error || 'unchecked'})`} · ${s.baseUrl} · ${s.models.length} models`);
@@ -676,13 +683,13 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     const hasKnowledge = !!store.knowledgeOwner(kbId)?.files.length;
     const skillKey = discoverSkills(c.mode === "project" ? (folder ?? null) : null).map((s) => s.name).join(',');
     const shared = g.crossChat === true && !bot; // a bot knows only what you gave it
-    const key = `${c.mode}|${c.build ?? ''}|${folder}|${profileName}|${provider.model}|${c.webSearch ? 1 : 0}|${shared ? 1 : 0}|${hasKnowledge ? kbId : 0}|${bot ? `${bot.id}:${bot.updatedAt}` : ''}|${skillKey}|${JSON.stringify(g.profiles[profileName])}`;
+    const key = `${c.mode}|${c.build ?? ''}|${folder}|${profileName}|${provider.model}|${c.webSearch ? 1 : 0}|${shared ? 1 : 0}|${hasKnowledge ? kbId : 0}|${bot ? `${bot.id}:${bot.updatedAt}` : ''}|${skillKey}|${c.mode === 'project' && !isBuild(c) && folder ? settingsTrusted(folder) : ''}|${JSON.stringify(g.profiles[profileName])}`;
     const cached = agents.get(c.id);
     if (cached?.key === key) return cached.agent;
 
     const root = folder ?? os.homedir();
-    // a bot reads public web pages only: nothing on this computer or the home network
-    const cfg = bot ? { ...loadConfig(root), webPublicOnly: true } : loadConfig(root);
+    // chats and bots read public web pages only (nobody is asked first there): nothing on this computer or the home network
+    const cfg = c.mode === 'project' ? loadConfig(isBuild(c) ? null : root) : { ...loadConfig(null), webPublicOnly: true };
     const skills = discoverSkills(c.mode === 'project' ? root : null).filter((s) => (bot ? bot.skills.includes(s.name) : !isBuild(c) || !BUILD_SKIP_SKILLS.has(s.name)));
     let mcp: McpClient[] = cached?.mcp ?? [];
     if (c.mode === 'project' && !cached && Object.keys(cfg.mcpServers ?? {}).length) mcp = await startMcpServers(cfg.mcpServers, root);
@@ -914,10 +921,11 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     run.blocks.push({ t: 'log', text });
     broadcast({ type: 'ev', conv: run.convId, node: run.nodeId, e: { type: 'log', text } });
   };
+  const checksDeclined = new Set<string>();
   const validateTurn = async (run: Run, c: Conversation, agent: Agent, final: string): Promise<string> => {
     const MAX = 3;
     if (c.mode === 'project') {
-      if (!run.worked || (c.build && c.permissionMode === 'plan')) return final;
+      if (!(run.worked || agent.changes > 0) || agent.mode === 'plan') return final;
       for (let attempt = 1; attempt <= MAX && !run.stopped; attempt++) {
         const root = c.folder!;
         const building = isBuild(c);
@@ -927,11 +935,23 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
             if (run.stopped) return final;
             vlog(run, o.result === 'installed' ? `✓ ${s.label} installed and checked${o.version ? ` (${o.version})` : ''}` : o.result === 'failed' ? `${s.label} is not installed: ${o.error}` : `${s.label} isn't installed, so its checks were left out. You can install it in Settings → Software.`);
           }
-        const checks = building ? [] : detectChecks(root, [...run.changed]);
+        let checks = building ? [] : detectChecks(root, [...run.changed]);
         const statics = building ? [] : staticChecks(root, [...run.changed]);
         // run the app too, when code changed and the project has a dev/start script
         const codeChanged = [...run.changed].some((f) => !/\.(md|txt|png|jpe?g|gif|svg|ico)$/i.test(f));
-        const appRun = !building && codeChanged && globalCfg().runCheck !== false ? appRunCommand(root) : null;
+        let appRun = !building && codeChanged && globalCfg().runCheck !== false ? appRunCommand(root) : null;
+        // these run the project's own code (its scripts, tests and build files), so the first time in a project asks
+        const code = [...checks.filter((x) => !/syntax/.test(x.label)), ...(appRun ? [appRun] : [])];
+        if (code.length && agent.mode !== 'yolo' && !checksAllowed(root)) {
+          const k = !checksDeclined.has(root) ? await askWindow({ kind: 'choose', question: 'Let CruzCode check its work by running this project?', options: ['Yes, in this project', 'Not now'], detail: `It would run: ${code.map((x) => x.cmd).join(' · ')}` }, run) : 1;
+          if (run.stopped) return final;
+          if (Number(k) === 0) allowChecks(root);
+          else {
+            if (Number(k) === 1) checksDeclined.add(root); // not asked again until CruzCode restarts
+            checks = checks.filter((x) => /syntax/.test(x.label));
+            appRun = null;
+          }
+        }
         if (!building && !checks.length && !statics.length && !appRun) return final;
         if (attempt === 1 && !building) vlog(run, `Validating: ${[...statics.map((x) => x.label), ...checks.map((x) => x.label), ...(appRun ? [appRun.label] : [])].join(', ')}`);
         run.status = 'Validating…';
@@ -1203,6 +1223,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
 
     const run: Run = { convId: c.id, nodeId: asst.id, agent, blocks: routed ? [{ t: 'route', text: routed.reason }] : [], startedAt: Date.now(), status: 'Thinking…', stopped: false, changed: new Set(), worked: false, abort: new AbortController() };
     runs.set(c.id, run);
+    agent.changes = 0;
     // Auto-approve runs unattended: keep the computer from sleeping until this turn ends
     if (c.mode === 'project' && agent.mode === 'yolo') run.letSleep = keepAwake();
     broadcast({ type: 'conv', conv: c });
@@ -1410,6 +1431,12 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     if (!f || !fs.existsSync(f)) throw new Error('This conversation has no project folder');
     return f;
   };
+  /** In CruzCode's projects folder, or a folder one of the projects or chats already uses. */
+  const knownFolder = (f: string): boolean => {
+    const want = realish(path.resolve(expandHome(f)));
+    const under = (top: string) => want === top || want.startsWith(top + path.sep);
+    return under(realish(path.resolve(store.PROJECTS_DIR))) || [...store.listProjects(), ...store.listConversations()].some((x: any) => x.folder && under(realish(path.resolve(x.folder))));
+  };
   /** The project folder a skills request is about, if any. */
   const skillRoot = (url: URL): string | null => {
     if (!url.searchParams.get('conv') && !url.searchParams.get('project')) return null;
@@ -1470,6 +1497,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
 
   // ---------- HTTP ----------
   const readBody = async (req: http.IncomingMessage, max = 60_000_000): Promise<any> => {
+    if ((req as any).cruzBody) return (req as any).cruzBody; // already read, to check a phone's request
     const chunks: Buffer[] = [];
     let n = 0;
     for await (const c of req) {
@@ -1655,6 +1683,12 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
         return json(res, 401, { error: 'unauthorized' });
     }
 
+    if (remote && req.method === 'POST' && p !== '/api/upload') {
+      // folders a phone names must be ones CruzCode already works in
+      const b = ((req as any).cruzBody = await readBody(req));
+      for (const f of [b?.folder, b?.dest]) if (f && !knownFolder(String(f))) return json(res, 403, { error: 'Choose folders in the CruzCode app on the computer. From here you can use your projects.' });
+    }
+
     try {
       const gm = p.match(/^\/api\/git\/([\w-]+)$/);
       if (gm && req.method === 'POST' && gm[1] !== 'clone') {
@@ -1685,6 +1719,18 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
         if (!r.png) return json(res, r.code, r.body);
         res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'private, max-age=86400', 'x-content-type-options': 'nosniff' });
         return void res.end(r.png);
+      }
+      if (p === '/api/trust') {
+        // a project's own settings that run programs or skip questions: shown to the user, who decides (trust.ts)
+        const b = req.method === 'POST' ? await readBody(req) : null;
+        const c = store.getConversation(String(b?.conv ?? url.searchParams.get('conv') ?? ''));
+        const root = c?.mode === 'project' && !isBuild(c) && c.folder && fs.existsSync(c.folder) ? c.folder : null;
+        if (b && root) {
+          answerSettings(root, String(b.print ?? ''), b.yes === true);
+          log('info', `project settings ${b.yes === true ? 'trusted' : 'left off'}: ${root}`);
+        }
+        const ask = root ? settingsToAsk(root) : null;
+        return json(res, 200, { ask: ask ? { folder: root, print: ask.print, items: ask.items.slice(0, 100) } : null });
       }
       if (p === '/api/publish-keys') {
         if (remote) return json(res, 403, { error: 'Only the CruzCode app on this computer can do that.' });
@@ -1808,7 +1854,10 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           const a = store.findAttachment(url.searchParams.get('id') ?? '');
           if (!a) return json(res, 404, { error: 'not found' });
           if (!fs.existsSync(store.attachmentPath(a))) return json(res, 404, { error: 'not found' });
-          res.writeHead(200, { 'content-type': a.mime || mimeOf(a.name), 'cache-control': 'private, max-age=86400' });
+          const mime = String(a.mime || mimeOf(a.name)).toLowerCase();
+          const shown = /^image\/(png|jpe?g|gif|webp|avif|bmp|heic|svg\+xml)$/.test(mime);
+          // pictures are shown; anything else is a download, never a page on this address
+          res.writeHead(200, { 'content-type': shown ? mime : 'application/octet-stream', ...(shown ? {} : { 'content-disposition': 'attachment' }), 'x-content-type-options': 'nosniff', 'content-security-policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'", 'cache-control': 'private, max-age=86400' });
           return pipeFile(store.attachmentPath(a), res);
         }
         // Background pictures you uploaded (Settings → Appearance), kept in DATA_DIR/backgrounds.
@@ -1884,7 +1933,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
         case 'GET /api/config': {
           const g = globalCfg();
           const profiles: Record<string, any> = {};
-          for (const [n, pr] of Object.entries(g.profiles)) profiles[n] = { ...pr, apiKey: mask(pr.apiKey) };
+          for (const [n, pr] of Object.entries(g.profiles)) profiles[n] = { ...pr, apiKey: mask(pr.apiKey), ...(pr.headers ? { headers: hideValues(pr.headers) } : {}) };
           return json(res, 200, {
             activeProfile: g.activeProfile,
             profiles,
@@ -1940,6 +1989,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
                 next.url = svc.url;
               }
               if (typeof pr.apiKey === 'string' && pr.apiKey.startsWith('••••')) next.apiKey = old?.apiKey;
+              if (pr.headers && typeof pr.headers === 'object') next.headers = Object.fromEntries(Object.entries(pr.headers as Record<string, string>).map(([k, v]) => [k, v === '••••' ? (old?.headers?.[k] ?? '') : v]));
               for (const k of Object.keys(next) as (keyof Profile)[]) if (next[k] === '' || next[k] === null) delete next[k];
               g.profiles[n] = next;
             }
@@ -2260,6 +2310,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           const b = await readBody(req);
           const g = globalCfg();
           if (b.agree !== undefined) {
+            if (remote) return json(res, 403, { error: 'Agree to Auto-approve in the CruzCode app on the computer.' });
             if (b.agree !== AUTO_APPROVE_NOTICE) return json(res, 409, { error: 'The Auto-approve notice has changed. Read it again before agreeing.' });
             g.autoApproveAgreed = AUTO_APPROVE_NOTICE;
             saveGlobalConfig(g);

@@ -25,7 +25,9 @@ export const ghInstalled = (): boolean => hasTool('gh');
 /** Runs git in `cwd`. With a GitHub token, HTTPS auth to github.com uses it (and nothing else does). */
 export function git(cwd: string, args: string[], o: { token?: string; input?: string; timeoutMs?: number } = {}): Promise<GitResult> {
   return new Promise((resolve) => {
-    const pre: string[] = ['-c', 'core.quotepath=off', '-c', 'color.ui=false'];
+    const pre: string[] = ['-c', 'core.quotepath=off', '-c', 'color.ui=false', '-c', 'core.fsmonitor=false'];
+    // the repository's own settings can name programs to run: not for the app's own look at it
+    if (/^(diff|show|log)$/.test(args[0])) args = [args[0], '--no-ext-diff', '--no-textconv', ...args.slice(1)];
     const env: Record<string, string | undefined> = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '', LC_ALL: 'C' };
     if (o.token) {
       // a helper only for github.com; the token comes from the environment, not argv

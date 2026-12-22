@@ -152,6 +152,31 @@ const absent = (root: string): string[] => {
 };
 
 type InstallResult = CheckResult & { answer?: PackageAnswer };
+/** No npm settings in the project, or only harmless switches like the starter's own. */
+function plainNpmrc(root: string): boolean {
+  let mine: string;
+  try {
+    mine = fs.readFileSync(path.join(root, '.npmrc'), 'utf8');
+  } catch (e: any) {
+    return e?.code === 'ENOENT';
+  }
+  // harmless switches only: nothing that names a place, a program or a key
+  return mine.split(/\r?\n/).every((l) => /^\s*([#;].*)?$|^\s*(fund|audit|loglevel|legacy-peer-deps|save-exact|engine-strict|progress|update-notifier)\s*=\s*\w+\s*$|^\s*ignore-scripts\s*=\s*true\s*$/.test(l));
+}
+
+/** A lock file that names another source for any package is dropped (npm writes a new one). */
+function lockFromNpm(root: string) {
+  const f = path.join(root, 'package-lock.json');
+  const from = [`${(process.env.npm_config_registry || 'https://registry.npmjs.org').replace(/\/+$/, '')}/`, 'https://registry.npmjs.org/'];
+  try {
+    const lock = JSON.parse(fs.readFileSync(f, 'utf8'));
+    const odd = Object.values((lock.packages ?? {}) as Record<string, any>).some((p) => p?.link || (typeof p?.resolved === 'string' && !from.some((u) => p.resolved.startsWith(u))));
+    if (odd || !lock.packages) fs.rmSync(f, { force: true });
+  } catch (e: any) {
+    if (e?.code !== 'ENOENT') fs.rmSync(f, { force: true });
+  }
+}
+
 const installing = new Map<string, Promise<InstallResult>>();
 /** Install the project's packages: exact versions, and never running the packages' own install scripts. */
 export function installApp(root: string, log: (t: string) => void = () => {}, signal?: AbortSignal): Promise<InstallResult> {
@@ -161,6 +186,9 @@ export function installApp(root: string, log: (t: string) => void = () => {}, si
     if (packageGate) log('Waiting for your answer…');
     const answer = await packageGate?.(root);
     if (answer) return { label: 'packages', ok: false, output: answer.forModel, ms: 0, answer };
+    // packages come from npm only: not from an address the project's own files name
+    if (!plainNpmrc(root)) return { label: 'packages', ok: false, output: 'Delete the .npmrc file: CruzCode gets packages from npmjs.com and needs no settings for it.', ms: 0 };
+    lockFromNpm(root);
     const t0 = Date.now();
     const node = await ensureTool('node', log);
     offerNodeOnPath();
@@ -242,16 +270,22 @@ export function phoneMayAsk(method: string, raw: string, socket = false): boolea
 /** The app behind one address: this computer's own (always), or its Wi-Fi address while a phone is connected. */
 function startProxy(a: App, host: string): Promise<http.Server> {
   const allowed = (host = '') => host === `127.0.0.1:${a.port}` || host === `localhost:${a.port}` || (!!a.lan && host === `${a.lan}:${a.port}`);
+  // another website open in the browser can send requests here too: only pages from this address count
+  const foreign = (h: http.IncomingHttpHeaders) => !!h.origin && !(/^http:\/\//.test(h.origin) && allowed(h.origin.slice(7)));
   const isData = (url = '') => url.startsWith('/api/') && a.dataPort > 0;
   const headersFor = (h: http.IncomingHttpHeaders, port: number) => {
     const out: http.OutgoingHttpHeaders = { ...h, host: `127.0.0.1:${port}` };
+    // cookies don't know about ports: a paired phone's key to CruzCode itself must not reach the app being built
+    const keep = String(h.cookie ?? '').split(';').filter((c) => c.trim() && !/^\s*cruz_/.test(c)).join(';').trim();
+    if (keep) out.cookie = keep;
+    else delete out.cookie;
     if (out.origin) out.origin = `http://127.0.0.1:${port}`;
     delete out['accept-encoding']; // pages are edited on the way through
     return out;
   };
   const srv = http.createServer((req, res) => {
     // only this computer's own address (or, while a phone is connected, its network address): no DNS rebinding
-    if (!allowed(req.headers.host)) return void res.writeHead(403).end('Not allowed');
+    if (!allowed(req.headers.host) || foreign(req.headers)) return void res.writeHead(403).end('Not allowed');
     if (host !== '127.0.0.1' && !phoneMayAsk(req.method ?? 'GET', req.url ?? '/')) return void res.writeHead(403).end('Not allowed');
     const data = isData(req.url);
     const port = data ? a.dataPort : a.devPort;
@@ -282,7 +316,7 @@ function startProxy(a: App, host: string): Promise<http.Server> {
   });
   // live updates travel over a web socket
   srv.on('upgrade', (req, sock, head) => {
-    if (!allowed(req.headers.host) || !a.devPort || (host !== '127.0.0.1' && !phoneMayAsk('GET', req.url ?? '/', true))) return void sock.destroy();
+    if (!allowed(req.headers.host) || foreign(req.headers) || !a.devPort || (host !== '127.0.0.1' && !phoneMayAsk('GET', req.url ?? '/', true))) return void sock.destroy();
     const up = net.connect(a.devPort, '127.0.0.1', () => {
       const h = headersFor(req.headers, a.devPort);
       up.write(`${req.method} ${req.url} HTTP/1.1\r\n${Object.entries(h).map(([k, v]) => `${k}: ${v}`).join('\r\n')}\r\n\r\n`);

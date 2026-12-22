@@ -3,12 +3,15 @@
 // EPUB, and RTF. On macOS, extract.ts tries PDFKit and textutil first and falls back to this.
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
+import { htmlToText } from './htmltext.ts';
 
 // ---------- zip (docx, odt, epub) ----------
 
+const MAX_UNPACKED = 400_000_000;
 /** The files in a zip archive, decompressed on demand. Throws on something that isn't a zip. */
 export function readZip(buf: Buffer): Map<string, () => Buffer> {
   const files = new Map<string, () => Buffer>();
+  let left = MAX_UNPACKED; // a small zip can hold gigabytes of zeros
   let eocd = -1;
   for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65_557); i--)
     if (buf.readUInt32LE(i) === 0x06054b50) {
@@ -33,7 +36,16 @@ export function readZip(buf: Buffer): Map<string, () => Buffer> {
       const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
       const data = buf.subarray(start, start + csize);
       if (method === 0) return Buffer.from(data);
-      if (method === 8) return zlib.inflateRawSync(data);
+      if (method === 8) {
+        let out: Buffer;
+        try {
+          out = zlib.inflateRawSync(data, { maxOutputLength: Math.max(1, left) });
+        } catch (e: any) {
+          throw e?.code === 'ERR_BUFFER_TOO_LARGE' ? new Error('That file is too large once unpacked.') : e;
+        }
+        left -= out.length;
+        return out;
+      }
       throw new Error(`unsupported zip compression ${method} in ${name}`);
     });
   }
@@ -95,14 +107,7 @@ export function odtText(buf: Buffer): string {
   );
 }
 
-const htmlText = (html: string) =>
-  decodeEntities(
-    html
-      .replace(/<(script|style|head)\b[\s\S]*?<\/\1>/gi, '')
-      .replace(/<br\s*\/?>/gi, '\n')
-      .replace(/<\/(p|div|h[1-6]|li|tr|blockquote|section|article)>/gi, '\n')
-      .replace(/<[^>]+>/g, ''),
-  );
+const htmlText = (html: string) => htmlToText(html, { plain: true });
 
 export function epubText(buf: Buffer): string {
   const z = readZip(buf);

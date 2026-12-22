@@ -270,6 +270,16 @@ test('phones and tablets: off by default; pair with a one-time code; each device
     assert.equal((await phone({ profiles: { PhoneLab: { model: 'b' } } })).status, 200);
     for (const p of ['/api/connect', '/api/open', '/api/export-all', '/api/skills/install-url', '/api/update/install', '/api/backups/restore'])
       assert.equal((await dev(p, { cookie, method: 'POST', header: true, body: '{}' })).status, 403, p);
+    // nor work in folders CruzCode doesn't know, agree to Auto-approve, trust a project, or read what keys are set to
+    const ask = (p: string, body: any) => dev(p, { cookie, method: 'POST', header: true, body: JSON.stringify(body) });
+    for (const [p, b] of [['/api/write-project', { name: 'x', folder: os.tmpdir(), files: [] }], ['/api/conversations', { mode: 'project', folder: os.homedir() }], ['/api/projects', { name: 'x', folder: '/etc' }], ['/api/git/clone', { url: 'https://github.com/a/b.git', dest: os.tmpdir() }], ['/api/auto-approve', { agree: 2 }], ['/api/trust', { conv: 'x', yes: true }]] as const)
+      assert.equal((await ask(p, b)).status, 403, p);
+    assert.equal((await ask('/api/conversations', { mode: 'chat' })).status, 200);
+    await call('/api/config', { profiles: { PhoneLab: { headers: { 'X-Key': 'sk-header' } } } });
+    assert.ok(!JSON.stringify((await call('/api/config')).json).includes('sk-header'));
+    assert.equal((await dev('/api/diagnostics', { cookie })).status, 403);
+    await call('/api/config', { profiles: { PhoneLab: { headers: { 'X-Key': '••••' } } } });
+    assert.ok(fs.readFileSync(path.join(process.env.CRUZ_HOME!, 'config.json'), 'utf8').includes('sk-header'), 'saving the hidden value keeps the real one');
     await call('/api/config', { profiles: { PhoneLab: null } });
     // the key is stored only as a hash
     const listed = (await call('/api/devices')).json.devices;

@@ -6,6 +6,7 @@ import type { Tool, Todo } from './types.ts';
 import { color, println, choose, canAsk, ask, renderMarkdown, emit, guiMode } from '../ui.ts';
 import { loadGlobalConfig } from '../config.ts';
 import { listSkills, loadSkillText } from '../skillstore.ts';
+import { settingsTrusted } from '../trust.ts';
 import { listingText } from '../skillformat.ts';
 
 export function renderTodos(todos: Todo[]) {
@@ -125,6 +126,8 @@ export type SkillInfo = {
   modelInvocable?: boolean;
   userInvocable?: boolean;
   allowedTools?: string[];
+  /** From a project folder the user hasn't trusted: its !`command` lines don't run. */
+  noShell?: boolean;
   fork?: boolean;
 };
 
@@ -132,6 +135,8 @@ export type SkillInfo = {
  *  turned off in Settings. With no folder (Chat mode), built-in skills are left out: they are about projects on disk. */
 export function discoverSkills(cwd: string | null, o: { includeBuiltIn?: boolean } = {}): SkillInfo[] {
   const disabled = loadGlobalConfig()?.disabledSkills ?? [];
+  // a project's own skills are instructions only, until the user trusts the folder (trust.ts)
+  const trusted = !cwd || settingsTrusted(cwd);
   return listSkills(cwd, disabled)
     .filter((s) => s.enabled && (cwd || o.includeBuiltIn || s.source !== 'built-in'))
     .map((s) => ({
@@ -143,7 +148,8 @@ export function discoverSkills(cwd: string | null, o: { includeBuiltIn?: boolean
       argNames: s.argNames,
       modelInvocable: s.modelInvocable,
       userInvocable: s.userInvocable,
-      allowedTools: s.allowedTools,
+      allowedTools: s.source === 'project' && !trusted ? [] : s.allowedTools,
+      noShell: s.source === 'project' && !trusted,
       fork: s.fork,
     }));
 }
@@ -168,7 +174,7 @@ export function makeSkillTool(all: SkillInfo[]): Tool {
       if (s.allowedTools?.length) ctx.skillAccess?.allow(s.allowedTools);
       let text: string;
       try {
-        text = loadSkillText(s, String(i.args ?? ''), { run: ctx.skillAccess?.run, sessionId: ctx.skillAccess?.sessionId, projectDir: ctx.skillAccess?.projectDir ?? ctx.cwd });
+        text = loadSkillText(s, String(i.args ?? ''), { run: s.noShell ? undefined : ctx.skillAccess?.run, sessionId: ctx.skillAccess?.sessionId, projectDir: ctx.skillAccess?.projectDir ?? ctx.cwd });
       } catch (e: any) {
         throw new ToolError(e?.message ?? String(e));
       }
