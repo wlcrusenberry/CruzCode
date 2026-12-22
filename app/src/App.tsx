@@ -5,6 +5,7 @@ import { useEffect } from 'react';
 import { chatToCode } from './lib/tocode';
 import { PanelLeftOpen, WifiOff, Menu } from 'lucide-react';
 import { watchDevice } from './lib/device';
+import { startNote } from './lib/tiinyStart';
 import { useStore, branchPath, stopConversation } from './store';
 import { api } from './api';
 import { checkForUpdates } from './lib/updates';
@@ -72,6 +73,16 @@ export function App() {
     const t = setTimeout(() => (tourDone() ? !useStore.getState().modal && startTour('new') : startTour()), 700);
     return () => clearTimeout(t);
   }, [!!server]);
+
+  // at launch the Tiiny Pocket is tried first: say what came of it, once
+  const startAt = server?.tiinyStart?.at;
+  useEffect(() => {
+    const note = server && startNote(server);
+    if (!note || document.documentElement.dataset.device === 'phone' || sessionStorage.getItem('cruz.tiinyStart') === String(startAt)) return;
+    sessionStorage.setItem('cruz.tiinyStart', String(startAt));
+    const { button, tab } = note;
+    useStore.getState().toast(note.text, note.kind, button ? { label: button, run: () => useStore.getState().setModal({ kind: 'settings', tab }) } : undefined);
+  }, [startAt]);
 
   // no connection yet → open the connection settings
   useEffect(() => {

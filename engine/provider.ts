@@ -127,12 +127,18 @@ export class Provider {
     return h;
   }
 
+  /** Some servers repeat the key they refused: it never goes into a message. */
+  private noKey(text: string): string {
+    for (const k of [this.profile.apiKey, ...Object.values(this.profile.headers ?? {}).map((v) => String(v).replace(/^Bearer /i, ''))]) if (k && k.length > 5) text = text.split(k).join('••••');
+    return text;
+  }
+
   private async getJson(url: string, timeoutMs = 10000): Promise<any> {
     const res = await fetch(url, { headers: this.headers(), signal: AbortSignal.timeout(timeoutMs) });
     if (!res.ok) {
       // the server's own words, not just the status
       const body = await res.text().catch(() => '');
-      throw new ProviderError(`${explainStatus(res.status, body, !!this.deviceUrl)} (${url})`, res.status);
+      throw new ProviderError(`${explainStatus(res.status, this.noKey(body), !!this.deviceUrl)} (${url})`, res.status);
     }
     return res.json();
   }
@@ -159,7 +165,7 @@ export class Provider {
     if (this.isOllama) return ollamaModels(this.baseUrl, this.headers());
     if (this.profile.cloud) {
       const own = await cloudModelList(this.profile.cloud, this.profile.apiKey, AbortSignal.timeout(20000)).catch((e) => {
-        throw new ProviderError(e.message, e.status);
+        throw new ProviderError(this.noKey(String(e.message)), e.status);
       });
       if (own) return own.map((m) => ({ id: m.id, chat: true, tools: true, vision: true }) as ModelInfo);
     }
@@ -369,7 +375,7 @@ export class Provider {
           await sleep(1000 * 2 ** attempt, opts.signal);
           continue;
         }
-        throw new ProviderError(explainStatus(status, text, !!this.deviceUrl), status);
+        throw new ProviderError(explainStatus(status, this.noKey(text), !!this.deviceUrl), status);
       }
       return this.readStream(res, useTools, opts);
     }
@@ -448,7 +454,7 @@ export class Provider {
         const t = (dl.reasoning_content ?? dl.reasoning ?? '') + (typeof dl.content === 'string' ? dl.content : '') + (dl.tool_calls ? JSON.stringify(dl.tool_calls) : '');
         if (t) appendFileSync(trace, t);
       }
-      if (d.error) throw new ProviderError(`The model server reported an error: ${d.error.message ?? JSON.stringify(d.error)}`);
+      if (d.error) throw new ProviderError(`The model server reported an error: ${this.noKey(String(d.error.message ?? JSON.stringify(d.error)))}`);
       if (d.usage) usage = d.usage;
       const ch = d.choices?.[0];
       if (!ch) return;
@@ -479,7 +485,7 @@ export class Provider {
 
     // Ollama streams newline-delimited JSON objects in its own shape: adapt each to the OpenAI delta shape
     const ollamaLine = (o: any) => {
-      if (o.error) throw new ProviderError(`Ollama reported an error: ${o.error}`);
+      if (o.error) throw new ProviderError(`Ollama reported an error: ${this.noKey(String(o.error))}`);
       const m = o.message ?? {};
       const delta: any = {};
       if (m.thinking) delta.reasoning_content = m.thinking;

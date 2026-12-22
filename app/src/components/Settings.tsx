@@ -44,7 +44,7 @@ const TABS = [
 ];
 
 export function SettingsModal({ tab: initial }: { tab?: string }) {
-  const [tab, setTab] = useState(initial ?? 'connections');
+  const [tab, setTab] = useState(initial === 'tiiny' ? 'connections' : (initial ?? 'connections'));
   const remote = useStore((s) => s.remote);
   const close = () => useStore.getState().setModal(null);
   return (
@@ -62,7 +62,7 @@ export function SettingsModal({ tab: initial }: { tab?: string }) {
           ))}
         </div>
         <div className="min-w-0 flex-1 overflow-y-auto p-6 [html[data-device=phone]_&]:p-4">
-          {tab === 'connections' && <Connections />}
+          {tab === 'connections' && <Connections tiiny={initial === 'tiiny'} />}
           {tab === 'instructions' && <Instructions />}
           {tab === 'appearance' && <Appearance />}
           {tab === 'coding' && <Coding />}
@@ -103,7 +103,7 @@ const TIINY = 0;
 const inDocker = <T extends { url: string; title: string }>(k: T, docker: boolean): T =>
   docker && k.url.includes('127.0.0.1') ? { ...k, url: k.url.replace('127.0.0.1', 'host.docker.internal'), title: k.title.replace(THIS_COMPUTER, 'the computer running Docker') } : k;
 
-type Found = { type: string; url: string; models: number };
+type Found = { type: string; url: string; models: number; needsKey?: boolean };
 
 /** New installs: look for the Tiiny Pocket first; if it isn't there, say so and offer the other sources. */
 function FindTiiny({ onTiiny, onOther, found, setFound, autoOpen }: { onTiiny: (auto: boolean) => void; onOther: () => void; found: Found[] | null; setFound: (f: Found[] | null) => void; autoOpen: boolean }) {
@@ -141,7 +141,7 @@ function FindTiiny({ onTiiny, onOther, found, setFound, autoOpen }: { onTiiny: (
         <Cpu size={18} className="text-ok" />
         <div className="flex-1">
           <div className="font-medium">Tiiny Pocket found</div>
-          <div className="text-[12.5px] text-fg-2">Through TiinyOS on {THIS_COMPUTER}{t ? `, with ${t.models} models` : ''}.</div>
+          <div className="text-[12.5px] text-fg-2">Through TiinyOS on {THIS_COMPUTER}{t?.needsKey ? '. It needs its API key' : t?.models ? `, with ${t.models} models` : ''}.</div>
         </div>
         <Button variant="primary" onClick={() => onTiiny(false)}>
           Connect to it
@@ -182,10 +182,10 @@ function FindTiiny({ onTiiny, onOther, found, setFound, autoOpen }: { onTiiny: (
   );
 }
 
-function Connections() {
+function Connections({ tiiny }: { tiiny?: boolean }) {
   const server = useStore((s) => s.server);
   const { cfg, reload } = useConfig();
-  const [editing, setEditing] = useState<string | null>(null); // profile name, "new:<index>", or "cloud"
+  const [editing, setEditing] = useState<string | null>(tiiny ? `new:${TIINY}` : null); // profile name, "new:<index>", or "cloud"
   const [found, setFound] = useState<Found[] | null>(null);
   const [others, setOthers] = useState(false);
   const [opened, setOpened] = useState(false); // the Tiiny opens by itself once; after Back you choose
@@ -198,7 +198,7 @@ function Connections() {
   return (
     <div>
       <h2 className="text-[17px] font-semibold">Connections</h2>
-      <p className="mt-1 mb-5 text-[13px] text-fg-2">CruzCode talks only to the model servers you add here. Cloud services are used only when you pick them; Auto never chooses them.</p>
+      <p className="mt-1 mb-5 text-[13px] text-fg-2">CruzCode talks only to the model servers you add here. Cloud services are used only when you pick them; Auto never chooses them. Each time it opens, it tries your Tiiny Pocket first, then your default connection, then the others.</p>
       {server.profiles.length > 0 && (
         <div className="mb-6 space-y-2">
           {server.profiles.map((p) => {

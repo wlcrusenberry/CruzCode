@@ -58,6 +58,10 @@ browser tab, and *Show in Finder*, *Open in Terminal* and *Open in VS Code* aren
 
 On first launch CruzCode looks for Ollama and TiinyOS on this computer and opens **Settings → Connections**.
 
+**Every launch tries your Tiiny Pocket first,** then your default connection, then the others you added (a cloud
+service only if it's your default). If the Tiiny isn't answering, CruzCode says so, uses the next one and keeps
+trying for five minutes. If you haven't added your Tiiny yet, CruzCode offers to connect when it finds one.
+
 **Updates:** CruzCode updates itself from a feed you publish (see [SIGNING.md](SIGNING.md)). Set the
 feed's address in **Settings → About → Update feed**; CruzCode checks a little after it starts and every
 6 hours, and **Check for Updates…** in the menu checks now. It installs only releases signed with

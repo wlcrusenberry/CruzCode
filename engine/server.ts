@@ -42,6 +42,7 @@ import { systemPromptFor } from './chat.ts';
 import { getBot } from './bots.ts';
 import type { Bot } from './bots.ts';
 import { botsApi } from './botsapi.ts';
+import { createTiinyFirst, tiinyAddress, tiinyIsThere, tiinyOsInstalled } from './tiinyfirst.ts';
 import { answerable, classify as classifyTask, route as routeTask, isLocalUrl, paramsB } from './router.ts';
 import { assistOf } from './assist.ts';
 import { teamOf } from './team.ts';
@@ -468,6 +469,25 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     }
   };
 
+  // ---------- at launch: the Tiiny Pocket first (tiinyfirst.ts) ----------
+  /** Is a Tiiny Pocket there through TiinyOS? One that wants its key counts. */
+  const lookForTiiny = () =>
+    new Provider({ type: 'tiiny', url: tiinyAddress() }).listModels().then(
+      (m) => ({ ok: true, models: m.length, needsKey: false }),
+      (e) => ({ ok: tiinyIsThere(e?.status), models: 0, needsKey: e?.status === 401 || e?.status === 403 }),
+    );
+  const start = createTiinyFirst({
+    profiles: () => globalCfg().profiles,
+    saved: () => globalCfg().activeProfile,
+    check: (n) => checkConnection(n),
+    result: (n) => conn.get(n),
+    answers: (n) => new Provider({ ...globalCfg().profiles[n] }).listModels().then(() => true, () => false),
+    look: lookForTiiny,
+    installed: tiinyOsInstalled,
+    changed: () => pushState(),
+  });
+  const activeNow = () => start.active();
+
   /** Check a connection in the background; a failure there is shown in its status, never thrown. */
   const checkSoon = (name: string) => {
     checkConnection(name).catch((e) => console.error(`[cruz] connection check failed: ${e?.message ?? e}`));
@@ -590,7 +610,8 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       secretStore: vaultName(),
       logFile: logFile(),
       home: os.homedir(),
-      activeProfile: g.activeProfile,
+      activeProfile: activeNow(),
+      tiinyStart: start.view(),
       github: githubPublic(),
       autoRoute: g.autoRoute !== false,
       autoValidate: g.autoValidate !== false,
@@ -674,7 +695,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
   // ---------- agents: one per conversation, rebuilt when its mode, folder or model changes ----------
   const agentFor = async (c: Conversation): Promise<Agent> => {
     const g = globalCfg();
-    const profileName = c.profile && g.profiles[c.profile] ? c.profile : g.activeProfile;
+    const profileName = c.profile && g.profiles[c.profile] ? c.profile : activeNow();
     if (!g.profiles[profileName]) throw new Error('Connect a model first: Settings → Connections.');
     const provider = providerFor(profileName, c.model);
     const folder = c.mode === 'project' ? c.folder : null;
@@ -854,7 +875,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
   const defaultModel = (profile?: string, model?: string) => {
     const g = globalCfg();
     // Auto chooses among your own devices only: with nothing but cloud connections, start on your default model
-    return { profile: profile ?? g.activeProfile, model: model ?? (g.autoRoute !== false && Object.values(g.profiles).some((p) => !p.cloud) ? AUTO : g.profiles[g.activeProfile]?.model) };
+    return { profile: profile ?? activeNow(), model: model ?? (g.autoRoute !== false && Object.values(g.profiles).some((p) => !p.cloud) ? AUTO : g.profiles[activeNow()]?.model) };
   };
   const newConversation = (b: any) => {
     const g = globalCfg();
@@ -923,7 +944,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     const g = globalCfg();
     const c = convId ? store.getConversation(convId) : undefined;
     let prov: Provider;
-    if (c && c.model && c.model !== AUTO) prov = providerFor(c.profile ?? g.activeProfile, c.model);
+    if (c && c.model && c.model !== AUTO) prov = providerFor(c.profile ?? activeNow(), c.model);
     else prov = quickModel();
     const res = await prov.chat(
       [
@@ -1105,7 +1126,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
   const tiiny = tiinyApi({
     dataDir: store.DATA_DIR,
     profiles: () => globalCfg().profiles,
-    activeProfile: () => globalCfg().activeProfile,
+    activeProfile: () => activeNow(),
     models: (n) => conn.get(n)?.models ?? [],
     inUse: () => [
       ...[...runs.values()].map((r) => ({ url: r.agent.provider.profile.url, model: r.agent.provider.model })),
@@ -1165,7 +1186,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     for (const [name, s] of conn) if (s.ok && g.profiles[name] && !g.profiles[name].cloud) for (const m of s.models) cands.push({ profile: name, profileType: g.profiles[name].type, model: m });
     const r = routeTask(cands, { kind: 'chat', label: 'a short answer', needsTools: false });
     if (r) return providerFor(r.profile, r.model);
-    if (g.profiles[g.activeProfile]?.model) return providerFor(g.activeProfile);
+    if (g.profiles[activeNow()]?.model) return providerFor(activeNow());
     throw new Error('Connect a model first.');
   };
   const bots = botsApi({
@@ -1274,7 +1295,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     };
     const saver = setInterval(checkpoint, CHECKPOINT_MS);
     let release = () => {};
-    const profName = routed?.profile ?? (c.profile && globalCfg().profiles[c.profile] ? c.profile : globalCfg().activeProfile);
+    const profName = routed?.profile ?? (c.profile && globalCfg().profiles[c.profile] ? c.profile : activeNow());
     const prof = globalCfg().profiles[profName];
     const limit = Math.max(1, Number((globalCfg() as any).parallelPerServer) || (prof?.type === 'tiiny' ? 1 : 2));
     log('info', `turn start · conv ${c.id} · ${c.mode} · ${provider.model}${routed ? ` (auto: ${routed.reason})` : ''}`);
@@ -1325,7 +1346,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
         if (kbId && needsSearch(kbId, kb)) {
           run.status = 'Searching the project files…';
           broadcast({ type: 'status', conv: c.id, node: asst.id, text: run.status });
-          const prof = routed?.profile ?? (c.profile && globalCfg().profiles[c.profile] ? c.profile : globalCfg().activeProfile);
+          const prof = routed?.profile ?? (c.profile && globalCfg().profiles[c.profile] ? c.profile : activeNow());
           vec = await queryVector(prof, kbId, userNode.content);
         }
         agents.get(c.id)?.setUserText(userNode.content, vec);
@@ -1357,7 +1378,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
         asst.error = msg;
         run.blocks.push({ t: 'error', text: msg, load });
         broadcast({ type: 'ev', conv: c.id, node: asst.id, e: { type: 'error', text: msg, load } });
-        if (/reach|refused|unreachable|timed out|unknown host|HTTP 5|API key/i.test(msg)) checkSoon(c.profile ?? globalCfg().activeProfile);
+        if (/reach|refused|unreachable|timed out|unknown host|HTTP 5|API key/i.test(msg)) checkSoon(c.profile ?? activeNow());
       } finally {
         // always end the turn, even if saving fails: a stuck `active` would block every later message
         clearInterval(saver);
@@ -1512,7 +1533,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
 
   const contextPct = (c: Conversation) => {
     try {
-      const prov = agents.get(c.id)?.agent.provider ?? providerFor(c.profile ?? globalCfg().activeProfile, c.model);
+      const prov = agents.get(c.id)?.agent.provider ?? providerFor(c.profile ?? activeNow(), c.model);
       const hist = store.historyOf(c, c.current);
       const chars = hist.reduce((s, m: any) => s + (typeof m.content === 'string' ? m.content.length : JSON.stringify(m.content).length) + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0), 0);
       return Math.min(100, Math.round(((chars / 3.5 + 2500) / prov.contextWindow) * 100));
@@ -2022,7 +2043,10 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
             }
             if (!g.profiles[g.activeProfile]) g.activeProfile = Object.keys(g.profiles)[0] ?? '';
           }
-          if (typeof b.activeProfile === 'string' && g.profiles[b.activeProfile]) g.activeProfile = b.activeProfile;
+          if (typeof b.activeProfile === 'string' && g.profiles[b.activeProfile]) {
+            g.activeProfile = b.activeProfile;
+            start.chosen();
+          }
           for (const k of ['systemPrompt', 'appendSystemPrompt', 'searxngUrl', 'aboutMe'] as const)
             if (typeof b[k] === 'string') {
               if (b[k].trim()) (g as any)[k] = b[k];
@@ -2109,7 +2133,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
         }
         case 'POST /api/refresh': {
           const b = await readBody(req);
-          await checkConnection(String(b.profile ?? globalCfg().activeProfile));
+          await checkConnection(String(b.profile ?? activeNow()));
           return json(res, 200, { ok: true });
         }
         case 'GET /api/cloud-services':
@@ -2125,8 +2149,8 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
             }
           };
           // the Tiiny Pocket comes first: new installs look for it before anything else
-          const found = await Promise.all([probe('tiiny', 'http://openai.api.tiiny'), probe('ollama', ollamaDefault())]);
-          return json(res, 200, { found: found.filter((f) => f.ok), tiiny: found[0].ok });
+          const [t, o] = await Promise.all([lookForTiiny(), probe('ollama', ollamaDefault())]);
+          return json(res, 200, { found: [{ type: 'tiiny', url: tiinyAddress(), ...t }, o].filter((f) => f.ok), tiiny: t.ok });
         }
         case 'POST /api/pick-folder': {
           const b = await readBody(req);
@@ -2868,8 +2892,8 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);
 
-  // check every saved connection in the background
-  for (const n of Object.keys(globalCfg().profiles)) checkSoon(n);
+  // check every saved connection in the background, and use the Tiiny Pocket first
+  start.run().catch((e) => log('warn', `looking for the Tiiny Pocket failed: ${e?.message ?? e}`));
   // bots answer on Telegram and run on schedule once the connections have had time to be checked
   setTimeout(() => bots.start(), Number(process.env.CRUZ_BOTS_START_MS) || 6_000).unref();
   // in the app: look for a new version at every start (once a window is there to show it), then every 6 hours
@@ -2879,7 +2903,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
   }
   if (opts.project) {
     const proj = path.resolve(expandHome(opts.project));
-    if (fs.existsSync(proj)) store.createConversation({ mode: 'project', folder: proj, title: path.basename(proj), profile: globalCfg().activeProfile });
+    if (fs.existsSync(proj)) store.createConversation({ mode: 'project', folder: proj, title: path.basename(proj), profile: activeNow() });
   }
   if (opts.openBrowser) openWith('url', url);
   return {
@@ -2888,6 +2912,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     close: () => {
       stopPreviews();
       tiiny.close();
+      start.stop();
       server.close();
       devices.close();
     },

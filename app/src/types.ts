@@ -109,7 +109,9 @@ export type ServerState = {
   secretStore?: string;
   logFile?: string;
   home: string;
+  /** the connection in use: at launch the Tiiny Pocket first, then the saved default */
   activeProfile: string;
+  tiinyStart?: { status: 'idle' | 'looking' | 'using' | 'fallback' | 'found' | 'missing'; name?: string; using?: string; error?: string; needsKey?: boolean; late?: boolean; at: number };
   autoRoute?: boolean;
   autoValidate?: boolean;
   profiles: ProfileSummary[];

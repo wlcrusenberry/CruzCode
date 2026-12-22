@@ -21,6 +21,9 @@ rules and the release process here rather than only in one machine's memory.
 - **No time limits on model replies** unless the owner sets one (a connection's Wait limit). Errors and refusals are
   shown in full: what happened, the server's own message, and what to try.
 - **New installs look for the Tiiny Pocket first.** If it isn't found, say so and offer the other sources.
+- **Every launch tries the Tiiny first** (`engine/tiinyfirst.ts`), then the saved default, then the others; never a
+  cloud service that isn't the default. Read the connection in use with `activeNow()` in `server.ts`; the saved
+  `activeProfile` changes only when the user picks one.
 - **Every installer gets a new version number and never overwrites an earlier one** (`scripts/release.mjs` enforces
   this; a rebuild of the same version becomes `-build2`, `-build3`).
 - **Anything deleted goes to Recently Deleted for 7 days** before it's removed for good (`engine/trash.ts`). New
