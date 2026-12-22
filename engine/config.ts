@@ -6,7 +6,7 @@ import path from 'node:path';
 import { writeAtomic } from './paths.ts';
 import { projectRules, settingsTrusted } from './trust.ts';
 
-export const VERSION = '0.0.8';
+export const VERSION = '0.1.0';
 /** CruzCode's releases: a public repository that holds only installers and signed update files (the code is private). */
 export const RELEASES_REPO = 'wlcrusenberry/CruzCode-releases';
 /** The wording of the Auto-approve notice. Raise it whenever the notice changes: anyone who agreed to an older
