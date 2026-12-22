@@ -207,6 +207,7 @@ export async function appAction(c: Conversation & { build: BuildKind; folder: st
       return state();
     case 'icon':
       S.saveIcon(root, Buffer.from(String(b.png ?? ''), 'base64'));
+      rememberReport(root, await S.checkApplication(root, kind, true));
       return state();
     case 'data':
       return { who: B.WHO, ...(B.usesData(root) ? { problems: B.readPlan(root).problems, collections: B.readPlan(root).problems.length ? [] : await B.dataSummary(root) } : { problems: [], collections: [] }) };

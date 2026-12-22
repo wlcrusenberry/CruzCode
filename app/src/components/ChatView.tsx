@@ -176,7 +176,7 @@ function ChatHeader() {
             {conv.title}
           </button>
         )}
-        {proj && conv.folder && (
+        {proj && conv.folder && !isBuild(conv) && (
           <button onClick={() => reveal(conv.folder!)} className="flex min-w-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] text-muted hover:bg-hover hover:text-fg [html[data-device=phone]_&]:hidden [html[data-device=tablet]_&]:hidden" title={conv.folder}>
             <FolderOpen size={13} /> <span className="max-w-[180px] truncate">{conv.folder.replace(server?.home ?? '', '~')}</span>
           </button>
@@ -266,7 +266,7 @@ function BuildHeader() {
   return (
     <>
       <span className="flex shrink-0 items-center gap-1.5 text-[12px] text-fg-2 [html[data-device=phone]_&]:hidden" title={m.hint}>
-        <m.icon size={13} /> {m.label}
+        <m.icon size={13} /> <span className="hidden 2xl:inline">{m.label}</span>
       </span>
       <Button size="sm" onClick={checkApplication} disabled={checking || !!live} title="Compare the app with the rules and look for problems">
         {checking ? <Spinner size={12} /> : <ShieldCheck size={13} />} <span className="[html[data-device=phone]_&]:hidden">Check Application</span>

@@ -157,13 +157,13 @@ export function tail(s: string, lines: number): string {
 }
 
 /** The message that sends failures back to the model. */
-export function failureReport(results: CheckResult[], attempt: number, max: number): string {
+export function failureReport(results: CheckResult[], attempt: number, max: number, building = false): string {
   const failed = results.filter((r) => !r.ok);
   return (
     `CruzCode validated your work and found problems (check ${attempt} of ${max}):\n\n` +
     failed.map((r) => `## ✗ ${r.label}\n\`\`\`\n${r.output || '(no output)'}\n\`\`\``).join('\n\n') +
     (results.some((r) => r.ok) ? `\n\nPassed: ${results.filter((r) => r.ok).map((r) => r.label).join(', ')}.` : '') +
-    `\n\nFix the cause of every error above (don't silence or skip checks), then run the failing check yourself to confirm it passes.`
+    `\n\nFix the cause of every error above (don't silence or skip checks)${building ? '. CruzCode checks again when you finish: don\'t run anything yourself.' : ', then run the failing check yourself to confirm it passes.'}`
   );
 }
 

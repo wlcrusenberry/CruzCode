@@ -39,6 +39,7 @@ rules and the release process here rather than only in one machine's memory.
 | `app/` | React 18 + TypeScript + Tailwind v4 interface (zustand store, `api()` helper) |
 | `engine/` | Node engine, TypeScript compiled to a single executable (SEA): agent, tools, server, store |
 | `engine/skills/` | Built-in skills (Claude's SKILL.md format) |
+| `engine/templates/` | Starter apps for Web App and Mobile App mode (pinned lock files), and the data helpers they get |
 | `test/` | Engine tests (`node --test`) · `app/test/` interface tests (vitest + jsdom) |
 | `scripts/` | `release.mjs` (full release), `publish.mjs` (GitHub releases + updates), `build-engine.mjs`, `check-no-anthropic.mjs`, `icons.mjs` |
 | `docs/` | `ARCHITECTURE.md`, `IMPROVEMENTS.md` (review backlog), `RECREATE-PROMPT.md` |
@@ -60,6 +61,14 @@ rules and the release process here rather than only in one machine's memory.
 - **Docker** (`CRUZ_IN_DOCKER=1`): `cruz --serve`, listening on `CRUZ_LISTEN_HOST`. Anything that needs a system
   window (folder dialogs, opening links or files) has a Docker path: `/api/pick-folder` returns `browse` and the
   window shows `FolderPicker`, limited to `CRUZ_PROJECTS_DIR`. Keep new features working there too.
+- **Web App / Mobile App mode** (`conv.build`): `appbuild.ts` runs the project's dev server behind a proxy on
+  127.0.0.1 that adds the reporter script; the window shows it in an iframe, and the Tauri shell only allows preview
+  addresses the engine registers. `appchecks.ts` runs after every reply; `backend.ts` writes the PocketBase rules
+  (the model never does) and runs the stranger test; `storecheck.ts` holds the store rules with `RULES_DATE`: recheck
+  them against Apple's and Google's pages, and the guides in `app/src/lib/guides-data.ts`, before a release.
+- `hosting.ts` and `stores.ts` have only been run against mock servers. Publishing and submitting need
+  `confirmed: true` from the user's own click. Never write "approved" about a store.
+- Try the modes without a real model: `node test/build-dev.ts`, then `http://127.0.0.1:47322/?token=devtoken`.
 - Project checkpoints (`engine/checkpoints.ts`) are stored by content hash in the data folder, never in the
   project or its Git. Going back always saves the current state first, so it can be undone.
 

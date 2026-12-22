@@ -33,8 +33,8 @@ export const TOUR_STEPS: Step[] = [
     target: () => document.querySelector('[data-tour="composer"]') ?? document.querySelector('textarea'),
   },
   {
-    title: 'Chat or Code',
-    body: 'Chat answers questions and makes artifacts: pages, apps and diagrams you can preview. Code works inside a folder on your computer: it reads, writes and runs code, and checks its work.',
+    title: 'Four ways to work',
+    body: 'Chat answers questions and makes documents and small previews. Code works inside a folder on your computer. Web App and Mobile App build an app with you, with a live preview. Not sure? Click “Discuss your idea” under the message box.',
     target: () => document.querySelector('[data-tour="mode"]') ?? byTitle('Code')(),
   },
   {

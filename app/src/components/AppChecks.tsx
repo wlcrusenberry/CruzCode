@@ -157,7 +157,8 @@ function Group({ title, list }: { title: string; list: Finding[] }) {
 /** The name, permanent ID, version and links the stores need. */
 export function AppDetailsModal() {
   const d = useApp((s) => s.info?.details);
-  const [v, setV] = useState({ name: d?.name ?? '', id: d?.id ?? '', version: d?.version ?? '1.0.0', privacyPolicyUrl: d?.privacyPolicyUrl ?? '', accountDeletionUrl: d?.accountDeletionUrl ?? '', supportUrl: d?.supportUrl ?? '', usesEncryption: !!d?.usesEncryption });
+  const title = useStore((s) => s.conv?.title ?? '');
+  const [v, setV] = useState({ name: d?.name && d.name !== 'My app' ? d.name : title.length <= 30 ? title : '', id: d?.id ?? '', version: d?.version ?? '1.0.0', privacyPolicyUrl: d?.privacyPolicyUrl ?? '', accountDeletionUrl: d?.accountDeletionUrl ?? '', supportUrl: d?.supportUrl ?? '', usesEncryption: !!d?.usesEncryption });
   const [err, setErr] = useState('');
   const close = () => useStore.getState().setModal(null);
   const here = { kind: 'appDetails' as const };

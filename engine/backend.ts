@@ -158,7 +158,14 @@ async function startDb(dir: string, password: string): Promise<Db> {
   return { port, child, admin: { email: ADMIN, password }, token: a.body.token, applied: '' };
 }
 
-async function applyPlan(db: Db, list: Collection[]) {
+/** One at a time: the preview starting and a check can both ask at once, and the database refuses to make a table twice. */
+const applying = new WeakMap<Db, Promise<unknown>>();
+function applyPlan(db: Db, list: Collection[]): Promise<void> {
+  const next = (applying.get(db) ?? Promise.resolve()).catch(() => {}).then(() => applyNow(db, list));
+  applying.set(db, next);
+  return next;
+}
+async function applyNow(db: Db, list: Collection[]) {
   const key = JSON.stringify(list);
   if (db.applied === key) return;
   const r = await call(db.port, 'PUT', '/api/collections/import', { collections: toPocketBase(list), deleteMissing: false }, db.token);

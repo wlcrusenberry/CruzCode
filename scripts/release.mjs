@@ -238,7 +238,7 @@ if (MAC) {
   const bundleDir = path.join(ROOT, 'src-tauri', 'target', 'release', 'bundle');
   const app = path.join(bundleDir, 'macos', 'CruzCode.app');
   console.log('\n▸ Verifying CruzCode.app and the DMG');
-  for (const p of ['Contents/MacOS/CruzCode', 'Contents/MacOS/cruz-engine', 'Contents/Resources/ui/index.html', 'Contents/Resources/skills'])
+  for (const p of ['Contents/MacOS/CruzCode', 'Contents/MacOS/cruz-engine', 'Contents/Resources/ui/index.html', 'Contents/Resources/skills', 'Contents/Resources/templates/web/package-lock.json', 'Contents/Resources/templates/mobile/package-lock.json', 'Contents/Resources/templates/data/data.js'])
     if (!fs.existsSync(path.join(app, p))) fail(`CruzCode.app is missing ${p}`);
   const plist = fs.readFileSync(path.join(app, 'Contents', 'Info.plist'), 'utf8');
   if (!plist.includes(`<string>${VERSION}</string>`)) fail(`CruzCode.app's Info.plist does not say ${VERSION}`);
@@ -305,11 +305,11 @@ if (WIN) {
   const buf = fs.readFileSync(path.join(nsisDir, setup));
   if (buf.toString('latin1', 0, 2) !== 'MZ' || !buf.includes(Buffer.from('NullsoftInst'))) fail('The installer is not an NSIS Windows program');
   const script = fs.readFileSync(path.join(rel, 'nsis', 'x64', 'installer.nsi'), 'utf8');
-  for (const want of ['/oname=cruz-engine.exe', '/oname=ui\\index.html', '/oname=skills\\', `!define VERSION "${VERSION}"`])
+  for (const want of ['/oname=cruz-engine.exe', '/oname=ui\\index.html', '/oname=skills\\', '/oname=templates\\web\\package-lock.json', '/oname=templates\\mobile\\package-lock.json', '/oname=templates\\data\\data.js', `!define VERSION "${VERSION}"`])
     if (!script.includes(want)) fail(`The installer does not include ${want}`);
   const app = fs.readFileSync(path.join(rel, 'CruzCode.exe'));
   if (app.readUInt16LE(app.readUInt32LE(0x3c) + 4) !== 0x8664) fail('CruzCode.exe is not an x64 Windows program');
-  console.log('  ✓ NSIS installer with CruzCode.exe, the engine, the interface and skills');
+  console.log('  ✓ NSIS installer with CruzCode.exe, the engine, the interface, skills and starter apps');
   fs.mkdirSync(DIST, { recursive: true });
   const out = freeName(exeName(VERSION));
   fs.copyFileSync(path.join(nsisDir, setup), out, fs.constants.COPYFILE_EXCL);

@@ -101,3 +101,13 @@ test('the project database runs, keeps data through a change of plan, and the pu
   assert.equal((db.prepare('select viewRule from _collections where name = ?').get('users') as any).viewRule, 'id = @request.auth.id');
   db.close();
 });
+
+test('the preview and a check asking for the data at the same moment both succeed', async (t) => {
+  if (!online) return t.skip('no internet');
+  const r2 = fs.mkdtempSync(path.join(os.tmpdir(), 'cruz-be-two-'));
+  scaffoldApp(r2, 'web', 'Two');
+  fs.mkdirSync(path.join(r2, 'data'), { recursive: true });
+  fs.writeFileSync(path.join(r2, 'data', 'collections.json'), JSON.stringify({ collections: [ALL[0]] }));
+  const all = await Promise.all([B.openData(r2), B.openData(r2), B.openData(r2)]);
+  assert.equal(new Set(all.map((x) => x.port)).size, 1);
+});

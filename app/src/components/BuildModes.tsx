@@ -36,6 +36,10 @@ export function IdeaLink() {
 
 const planText = (p: Plan) => `Build this. It's the plan we agreed on:\n\n${p.name}\n\n${p.body}\n\nBuild the first version now, complete and working.`;
 
+/** Models write the plan's headings and lists without blank lines between them, which Markdown runs together. */
+export const planMarkdown = (t: string) =>
+  t.replace(/^([A-Z][^:\n]{1,30}):[ \t]*(.*)$/gm, (_, h, rest) => `\n**${h}**${rest ? `: ${rest}` : ''}\n`).trim();
+
 export function PlanCard({ plan, streaming }: { plan: Plan; streaming: boolean }) {
   const m = MODE_INFO[plan.mode];
   return (
@@ -45,7 +49,7 @@ export function PlanCard({ plan, streaming }: { plan: Plan; streaming: boolean }
         <span className="font-semibold">{plan.name}</span>
         <span className="text-[12.5px] text-fg-2">Best as: {m.label}</span>
       </div>
-      <Markdown text={plan.body} streaming={streaming} />
+      <Markdown text={planMarkdown(plan.body)} streaming={streaming} />
       {!streaming && <StartButtons plan={plan} />}
     </div>
   );

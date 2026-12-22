@@ -896,7 +896,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           return final;
         }
         run.changed.clear();
-        const again = await agent.send(failureReport(results, attempt, MAX));
+        const again = await agent.send(failureReport(results, attempt, MAX, building));
         if (again) final = again;
       }
       return final;
@@ -1039,7 +1039,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       if (viaSkill) userNode.skill = viaSkill.name;
       c.nodes[userNode.id] = userNode;
       if (!b.auto && globalCfg().learnActivity !== false) noteActivity(text, c.mode === 'project' ? 'project' : 'chat', c.id);
-      if (!Object.values(c.nodes).some((n) => n.role === 'assistant')) c.title = titleFrom(text || atts[0]?.name || 'New chat');
+      if (!Object.values(c.nodes).some((n) => n.role === 'assistant') && !(c.build && c.title && c.title !== 'New chat')) c.title = titleFrom(text || atts[0]?.name || 'New chat');
     }
     if (b.auto) userNode.auto = true;
     const asst: Node = { id: store.newId('n'), parent: userNode.id, role: 'assistant', createdAt: Date.now(), content: '', blocks: [], model: provider.model, route: routed?.reason, routeKind: routed?.task.kind, routeProfile: routed?.profile, interrupted: true };

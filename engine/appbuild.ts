@@ -27,6 +27,7 @@ type App = {
   phase: AppPhase;
   message: string;
   proxy?: http.Server;
+  lanProxy?: http.Server;
   port: number;
   devPort: number;
   child?: ChildProcess;
@@ -188,7 +189,8 @@ export function lanAddress(): string | null {
 const page = (title: string, text: string) =>
   `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="1"><style>body{font:15px system-ui;display:grid;place-items:center;height:95vh;margin:0;color:#57534e;background:#fafaf9;text-align:center}b{color:#1c1917}</style><div><b>${title}</b><br>${text}</div>`;
 
-function startProxy(a: App): Promise<void> {
+/** The app behind one address: this computer's own (always), or its Wi-Fi address while a phone is connected. */
+function startProxy(a: App, host: string): Promise<http.Server> {
   const allowed = (host = '') => host === `127.0.0.1:${a.port}` || host === `localhost:${a.port}` || (!!a.lan && host === `${a.lan}:${a.port}`);
   const isData = (url = '') => url.startsWith('/api/') && a.dataPort > 0;
   const headersFor = (h: http.IncomingHttpHeaders, port: number) => {
@@ -242,14 +244,24 @@ function startProxy(a: App): Promise<void> {
     up.on('close', end);
     sock.on('close', end);
   });
-  return new Promise((resolve, reject) => {
-    srv.once('error', reject);
-    srv.listen(a.port, a.lan ? '0.0.0.0' : '127.0.0.1', () => {
-      srv.on('error', () => {});
-      a.proxy = srv;
-      resolve();
+  // closing also ends the live-update sockets, which Node no longer counts as the server's own
+  const socks = new Set<net.Socket>();
+  sockets.set(srv, socks);
+  srv.on('connection', (c) => (socks.add(c), c.on('close', () => socks.delete(c))));
+  const listen = (tries: number): Promise<http.Server> =>
+    new Promise<http.Server>((resolve, reject) => {
+      srv.once('error', reject);
+      srv.listen(a.port, host, () => {
+        srv.off('error', reject);
+        srv.on('error', () => {});
+        resolve(srv);
+      });
+    }).catch(async (e) => {
+      if (e?.code !== 'EADDRINUSE' || !tries) throw e;
+      await new Promise((r) => setTimeout(r, 200)); // the last one is still closing
+      return listen(tries - 1);
     });
-  });
+  return listen(10);
 }
 
 // a dev server whose CruzCode is gone (a crash, a forced quit) ends itself: its input closes. Not in its own helpers.
@@ -330,9 +342,10 @@ export function openApp(root: string, kind: BuildKind): Promise<void> {
       set(a, 'starting', 'Starting the preview…');
       if (!a.proxy) {
         a.port = await freePort('127.0.0.1', Number(readNotes(root).previewPort) || 0);
-        await startProxy(a);
+        a.proxy = await startProxy(a, '127.0.0.1');
         saveNotes(root, { previewPort: a.port });
       }
+      if (a.lan && !a.lanProxy) a.lanProxy = await startProxy(a, a.lan); // that address only, never every network
       await allowOrigin(a.port);
       if (!a.child) await startDev(a);
       a.problem = null;
@@ -352,14 +365,20 @@ function stopChild(a: App) {
   a.devPort = 0;
   if (c) killTree(c, 'SIGKILL');
 }
+const sockets = new WeakMap<http.Server, Set<net.Socket>>();
+function closeProxy(srv?: http.Server) {
+  srv?.close();
+  if (srv) sockets.get(srv)?.forEach((c) => c.destroy());
+}
 export function stopApp(root: string) {
   const a = apps.get(root);
   if (!a) return;
   a.stopped = true;
   stopChild(a);
-  a.proxy?.close();
-  a.proxy?.closeAllConnections();
+  closeProxy(a.proxy);
   a.proxy = undefined;
+  closeProxy(a.lanProxy);
+  a.lanProxy = undefined;
   a.lan = null;
   set(a, 'off');
 }
@@ -380,9 +399,12 @@ export async function phoneMode(root: string, on: boolean): Promise<void> {
   const lan = on ? lanAddress() : null;
   if (on && !lan) throw new Error('This computer isn’t on a Wi-Fi or office network, so a phone can’t reach it. Connect to the same Wi-Fi as the phone.');
   if (a.lan === lan && a.phase === 'ready') return;
-  stopApp(root);
+  stopChild(a);
+  closeProxy(a.lanProxy);
+  a.lanProxy = undefined;
   a.lan = lan;
   await openApp(root, 'mobile');
+  if (on && a.phase === 'error') throw new Error(a.message);
 }
 
 export function appState(root: string): AppState {

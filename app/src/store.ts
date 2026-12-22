@@ -55,6 +55,8 @@ type S = {
 };
 
 let toastSeq = 0;
+/** The last reply that ended in each conversation: a very quick one can end while its conversation is still loading. */
+const ended = new Map<string, Node>();
 
 export const useStore = create<S>((set, get) => ({
   connected: false,
@@ -99,6 +101,8 @@ export const useStore = create<S>((set, get) => ({
       const r = await api<{ conv: Conversation; contextPct: number }>(`/api/conversations/${id}`);
       if (get().convId !== id) return;
       localStorage.setItem('cruz.lastConv', id);
+      const late = ended.get(id);
+      if (late && r.conv.nodes[late.id]?.interrupted) r.conv.nodes[late.id] = late;
       const p = get().panel;
       set({ conv: r.conv, contextPct: r.contextPct, panel: { ...p, artifactKey: null, adhoc: null, file: null, open: isBuild(r.conv) ? get().device !== 'phone' : r.conv.mode === 'project' ? p.open : false, tab: isBuild(r.conv) ? 'app' : r.conv.mode === 'project' ? 'files' : 'artifact' } });
     } catch {
@@ -237,6 +241,7 @@ export function handleEvent(e: any) {
       if (e.update?.version) void import('./lib/updates').then((m) => m.offerUpdate(e.update));
       break;
     case 'turn_end': {
+      ended.set(e.conv, e.node as Node);
       const conv = st.conv;
       if (conv && conv.id === e.conv) {
         const nodes = { ...conv.nodes, [e.node.id]: e.node as Node };
