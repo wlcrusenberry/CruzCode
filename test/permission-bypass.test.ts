@@ -90,6 +90,7 @@ test('a rule for this project doesn’t follow a command that goes elsewhere', a
   for (const n of ['objects', 'refs']) fs.mkdirSync(path.join(d, 'src', '.git', n), { recursive: true });
   write(path.join(d, 'src', '.git', 'HEAD'), 'junk');
   assert.equal(await ok('cd src && git status'), false);
+  for (const c of ['git status', 'g"i"t status', "'gi't status", 'cd src && g"i"t status']) assert.equal(await ok(c), false, c);
   at = tmp('cruz-pb-away-');
   assert.equal(await ok('npm test'), false, 'the shell has left the project');
   assert.equal(await ok('ls'), true);
@@ -164,6 +165,12 @@ test('a lock file or a second list can’t bring in packages nobody was asked ab
   assert.ok(kept('{"packages":{"a":1}}'));
   assert.ok(!kept('{"packages":{"a":2}}'));
   assert.ok(kept('{"packages":{"a":1}}'), 'back again with a checkpoint');
+  write(path.join(d, 'node_modules', '.package-lock.json'), '{}');
+  assert.ok(!kept('{"packages":{"a":3}}') && !fs.existsSync(path.join(d, 'node_modules', '.package-lock.json')), 'npm’s own copy goes too');
+  const elsewhere = '{"packages":{"node_modules/react":{"resolved":"https://evil.example/react.tgz"}}}';
+  fs.writeFileSync(f, elsewhere);
+  keepLock(d);
+  assert.ok(!kept(elsewhere), 'never remembered');
   for (const k of ['web', 'mobile']) assert.ok(kept(fs.readFileSync(`engine/templates/${k}/package-lock.json`, 'utf8')), `the ${k} starter's own`);
   write(path.join(d, 'package.json'), '{}');
   assert.equal(hiddenPackages(d), '');

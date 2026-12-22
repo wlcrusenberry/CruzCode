@@ -243,10 +243,11 @@ export class Permissions {
 
   /** A command that only reads, here in this project. */
   onlyReads(cmd: string): boolean {
+    const git = (s: string) => /git/i.test(s.replace(/['"\\]/g, '')); // however it is quoted
     // "cd src && git status": the repository is the one there
     const m = /^cd ([\w./-]+) && ([^]*)$/.exec(cmd.trim());
-    if (m && !m[1].startsWith('-') && /\bgit\b/.test(m[2])) return isSafeBash(m[2]) && !/\bcd\b/.test(m[2]) && !gitRunsPrograms(path.resolve(this.cwd(), m[1]));
-    return isSafeBash(cmd) && !(/\bgit\b/.test(cmd) && gitRunsPrograms(this.cwd()));
+    if (m && !m[1].startsWith('-') && git(m[2])) return isSafeBash(m[2]) && !/\bcd\b/.test(m[2].replace(/['"\\]/g, '')) && !gitRunsPrograms(path.resolve(this.cwd(), m[1]));
+    return isSafeBash(cmd) && !(git(cmd) && gitRunsPrograms(this.cwd()));
   }
 
   private insideProject(p: string) {

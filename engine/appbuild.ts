@@ -181,6 +181,8 @@ export function keepLock(root: string) {
   const print = lockPrint(path.join(root, 'package-lock.json'));
   const mine = myLocks(root);
   if (!print || mine.at(-1) === print) return;
+  const from = [`${(process.env.npm_config_registry || 'https://registry.npmjs.org').replace(/\/+$/, '')}/`, 'https://registry.npmjs.org/'];
+  if (Object.values((readJson(path.join(root, 'package-lock.json'))?.packages ?? {}) as Record<string, any>).some((p) => p?.link || (p?.resolved && !from.some((u) => String(p.resolved).startsWith(u))))) return;
   fs.mkdirSync(dataDir(), { recursive: true });
   // a few, as going back to a checkpoint brings an older one back
   writeAtomic(locksFile(), JSON.stringify({ ...readJson(locksFile()), [root]: [...mine.filter((p) => p !== print), print].slice(-50) }), 0o600);
@@ -190,7 +192,9 @@ export function keepLock(root: string) {
 export function lockFromNpm(root: string) {
   const f = path.join(root, 'package-lock.json');
   const print = lockPrint(f);
-  if (!print || !['web', 'mobile'].some((k) => lockPrint(path.join(templatesDir(), k, 'package-lock.json')) === print) && !myLocks(root).includes(print)) fs.rmSync(f, { force: true });
+  if (print && (['web', 'mobile'].some((k) => lockPrint(path.join(templatesDir(), k, 'package-lock.json')) === print) || myLocks(root).includes(print))) return;
+  // npm's own copy too, or it would start from that one
+  for (const x of [f, path.join(root, 'node_modules', '.package-lock.json')]) fs.rmSync(x, { force: true });
 }
 /** Ways to bring in packages that nobody would be asked about. */
 export function hiddenPackages(root: string): string {
