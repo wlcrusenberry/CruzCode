@@ -7,7 +7,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { dataDir } from './paths.ts';
 import { readZip } from './docread.ts';
-import { IS_WIN, killTree, which } from './platform.ts';
+import { IS_WIN, killTree, which, winTar } from './platform.ts';
 
 export type Download = { url: string; sha256: string };
 /** inside: what the archive holds. Nothing said: the program itself; 'folder': one folder with everything in it;
@@ -79,9 +79,7 @@ export const downloadFor = (tool: Tool) => tool.files[`${process.platform}-${pro
 /** Unpack an archive into a folder. Zip entries can't land outside it; tar refuses that itself. */
 async function unpack(archive: string, name: string, dest: string) {
   if (!name.endsWith('.zip')) {
-    // Windows' own tar: Git's takes the C: in a path for the name of another computer
-    const own = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
-    const r = await runTool(IS_WIN && fs.existsSync(own) ? own : 'tar', ['-xzf', archive, '-C', dest], { cwd: dest, env: process.env as Record<string, string> });
+    const r = await runTool(IS_WIN ? winTar() : 'tar', ['-xzf', archive, '-C', dest], { cwd: dest, env: process.env as Record<string, string> });
     if (!r.ok) throw new Error(`Couldn't unpack ${name}: ${r.output}`);
     return;
   }

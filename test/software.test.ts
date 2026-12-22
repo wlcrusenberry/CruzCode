@@ -27,7 +27,7 @@ function archive(name: string, script: string): Buffer {
   const d = tmp('cruz-sw-pack-');
   fs.mkdirSync(path.join(d, `${name}-1`, 'bin'), { recursive: true });
   fs.writeFileSync(path.join(d, `${name}-1`, 'bin', name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
-  const r = spawnSync('tar', ['-czf', path.join(d, 'a.tar.gz'), '-C', d, `${name}-1`]);
+  const r = spawnSync('tar', ['-czf', 'a.tar.gz', `${name}-1`], { cwd: d });
   assert.equal(r.status, 0);
   return fs.readFileSync(path.join(d, 'a.tar.gz'));
 }

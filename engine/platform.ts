@@ -90,12 +90,18 @@ export function openWith(kind: 'url' | 'open' | 'reveal' | 'terminal' | 'vscode'
   child.unref();
 }
 
+/** Windows' own tar: Git's, often first on PATH, takes the C: in a path for the name of another computer and can't zip. */
+export const winTar = () => {
+  const own = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
+  return fs.existsSync(own) ? own : 'tar';
+};
+
 /** Zip a folder (keeping the folder itself at the top). */
 export function zipFolder(dir: string, dest: string): { ok: boolean; error?: string } {
   const r = IS_MAC
     ? spawnSync('/usr/bin/ditto', ['-c', '-k', '--keepParent', dir, dest], { encoding: 'utf8' })
     : IS_WIN
-      ? spawnSync('tar', ['-a', '-c', '-f', dest, '-C', path.dirname(dir), path.basename(dir)], { encoding: 'utf8', windowsHide: true })
+      ? spawnSync(winTar(), ['-a', '-c', '-f', dest, '-C', path.dirname(dir), path.basename(dir)], { encoding: 'utf8', windowsHide: true })
       : // Linux: GNU tar can't write .zip; zip if installed, else Python's zipfile (one of them is on nearly every desktop)
         which('zip')
         ? spawnSync('zip', ['-r', '-q', '-y', path.resolve(dest), path.basename(dir)], { encoding: 'utf8', cwd: path.dirname(dir) })

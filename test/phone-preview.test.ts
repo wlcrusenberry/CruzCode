@@ -11,13 +11,17 @@ process.env.CRUZ_TOOLS ??= path.join(os.tmpdir(), 'cruz-test-tools');
 const A = await import('../engine/appbuild.ts');
 after(() => A.stopAllApps());
 
-test('a phone gets the app over Wi-Fi while sharing is on, and nothing after', { timeout: 170_000 }, async (t) => {
+test('a phone gets the app over Wi-Fi while sharing is on, and nothing after', { timeout: process.platform === 'win32' ? 500_000 : 170_000 }, async (t) => {
+  const t0 = Date.now();
+  const step = (s: string) => t.diagnostic(`${Math.round((Date.now() - t0) / 1000)} s: ${s}`);
   const ip = await A.lanAddress();
   if (!ip) return t.skip('no network');
   if (!(await fetch('https://registry.npmjs.org/expo/latest').then((r) => r.ok, () => false))) return t.skip('no internet');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cruz-ph-app-'));
   A.scaffoldApp(root, 'mobile', 'Tea');
-  await A.openApp(root, 'mobile');
+  const watch = setInterval(() => step(`${A.appState(root).phase} ${A.appState(root).message ?? ''}`), 20_000);
+  await A.openApp(root, 'mobile').finally(() => clearInterval(watch));
+  step('open');
   const before = A.appState(root);
   assert.equal(before.phase, 'ready', before.message);
   // a live-update socket stays open, as with the preview on screen
@@ -27,6 +31,7 @@ test('a phone gets the app over Wi-Fi while sharing is on, and nothing after', {
   await assert.rejects(get(ip), 'closed before sharing');
 
   await A.phoneMode(root, true);
+  step('sharing');
   const on = A.appState(root);
   assert.equal(on.phone?.url, `exp://${ip}:${before.port}`);
   assert.equal(on.port, before.port);
@@ -34,12 +39,14 @@ test('a phone gets the app over Wi-Fi while sharing is on, and nothing after', {
   assert.ok(m.launchAsset.url.startsWith(`http://${ip}:${before.port}/`), m.launchAsset.url);
   const js = await (await fetch(m.launchAsset.url, { signal: AbortSignal.timeout(90_000) })).text();
   assert.ok(js.length > 100_000);
+  step('the phone has the app');
   assert.equal((await get('127.0.0.1')).status, 200, 'the window still has its preview');
   for (const p of ['/.cruzapp/app.bundle?platform=web&dev=true', '/%2ecruzapp/app.bundle?platform=web', '/%252ecruzapp/app.bundle', '/assets/?unstable_path=./.cruzapp/app.json'])
     assert.equal((await fetch(`http://${ip}:${before.port}${p}`)).status, 403, p);
   assert.equal((await fetch(`http://${ip}:${before.port}/open-stack-frame`, { method: 'POST', body: '{}' })).status, 403);
 
   await A.phoneMode(root, false);
+  step('sharing off');
   assert.equal(A.appState(root).phone, null);
   await assert.rejects(get(ip), 'closed again');
   assert.equal((await get('127.0.0.1')).status, 200);

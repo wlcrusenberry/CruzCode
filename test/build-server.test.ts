@@ -91,6 +91,7 @@ const logs = Object.values(conv.nodes).flatMap((n: any) => (n.blocks ?? []).filt
     assert.match((await call(`/api/app/${conv.id}/publish`, { host: 'cloudflare', name: 'tea', confirmed: true })).error, /connect|key/i);
     // the zip leaves packages out
     const z = await call(`/api/app/${conv.id}/export`, {});
+    assert.ok(z.path, JSON.stringify(z));
     assert.ok(fs.statSync(z.path).size < 2_000_000);
     // a plain chat has no app
     const plain = (await call('/api/conversations', { mode: 'chat' })).conv;

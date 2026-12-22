@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 
@@ -88,7 +89,7 @@ test('a folder that can’t be moved whole is still all in Recently Deleted', as
 });
 
 test('an hourly schedule waits its hour when the clocks go back', () => {
-  const code = `const { nextRun } = await import(${JSON.stringify(path.resolve('engine/bots.ts'))}); let t = Date.parse('2026-11-01T04:30:00Z'); const out = []; for (let i = 0; i < 4; i++) out.push(new Date((t = nextRun({ every: 'hour', time: '00:00' }, t))).toISOString().slice(11, 16)); console.log(out.join(' '))`;
+  const code = `const { nextRun } = await import(${JSON.stringify(pathToFileURL('engine/bots.ts').href)}); let t = Date.parse('2026-11-01T04:30:00Z'); const out = []; for (let i = 0; i < 4; i++) out.push(new Date((t = nextRun({ every: 'hour', time: '00:00' }, t))).toISOString().slice(11, 16)); console.log(out.join(' '))`;
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', env: { ...process.env, TZ: 'America/New_York' } });
   assert.equal(r.stdout.trim(), '05:00 06:00 07:00 08:00', r.stderr);
 });
