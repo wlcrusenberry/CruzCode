@@ -70,8 +70,9 @@ export function listBackups(): Backup[] {
   return out.sort((a, b) => b.at - a.at);
 }
 
-function prune(keep: number) {
+function prune(keep: number, spare?: string) {
   const good = new Set(listBackups().slice(0, keep).map((b) => b.id));
+  if (spare) good.add(spare);
   let names: string[] = [];
   try {
     names = fs.readdirSync(backupsDir());
@@ -80,7 +81,7 @@ function prune(keep: number) {
 }
 
 /** Copy your data now. The copy only counts once backup.json is written, so a half-made copy is never offered. */
-export function makeBackup(reason: Backup['reason'], version: string, keep = KEEP): Backup {
+export function makeBackup(reason: Backup['reason'], version: string, keep = KEEP, spare?: string): Backup {
   const at = Date.now();
   const id = `${new Date(at).toISOString().replace(/[:.]/g, '-')}-${reason}`;
   const dir = path.join(backupsDir(), id);
@@ -93,7 +94,7 @@ export function makeBackup(reason: Backup['reason'], version: string, keep = KEE
   }
   const b: Backup = { id, at, version, reason, bytes, files };
   fs.writeFileSync(path.join(dir, 'backup.json'), JSON.stringify(b, null, 2));
-  prune(keep);
+  prune(keep, spare);
   return b;
 }
 
@@ -102,8 +103,9 @@ export function makeBackup(reason: Backup['reason'], version: string, keep = KEE
 export function restoreBackup(id: string, version: string): { before: Backup; restored: Backup } {
   const b = listBackups().find((x) => x.id === id);
   if (!b) throw new Error('That backup no longer exists.');
-  const before = makeBackup('before-restore', version, KEEP + 1);
+  const before = makeBackup('before-restore', version, KEEP + 1, id); // never clearing away the one being put back
   const src = path.join(backupsDir(), id);
+  if (!roots().some((r) => fs.existsSync(path.join(src, r.name)))) throw new Error('That backup’s files are missing, so nothing was changed.');
   for (const r of roots()) {
     const from = path.join(src, r.name);
     if (!fs.existsSync(from)) continue;

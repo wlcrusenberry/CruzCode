@@ -74,15 +74,24 @@ export function vaultSet(name: string, secret: string): boolean {
   }
 }
 
-/** Read a secret, or undefined if there is none. */
+// secrets the system's key store wouldn't hand over just now (locked, or too slow to answer), and when that was
+const unread = new Map<string, number>();
+const RETRY_MS = 30_000;
+/** The key store couldn't be read for this one, so nobody knows whether it holds a secret: don't treat it as empty. */
+export const vaultUnread = (name: string) => unread.has(name);
+
+/** Read a secret, or undefined if there is none (or it can't be read now: see vaultUnread). */
 export function vaultGet(name: string): string | undefined {
   if (cache.has(name)) return cache.get(name) ?? undefined;
+  if (Date.now() - (unread.get(name) ?? -RETRY_MS) < RETRY_MS) return undefined;
   let v: string | null = null;
+  let failed = false;
   try {
     const kind = vaultKind();
     if (kind === 'keychain') {
       const r = spawnSync('/usr/bin/security', ['find-generic-password', '-s', SERVICE(), '-a', name, '-w'], { encoding: 'utf8', timeout: 20000 });
       if (r.status === 0) v = r.stdout.replace(/\n$/, '');
+      else if (r.status !== 44) failed = true; // 44: there is no such entry
       else if (!process.env.CRUZ_VAULT_SERVICE) {
         // saved before the app was renamed (Keychain service "Cruz-Vibe"): copy it to the new name, keep the old one
         const old = spawnSync('/usr/bin/security', ['find-generic-password', '-s', 'Cruz' + '-Vibe', '-a', name, '-w'], { encoding: 'utf8', timeout: 20000 });
@@ -94,20 +103,30 @@ export function vaultGet(name: string): string | undefined {
     } else if (kind === 'secret') {
       const r = spawnSync('secret-tool', ['lookup', ...secretAttrs(name)], { encoding: 'utf8', timeout: 20000 });
       if (r.status === 0 && r.stdout) v = r.stdout;
+      else failed = r.status === null || !!r.stderr?.trim(); // nothing saved: status 1 and not a word
     } else if (kind === 'dpapi' && fs.existsSync(dpapiFile(name))) {
       const r = ps(
         '$s = [Console]::In.ReadToEnd().Trim() | ConvertTo-SecureString; [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s))',
         fs.readFileSync(dpapiFile(name), 'utf8'),
       );
       if (r.status === 0) v = (r.stdout ?? '').replace(/\r?\n$/, '');
+      else failed = true;
     }
-  } catch {}
+  } catch {
+    failed = true;
+  }
+  if (failed) {
+    unread.set(name, Date.now());
+    return undefined;
+  }
+  unread.delete(name);
   cache.set(name, v);
   return v ?? undefined;
 }
 
 export function vaultDelete(name: string) {
   cache.delete(name);
+  unread.delete(name);
   try {
     const kind = vaultKind();
     if (kind === 'keychain') spawnSync('/usr/bin/security', ['delete-generic-password', '-s', SERVICE(), '-a', name], { encoding: 'utf8', timeout: 20000 });
@@ -117,4 +136,4 @@ export function vaultDelete(name: string) {
 }
 
 /** For tests: forget what was read. */
-export const vaultClearCache = () => cache.clear();
+export const vaultClearCache = () => (cache.clear(), unread.clear());

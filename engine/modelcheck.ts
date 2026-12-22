@@ -76,4 +76,3 @@ export async function checkModel(p: Chatter, signal?: AbortSignal): Promise<Chec
   return done();
 }
 
-export const VERDICT_LABEL: Record<Verdict, string> = { code: 'Good for Code mode', limited: 'Limited in Code mode', chat: 'Best for chat' };

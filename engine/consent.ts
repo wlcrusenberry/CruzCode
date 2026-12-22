@@ -3,7 +3,7 @@
 // project, where the model could write it.
 import fs from 'node:fs';
 import path from 'node:path';
-import { dataDir, templatesDir } from './paths.ts';
+import { dataDir, templatesDir, writeAtomic } from './paths.ts';
 import { hasTool, setToolGate } from './toolchain.ts';
 import type { ToolName } from './toolchain.ts';
 import { askInstall, helperById, infoOf } from './software.ts';
@@ -22,7 +22,7 @@ const readJson = (f: string): any => {
 const agreed = (): Agreed => readJson(file()) ?? {};
 function save(patch: Agreed) {
   fs.mkdirSync(dataDir(), { recursive: true });
-  fs.writeFileSync(file(), JSON.stringify({ ...agreed(), ...patch }, null, 2), { mode: 0o600 });
+  writeAtomic(file(), JSON.stringify({ ...agreed(), ...patch }, null, 2), 0o600);
 }
 /** The user said yes to Node.js and the starter's packages. */
 export const agreeToStarter = () => save({ starter: new Date().toISOString() });

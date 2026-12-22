@@ -55,9 +55,19 @@ function move(from: string, to: string) {
   try {
     fs.renameSync(from, to);
   } catch (e: any) {
-    if (e.code !== 'EXDEV' && e.code !== 'EPERM') throw e;
-    fs.cpSync(from, to, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
-    fs.rmSync(from, { recursive: true, force: true });
+    if (!['EXDEV', 'EPERM', 'EBUSY', 'EACCES'].includes(e.code)) throw e;
+    try {
+      fs.cpSync(from, to, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
+    } catch (err) {
+      fs.rmSync(to, { recursive: true, force: true }); // half a copy is no copy, and the original is untouched
+      throw err;
+    }
+    try {
+      fs.rmSync(from, { recursive: true, force: true, maxRetries: 4, retryDelay: 150 });
+    } catch (err: any) {
+      // everything is safe in the new place; another program still has something open in the old one
+      console.error(`warning: ${from} was moved, but some of it couldn't be removed there: ${err.message}`);
+    }
   }
 }
 
@@ -119,10 +129,16 @@ export function putInTrash(kind: TrashKind, label: string, o: { move?: (string |
     const key = `${item.files.length}-${path.basename(orig)}`.slice(0, 120);
     const to = path.join(payload, key);
     item.size += sizeOf(p);
-    if (how === 'move') move(p, to);
-    else fs.cpSync(p, to, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
     item.files.push({ orig, key, dir: st.isDirectory() });
-    writeItem(item);
+    writeItem(item); // before anything moves, so a crash or an error can't leave files nobody knows about
+    try {
+      if (how === 'move') move(p, to);
+      else fs.cpSync(p, to, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
+    } catch (e) {
+      item.files.pop();
+      writeItem(item);
+      throw e;
+    }
   };
   for (const p of o.copy ?? []) take(p, 'copy');
   for (const p of o.move ?? []) take(p, 'move');
@@ -190,11 +206,13 @@ export async function restoreFromTrash(id: string): Promise<{ item: TrashItem; p
     }
     placed[f.orig] = to;
   }
+  const payload = path.join(itemDir(id), 'payload');
+  const left = fs.existsSync(payload) && fs.readdirSync(payload).length > 0;
   try {
     const note = await hooks.get(item.kind)?.restore?.(item, placed);
-    return { item, placed, note: note || undefined };
+    return { item, placed, note: left ? `Some files couldn’t be put back by themselves. Until this item expires, they are in ${payload}` : note || undefined };
   } finally {
-    fs.rmSync(itemDir(id), { recursive: true, force: true }); // everything is back in place
+    if (!left) fs.rmSync(itemDir(id), { recursive: true, force: true }); // everything is back in place
   }
 }
 

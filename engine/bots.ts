@@ -94,7 +94,7 @@ export function nextRun(when: When, from = Date.now()): number {
   const d = new Date(from);
   if (when.every === 'hour') {
     d.setMinutes(m, 0, 0);
-    if (d.getTime() <= from) d.setTime(d.getTime() + 3600_000);
+    while (d.getTime() <= from) d.setTime(d.getTime() + 3600_000);
     return d.getTime();
   }
   d.setHours(h, m, 0, 0);

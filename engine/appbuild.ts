@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
-import { templatesDir } from './paths.ts';
+import { templatesDir, writeAtomic } from './paths.ts';
 import { IS_WIN, killTree } from './platform.ts';
 import { ensureTool, npmCli, offerNodeOnPath, runTool, toolEnv } from './toolchain.ts';
 import { tail } from './validate.ts';
@@ -42,7 +42,7 @@ type App = {
   /** the port of the project's PocketBase, when it has one running */
   dataPort: number;
   starting?: Promise<void>;
-  stopped?: boolean;
+  stopped?: boolean; again?: boolean;
 };
 
 const apps = new Map<string, App>();
@@ -70,7 +70,7 @@ const notesFile = (root: string) => path.join(root, '.cruzapp', 'app.json');
 export const readNotes = (root: string): Record<string, any> => readJson(notesFile(root)) ?? {};
 export function saveNotes(root: string, patch: Record<string, any>) {
   fs.mkdirSync(path.join(root, '.cruzapp'), { recursive: true });
-  fs.writeFileSync(notesFile(root), JSON.stringify({ ...readNotes(root), ...patch }, null, 2), { mode: 0o600 });
+  writeAtomic(notesFile(root), JSON.stringify({ ...readNotes(root), ...patch }, null, 2), 0o600);
 }
 
 /** What kind of app a folder holds, or null. */
@@ -361,6 +361,7 @@ async function startDev(a: App) {
   const args = a.kind === 'web' ? [web, '--port', String(port), '--strictPort', '--host', '127.0.0.1', '--clearScreen', 'false'] : [expo, 'start', '--localhost', '--port', String(port)];
   if (!fs.existsSync(args[0])) throw new Error('The app’s packages aren’t installed yet.');
   const env = toolEnv(a.lan ? { EXPO_PACKAGER_PROXY_URL: `http://${a.lan}:${a.port}` } : {});
+  if (a.stopped) return;
   delete env.CI; // Expo stops watching for changes when it thinks it's on a build server
   const child = spawn(node, ['--import', TETHER, ...args], { cwd: a.root, env, detached: !IS_WIN, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
   a.child = child;
@@ -381,7 +382,7 @@ async function startDev(a: App) {
     if (a.stopped) return;
     if (a.child !== child) throw new Error(`The preview couldn't start.\n${tail(a.output.trim(), 15)}`);
     const up = await fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(20_000), headers: { accept: 'text/html' } }).then((r) => (void r.body?.cancel(), true), () => false);
-    if (up) {
+    if (up && !a.stopped) {
       a.devPort = port;
       return;
     }
@@ -410,7 +411,13 @@ export const setAllowOrigin = (fn: typeof allowOrigin) => (allowOrigin = fn);
 /** Get a project's preview running: tools, packages, dev server. Safe to call again at any time. */
 export function openApp(root: string, kind: BuildKind): Promise<void> {
   const a = appOf(root, kind);
-  if (a.starting) return a.starting;
+  if (a.starting) {
+    if (!a.stopped) return a.starting;
+    // stopped while it was starting, and wanted again: let that start wind down, then begin afresh
+    a.again = true;
+    return a.starting.then(() => (a.again || a.starting ? openApp(root, kind) : undefined));
+  }
+  a.again = false;
   if (a.phase === 'ready' && a.child && !needsInstall(root)) return Promise.resolve();
   a.stopped = false;
   a.declined = false;
@@ -422,7 +429,7 @@ export function openApp(root: string, kind: BuildKind): Promise<void> {
       if (needsInstall(root)) {
         set(a, 'setup', 'Getting ready…');
         stopChild(a);
-        const r = await installApp(root, (t) => set(a, 'setup', t));
+        const r = await installApp(root, (t) => void (a.stopped || set(a, 'setup', t)));
         if (r.answer) throw Object.assign(new Error(r.answer.forUser), { declined: !r.answer.fixable });
         if (!r.ok) throw new Error(`The app's packages couldn't be installed.\n${r.output}`);
       }
@@ -430,15 +437,20 @@ export function openApp(root: string, kind: BuildKind): Promise<void> {
       set(a, 'starting', 'Starting the preview…');
       if (!a.proxy) {
         a.port = await freePort('127.0.0.1', Number(readNotes(root).previewPort) || 0);
-        a.proxy = await startProxy(a, '127.0.0.1');
+        const p = await startProxy(a, '127.0.0.1');
+        if (a.stopped) return closeProxy(p);
+        a.proxy = p;
         saveNotes(root, { previewPort: a.port });
       }
       if (a.lan && !a.lanProxy) {
         // that address only, never every network. If the Wi-Fi has changed, sharing ends and the preview here goes on
-        a.lanProxy = await startProxy(a, a.lan).catch(() => undefined);
+        const p = await startProxy(a, a.lan).catch(() => undefined);
+        if (a.stopped) return closeProxy(p);
+        a.lanProxy = p;
         if (!a.lanProxy) a.lan = null;
       }
       await allowOrigin(a.port);
+      if (a.stopped) return;
       if (!a.child) await startDev(a);
       a.problem = null;
       if (!a.stopped) set(a, 'ready');
@@ -467,6 +479,7 @@ export function stopApp(root: string) {
   const a = apps.get(root);
   if (!a) return;
   a.stopped = true;
+  a.again = false;
   stopChild(a);
   closeProxy(a.proxy);
   a.proxy = undefined;

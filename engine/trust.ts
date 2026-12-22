@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { dataDir } from './paths.ts';
+import { dataDir, writeAtomic } from './paths.ts';
 
 type Entry = { settings?: string; ignored?: string; checks?: boolean; rules?: string[] };
 const file = () => path.join(dataDir(), 'trusted.json');
@@ -43,9 +43,7 @@ function change(cwd: string, patch: Entry) {
   const k = real(cwd);
   const next = Object.fromEntries([...Object.entries(a), [k, { ...(Object.hasOwn(a, k) ? a[k] : {}), ...patch }]]);
   fs.mkdirSync(dataDir(), { recursive: true });
-  const tmp = `${file()}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(next, null, 2), { mode: 0o600 });
-  fs.renameSync(tmp, file());
+  writeAtomic(file(), JSON.stringify(next, null, 2), 0o600);
 }
 
 const SKILL_DIRS = ['.cruz/skills', '.claude/skills', '.cruz/commands', '.claude/commands'];

@@ -169,19 +169,28 @@ async function call(at: number | string, method: string, p: string, body?: any, 
   return { status: r.status, body: await r.json().catch(() => ({})) };
 }
 
+// the database ends with CruzCode even after a crash or a forced quit: a small parent holds it and watches its own input
+const HOLDER = `const c=require('node:child_process').spawn(process.argv[1],process.argv.slice(2),{stdio:'ignore',windowsHide:true});const end=()=>{c.kill('SIGKILL');process.exit(1)};c.on('exit',end);c.on('error',end);process.stdin.on('end',end);process.stdin.on('error',end);process.stdin.resume()`;
+const running = new Set<ChildProcess>();
+const dead = (c: ChildProcess) => c.exitCode !== null || c.signalCode !== null;
+
 async function startDb(dir: string, password: string): Promise<Db> {
   const bin = await ensureTool('pocketbase');
+  const node = await ensureTool('node');
   fs.mkdirSync(dir, { recursive: true });
   const mig = path.join(dir, '..', 'migrations');
   const common = ['--dir', dir, '--migrationsDir', mig];
   const up = await runTool(bin, ['superuser', 'upsert', ADMIN, password, ...common], { cwd: dir, timeoutMs: 30_000 });
   if (!up.ok) throw new Error(`The app's database couldn't start. ${up.output.split('\n').pop()}`);
   const port = await freePort();
-  const child = spawn(bin, ['serve', '--http', `127.0.0.1:${port}`, '--automigrate=0', ...common], { cwd: dir, env: toolEnv(), detached: !IS_WIN, windowsHide: true, stdio: 'ignore' });
-  child.on('error', () => {});
+  const child = spawn(node, ['-e', HOLDER, bin, 'serve', '--http', `127.0.0.1:${port}`, '--automigrate=0', ...common], { cwd: dir, env: toolEnv(), detached: !IS_WIN, windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'] });
+  running.add(child);
+  child.stdin!.on('error', () => {});
+  child.on('error', () => running.delete(child));
+  child.on('exit', () => running.delete(child));
   for (let i = 0; ; i++) {
     if (await call(port, 'GET', '/api/health').then((r) => r.status === 200, () => false)) break;
-    if (i > 200 || child.exitCode !== null) {
+    if (i > 200 || dead(child)) {
       killTree(child, 'SIGKILL');
       throw new Error("The app's database didn't start. Try again.");
     }
@@ -213,27 +222,41 @@ export async function openData(root: string): Promise<{ port: number }> {
   const { collections, problems } = readPlan(root);
   if (problems.length) throw new Error(problems.join('\n'));
   let db = dbs.get(root);
-  if (!db || db.child.exitCode !== null) {
+  if (!db || dead(db.child)) {
     let p = opening.get(root);
+    if (p && closing.has(p)) {
+      await p.catch(() => {}); // stopped while it was starting: that one ends first
+      return openData(root);
+    }
     if (!p) {
       // a new password every time, never written down: nothing in the project's folder opens its database
       p = startDb(path.join(root, '.cruzapp', 'data'), crypto.randomBytes(18).toString('hex')).finally(() => opening.delete(root));
       opening.set(root, p);
     }
     db = await p;
+    if (closing.has(p)) {
+      killTree(db.child, 'SIGKILL');
+      throw new Error('The app’s database was stopped.');
+    }
     dbs.set(root, db);
   }
   await applyPlan(db, collections);
   setDataPort(root, db.port);
   return { port: db.port };
 }
+const closing = new WeakSet<Promise<Db>>();
 export function closeData(root: string) {
+  const p = opening.get(root);
+  if (p) closing.add(p);
   const db = dbs.get(root);
   dbs.delete(root);
   setDataPort(root, 0);
   if (db) killTree(db.child, 'SIGKILL');
 }
-export const closeAllData = () => [...dbs.keys()].forEach(closeData);
+export const closeAllData = () => {
+  [...dbs.keys(), ...opening.keys()].forEach(closeData);
+  for (const c of running) killTree(c, 'SIGKILL'); // the throwaway ones of a data check too
+};
 
 /** How many records each kind of data holds (for the Data panel). */
 export async function dataSummary(root: string): Promise<{ name: string; who: Who; fields: string[]; count: number }[]> {

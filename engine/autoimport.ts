@@ -10,12 +10,12 @@ const SKIP = new Set(['node_modules', 'dist', '.cruzapp', '.expo', 'data', 'publ
 /** Names used in the code but neither declared nor imported there. Text, comments and property names don't count. */
 export function undeclared(code: string, names: string[]): string[] {
   const bare = code
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/(^|[^:])\/\/.*$/gm, '$1')
-    .replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g, '""');
+    // in one pass, so "image/*" opens no comment and a comment's quote opens no text
+    .replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|\/\*[\s\S]*?\*\/|(?<!:)\/\/.*/g, (m) => (m[0] === '/' ? '' : '""'));
   return names.filter((n) => {
-    if (!new RegExp(`(?<![\\w$.])${n}\\s*[(.<]`).test(bare)) return false;
+    if (!new RegExp(`(?<![\\w$.])${n}(?:\\(|\\??\\.\\w)`).test(bare)) return false;
     if (new RegExp(`\\b(?:function|const|let|var|class)\\s+${n}\\b`).test(bare)) return false;
+    if (new RegExp(`,\\s*${n}\\s*=(?!=)`).test(bare)) return false; // const a = 1, money = …
     if (new RegExp(`\\bimport\\b[^;'"]*\\b${n}\\b`).test(bare)) return false;
     if (new RegExp(`\\b(?:const|let|var)\\s*[{[][^=;]*\\b${n}\\b[^=;]*[}\\]]\\s*=`).test(bare)) return false; // const { money } = …
     if (new RegExp(`\\bfunction\\b[^(]*\\([^)]*\\b${n}\\b|\\([^()]*\\b${n}\\b[^()]*\\)\\s*=>|(?<![\\w$.])${n}\\s*=>`).test(bare)) return false; // a parameter

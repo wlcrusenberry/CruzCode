@@ -223,7 +223,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
   const pending = new Map<string, { resolve: (v: string | number) => void; req: AskRequest; run?: Run }>();
   const conn = new Map<string, ConnStatus>();
   const providers = new Map<string, Provider>();
-  const agents = new Map<string, { key: string; agent: Agent; mcp: McpClient[]; setUserText: (t: string, vec?: number[] | null) => void }>();
+  const agents = new Map<string, { used: number; key: string; agent: Agent; mcp: McpClient[]; setUserText: (t: string, vec?: number[] | null) => void }>();
   // turns run in parallel, one per conversation; each turn's async work carries its Run, so engine events
   // (text, tools, questions) land in the right conversation
   const runs = new Map<string, Run>();
@@ -685,7 +685,10 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     const shared = g.crossChat === true && !bot; // a bot knows only what you gave it
     const key = `${c.mode}|${c.build ?? ''}|${folder}|${profileName}|${provider.model}|${c.webSearch ? 1 : 0}|${shared ? 1 : 0}|${hasKnowledge ? kbId : 0}|${bot ? `${bot.id}:${bot.updatedAt}` : ''}|${skillKey}|${c.mode === 'project' && !isBuild(c) && folder ? settingsTrusted(folder) : ''}|${JSON.stringify(g.profiles[profileName])}`;
     const cached = agents.get(c.id);
-    if (cached?.key === key) return cached.agent;
+    if (cached?.key === key) {
+      cached.used = Date.now();
+      return cached.agent;
+    }
 
     const root = folder ?? os.homedir();
     // chats and bots read public web pages only (nobody is asked first there): nothing on this computer or the home network
@@ -735,6 +738,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     });
     if (cached && c.mode === 'project' && cached.agent.cwd.startsWith(root)) agent.cwd = cached.agent.cwd;
     agents.set(c.id, {
+      used: Date.now(),
       key,
       agent,
       mcp,
@@ -754,6 +758,10 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     for (const m of a.mcp) m.close();
     agents.delete(id);
   };
+  // a chat nobody has used for a while gives its memory and tool servers back (its history is on disk)
+  setInterval(() => {
+    for (const [id, a] of agents) if (Date.now() - a.used > 3600_000 && !runs.has(id) && !starting.has(id) && ![...a.agent.state.shells.values()].some((s) => s.exitCode === null)) dropAgent(id);
+  }, 600_000).unref();
 
   // ---------- a turn ----------
   const userContent = (c: Conversation, text: string, atts: Attachment[], provider: Provider, cwd: string): string | ContentPart[] => {
@@ -820,6 +828,10 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
   /** The previews and databases started here end with the app. */
   const stopPreviews = () => {
     bots.stop();
+    for (const id of [...agents.keys()])
+      try {
+        dropAgent(id); // with the commands it still has running
+      } catch {}
     stopAllApps();
     closeAllData();
   };
@@ -1119,19 +1131,22 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     const id = c.id;
     const ended = new Promise<Node>((r) => turnDone.set(id, r));
     let late = false;
-    const limit = setTimeout(() => ((late = true), stopRun(runs.get(id))), BOT_RUN_MS);
+    const t0 = Date.now();
+    const limit = setInterval(() => {
+      if (Date.now() - t0 > BOT_RUN_MS) ((late = true), stopRun(runs.get(id))); // again if it was still starting
+    }, 5000);
     try {
       await send({ conv: id, text });
       const n = await ended;
       const error = n.error ?? (late ? 'It took more than 20 minutes, so it was stopped.' : n.stopped ? 'It was stopped.' : undefined);
-      if (o.via === 'schedule') for (const old of store.listConversations().filter((m) => m.via === 'schedule' && m.botId === bot.id && !m.starred).slice(BOT_RUNS_KEPT)) store.deleteConversation(old.id);
+      if (o.via === 'schedule') for (const old of store.listConversations().filter((m) => m.via === 'schedule' && m.botId === bot.id && !m.starred).slice(BOT_RUNS_KEPT)) (dropAgent(old.id), store.deleteConversation(old.id));
       return { conv: id, text: n.content, error };
     } catch (e: any) {
       const empty = !Object.keys(store.getConversation(id)?.nodes ?? {}).length;
       if (empty) store.dropEmpty(id);
       return { conv: empty ? undefined : id, text: '', error: friendly(e) };
     } finally {
-      clearTimeout(limit);
+      clearInterval(limit);
       turnDone.delete(id);
     }
   };
@@ -1211,7 +1226,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       userNode.sent = userContent(c, viaSkill?.text ?? text, atts, provider, agent.cwd);
       if (viaSkill) userNode.skill = viaSkill.name;
       c.nodes[userNode.id] = userNode;
-      if (!b.auto && globalCfg().learnActivity !== false) noteActivity(text, c.mode === 'project' ? 'project' : 'chat', c.id);
+      if (!b.auto && !c.via && globalCfg().learnActivity !== false) noteActivity(text, c.mode === 'project' ? 'project' : 'chat', c.id);
       if (!Object.values(c.nodes).some((n) => n.role === 'assistant') && !((c.build || c.via) && c.title && c.title !== 'New chat')) c.title = titleFrom(text || atts[0]?.name || 'New chat');
     }
     if (b.auto) userNode.auto = true;
@@ -1364,6 +1379,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
             log('warn', `checkpoint of ${watchRoot}: ${e?.message ?? e}`);
           }
         }
+        if (retry) starting.add(c.id); // still answering: no second message or delete in between
         if (runs.get(c.id) === run) runs.delete(c.id);
         run.letSleep?.();
         release();
@@ -1387,6 +1403,8 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
             store.saveConversation(fresh);
             broadcast({ type: 'turn_end', conv: c.id, node: asst });
             turnDone.get(c.id)?.(asst);
+          } finally {
+            starting.delete(c.id);
           }
           try {
             pushState();
@@ -2714,7 +2732,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
         return json(res, 200, { conv: store.getConversation(c.id) ?? c, folder: c.folder, created, turn });
       }
       if (req.method === 'POST' && action === 'delete') {
-        if (runs.has(id)) return json(res, 409, { error: 'Stop it first' });
+        if (runs.has(id) || starting.has(id)) return json(res, 409, { error: 'CruzCode is still answering in this chat. Stop it first, or wait.' });
         dropAgent(id);
         if (isBuild(c) && !store.listConversations().some((x) => x.id !== id && x.folder === c.folder)) (stopApp(c.folder), closeData(c.folder));
         const t = store.deleteConversation(id);

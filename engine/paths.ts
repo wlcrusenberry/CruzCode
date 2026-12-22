@@ -29,3 +29,15 @@ export function dataDir(): string {
         : path.join(os.homedir(), '.cruzcode', 'data'))
   );
 }
+
+/** Write a file so a crash mid-write never leaves it half-written: write a temp file, then rename over. */
+export function writeAtomic(file: string, data: string, mode = 0o644) {
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    fs.writeFileSync(tmp, data, { mode });
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    fs.rmSync(tmp, { force: true });
+    throw e;
+  }
+}

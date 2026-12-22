@@ -2,7 +2,7 @@
 // Windows data protection, Linux keyring); only where there is none, in a file that only this user can read.
 import fs from 'node:fs';
 import path from 'node:path';
-import { dataDir } from './paths.ts';
+import { dataDir, writeAtomic } from './paths.ts';
 import { vaultDelete, vaultGet, vaultSet } from './vault.ts';
 
 export const KEY_NAMES = ['cloudflare', 'netlify', 'fly', 'expo', 'apple', 'google'] as const;
@@ -21,7 +21,7 @@ const readFile = (): Record<string, string> => {
 function writeFile(all: Record<string, string>) {
   if (!Object.keys(all).length) return fs.rmSync(file(), { force: true });
   fs.mkdirSync(dataDir(), { recursive: true });
-  fs.writeFileSync(file(), JSON.stringify(all), { mode: 0o600 });
+  writeAtomic(file(), JSON.stringify(all), 0o600);
 }
 
 /** Save a key's fields. Stored as one line (the key stores refuse line breaks), and read back to be sure. */

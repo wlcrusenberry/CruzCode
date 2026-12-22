@@ -1,8 +1,9 @@
 // Settings: a global config in ~/.cruzcode, plus per-project .cruz/ settings (Claude Code-style files are read too).
-import { VAULT_REF, vaultGet, vaultSet, vaultDelete, vaultKind } from './vault.ts';
+import { VAULT_REF, vaultGet, vaultSet, vaultDelete, vaultKind, vaultUnread } from './vault.ts';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { writeAtomic } from './paths.ts';
 import { projectRules, settingsTrusted } from './trust.ts';
 
 export const VERSION = '0.0.8';
@@ -256,17 +257,7 @@ export function loadGlobalConfig(): Config | undefined {
   }
 }
 
-/** Write a file so a crash mid-write never leaves it half-written: write a temp file, then rename over. */
-export function writeAtomic(file: string, data: string, mode = 0o644) {
-  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  try {
-    fs.writeFileSync(tmp, data, { mode });
-    fs.renameSync(tmp, file);
-  } catch (e) {
-    fs.rmSync(tmp, { force: true });
-    throw e;
-  }
-}
+export { writeAtomic };
 
 export function saveGlobalConfig(cfg: Config) {
   fs.mkdirSync(HOME, { recursive: true, mode: 0o700 });
@@ -277,10 +268,16 @@ export function saveGlobalConfig(cfg: Config) {
   let before: any = {};
   try {
     before = JSON.parse(fs.readFileSync(globalFile(), 'utf8'));
-  } catch {}
+  } catch (e: any) {
+    // there are settings, but they can't be read now: saving over them would lose every connection
+    if (e?.code && e.code !== 'ENOENT') throw new Error(`Your settings can’t be read right now (${e.code}), so nothing was changed. Try again.`);
+  }
+  // a key that couldn't be read is not a key that was removed
+  const keep = (id: string, saved: unknown) => saved === VAULT_REF && vaultUnread(id);
   for (const [n, p] of Object.entries((toSave.profiles ?? {}) as Record<string, Profile>)) {
     if (!p.apiKey || p.apiKey === VAULT_REF) {
-      if (!p.apiKey) vaultDelete(`profile:${n}`);
+      if (!p.apiKey && keep(`profile:${n}`, before?.profiles?.[n]?.apiKey)) p.apiKey = VAULT_REF;
+      else if (!p.apiKey) vaultDelete(`profile:${n}`);
       continue;
     }
     if (vaultGet(`profile:${n}`) === p.apiKey || vaultSet(`profile:${n}`, p.apiKey)) p.apiKey = VAULT_REF;
@@ -288,7 +285,8 @@ export function saveGlobalConfig(cfg: Config) {
   for (const n of Object.keys(before?.profiles ?? {})) if (!toSave.profiles?.[n]) vaultDelete(`profile:${n}`);
   if (toSave.github?.token && toSave.github.token !== VAULT_REF) {
     if (vaultGet('github') === toSave.github.token || vaultSet('github', toSave.github.token)) toSave.github.token = VAULT_REF;
-  } else if (!toSave.github?.token && before?.github?.token) vaultDelete('github');
+  } else if (toSave.github && !toSave.github.token && keep('github', before?.github?.token)) toSave.github.token = VAULT_REF;
+  else if (!toSave.github?.token && before?.github?.token) vaultDelete('github');
   writeAtomic(globalFile(), JSON.stringify(toSave, null, 2) + '\n', 0o600);
   try {
     fs.chmodSync(globalFile(), 0o600);
