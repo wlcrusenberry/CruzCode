@@ -381,7 +381,7 @@ function Tabs({ value, onChange, tabs }: { value: Tab; onChange: (t: Tab) => voi
     <div role="tablist" aria-label="Models" onKeyDown={keys} className="mt-6 flex gap-5 border-b border-line">
       {tabs.map((t) => (
         <button key={t.id} data-tab={t.id} role="tab" aria-selected={value === t.id} tabIndex={value === t.id ? 0 : -1} onClick={() => onChange(t.id)} className={clsx('-mb-px flex items-center gap-2 border-b-2 pb-2 text-[14px]', value === t.id ? 'border-accent text-fg' : 'border-transparent text-muted hover:text-fg')}>
-          {t.label}
+          {t.label}{' '}
           {t.extra && <span className="rounded-full bg-hover px-1.5 py-px text-[11.5px] text-fg-2">{t.extra}</span>}
         </button>
       ))}
