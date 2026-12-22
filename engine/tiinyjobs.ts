@@ -229,7 +229,7 @@ export function createTiinyJobs(deps: JobsDeps) {
       const nothingRuns = !s.current && s.queue.length > 0;
       if (nothingRuns || Date.now() - l.lastRead >= T.background * 0.8) {
         const rows = await readRows(dev);
-        if (!l.held && !s.current && !s.updating && !s.stopped && s.queue.length && !rows.some(active) && isSelected(base)) await startNext(dev);
+        if (!closed && !l.held && !s.current && !s.updating && !s.stopped && s.queue.length && !rows.some(active) && isSelected(base)) await startNext(dev);
       }
     } catch (e: any) {
       l.fails++;
@@ -245,7 +245,7 @@ export function createTiinyJobs(deps: JobsDeps) {
     try {
       await change(dev, { kind: 'download', id: next.id, text: `Starting the download of ${next.name}` }, async () => {
         const rows = await readRows(dev);
-        if (rows.some(active) || s.queue[0]?.id !== next.id || s.stopped) return;
+        if (closed || !isSelected(dev.base) || rows.some(active) || s.queue[0]?.id !== next.id || s.stopped) return; // things can change while it answers
         const row = rows.find((r) => r.id === next.id);
         if (row?.presence === 'installed') {
           s.queue.shift();

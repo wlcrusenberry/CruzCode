@@ -4,6 +4,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
+import net from 'node:net';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 
@@ -116,7 +117,10 @@ async function published() {
   };
   /** Run it for a moment, as the live site. */
   const serve = async <T>(job: (url: string) => Promise<T>): Promise<T> => {
-    const port = 20000 + Math.floor(Math.random() * 20000);
+    // one the system says is free: a random one may be taken
+    const port = await new Promise<number>((ok) => {
+      const s = net.createServer().listen(0, '127.0.0.1', () => { const p = (s.address() as net.AddressInfo).port; s.close(() => ok(p)); });
+    });
     const child = spawn(bin, ['serve', '--http', `127.0.0.1:${port}`, '--dir', path.join(dir, 'd'), '--migrationsDir', mig, '--automigrate=0'], { cwd: dir, stdio: 'ignore' });
     const gone = new Promise((ok) => child.on('exit', ok));
     try {
