@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { Message } from '../src/components/Message';
 import { CheckPanel } from '../src/components/AppChecks';
-import { PublishPanel } from '../src/components/AppPublish';
+import { DataPanel, PublishPanel } from '../src/components/AppPublish';
 import { GuideModal } from '../src/components/Guides';
 import { planMarkdown } from '../src/components/BuildModes';
 import { GUIDES } from '../src/lib/guides-data';
@@ -83,6 +83,36 @@ describe('Sending to a store', () => {
     await tick();
     expect(calls.find((c) => c.path === '/api/app/c1/store-submit')?.body).toMatchObject({ platform: 'ios', confirmed: true });
     expect(send.disabled).toBe(true);
+  });
+});
+
+describe('Publishing a web app', () => {
+  it('replaces another app of the same name only after a tick', async () => {
+    replies['/api/publish-keys'] = { keys: { cloudflare: { hint: '…abcd', accounts: [{ id: 'a', name: 'Me' }] } } };
+    replies['/api/app/c1/publish'] = {};
+    open('web', { job: { id: 1, kind: 'publish', title: 'Publish', status: 'failed', log: [], startedAt: 1, error: `Your Cloudflare account already has something called "tea", and this app didn't put it there. Choose another name, or replace what's there.` } });
+    render(<PublishPanel />);
+    await tick();
+    const go = screen.getByRole('button', { name: 'Replace it' }) as HTMLButtonElement;
+    expect(go.disabled).toBe(true);
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(go);
+    await tick();
+    expect(calls.find((c) => c.path === '/api/app/c1/publish')?.body).toMatchObject({ name: 'tea', replace: true, confirmed: true });
+  });
+  it('shows what people sent in the published app', async () => {
+    replies['/api/app/c1/data'] = { who: { inbox: { label: 'Only you', hint: '' } }, problems: [], collections: [{ name: 'messages', who: 'inbox', fields: ['text'], count: 1 }] };
+    replies['/api/app/c1/live-data'] = { collections: [{ name: 'messages', count: 7 }] };
+    replies['/api/app/c1/live-rows'] = { rows: [{ text: 'Hello from a visitor' }] };
+    open('web', { data: true, published: { fly: { name: 'tea', url: 'https://tea.fly.dev', at: 1 } } });
+    render(<DataPanel />);
+    await tick();
+    expect(screen.getByText('1 saved here')).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: 'Published app' }));
+    await tick();
+    fireEvent.click(screen.getByText('7 saved online'));
+    await tick();
+    expect(screen.getByText(/Hello from a visitor/)).toBeTruthy();
   });
 });
 

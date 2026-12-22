@@ -55,7 +55,7 @@ function site(t: any) {
   put('dist/production.env', 'PRIVATE=1');
   put('dist/.git/config', 'PRIVATE');
   put('dist/node_modules/x/index.js', 'PRIVATE');
-  put('data/pb_migrations/1_a.js', 'migrate(() => {})');
+  put('data/pb_migrations/1_a.js', 'PRIVATE: never written by CruzCode, never published');
   put('data/pb_data/data.db', 'PRIVATE');
   return { root, dir: path.join(root, 'dist'), put };
 }
@@ -129,14 +129,17 @@ test('Cloudflare: nothing new to upload, and an account without a web address ye
   assert.ok(!seen.some((r) => r.url.includes('/assets/upload?')));
 });
 
-test('Cloudflare: never replaces a Worker it did not publish, but updates its own', async (t) => {
+test('Cloudflare: never replaces what this app did not publish, but updates its own', async (t) => {
   const s = site(t);
   const scripts: any[] = [{ id: 'my-shop', tags: ['work'] }];
   const seen = await mock(t, ['CRUZ_TEST_CF_API'], cloudflare(undefined, scripts));
   await fails(publishCloudflare(cfJob(s)), /already has something called "my-shop"/);
   assert.equal(seen.length, 1);
   scripts[0].tags = ['cruzcode'];
-  await publishCloudflare(cfJob(s));
+  await fails(publishCloudflare(cfJob(s)), /this app didn't put it there/); // another app made with CruzCode
+  let claimed = 0;
+  await publishCloudflare(cfJob(s, { overwrite: true, onClaim: () => claimed++ }));
+  assert.equal(claimed, 1);
 });
 
 test('Cloudflare: refusals are plain and hold no key', async (t) => {
@@ -155,11 +158,11 @@ test('checking a key: works, wrong, badly pasted, no connection', async (t) => {
   const seen = await mock(t, ['CRUZ_TEST_CF_API', 'CRUZ_TEST_NETLIFY_API', 'CRUZ_TEST_FLY_GRAPHQL'], (r) => {
     if (bad) return r.method === 'POST' ? [200, { errors: [{ message: 'You must be authenticated', extensions: { code: 'UNAUTHORIZED' } }] }] : [401, { message: `bad ${KEY}` }];
     if (r.method === 'POST') return [200, { data: { organizations: { nodes: [{ slug: 'personal', name: 'Me' }] } } }];
-    if (r.url === '/accounts') return [200, [{ id: 'n1', name: 'Team' }]];
+    if (r.url === '/accounts') return [200, [{ id: 'n1', slug: 'team-n', name: 'Team' }]];
     return cloudflare()(r);
   });
   assert.deepEqual(await checkHostKey('cloudflare', ` ${KEY}\n`), { ok: true, accounts: [{ id: 'acc1', name: 'Mine' }] });
-  assert.deepEqual(await checkHostKey('netlify', KEY), { ok: true, accounts: [{ id: 'n1', name: 'Team' }] });
+  assert.deepEqual(await checkHostKey('netlify', KEY), { ok: true, accounts: [{ id: 'team-n', name: 'Team' }] });
   assert.deepEqual(await checkHostKey('fly', KEY), { ok: true, accounts: [{ id: 'personal', name: 'Me' }] });
   assert.ok(seen.every((r) => r.auth === `Bearer ${KEY}` && !r.url.includes(KEY)));
   bad = true;
@@ -181,7 +184,7 @@ function netlify(o: { taken?: boolean; end?: any } = {}) {
   let files: Record<string, string> = {};
   const put = new Set<string>();
   return (r: Req): Answer => {
-    if (r.method === 'POST' && r.url === '/sites') return o.taken && r.json.name === 'my-shop' ? [422, { errors: { subdomain: ['must be unique'] } }] : [201, { id: 's1', name: r.json.name, ssl_url: `https://${r.json.name}.netlify.app` }];
+    if (r.method === 'POST' && (r.url === '/sites' || r.url === '/work/sites')) return o.taken && r.json.name === 'my-shop' ? [422, { errors: { subdomain: ['must be unique'] } }] : [201, { id: 's1', name: r.json.name, ssl_url: `https://${r.json.name}.netlify.app` }];
     if (r.url === '/sites/s1') return [200, { id: 's1', ssl_url: 'https://my-shop.netlify.app' }];
     if (r.url === '/sites/s1/deploys') return (files = r.json.files), [200, { id: 'd1', state: 'preparing' }];
     if (r.url.startsWith('/deploys/d1/files/')) return put.add(r.url), [200, {}];
@@ -218,6 +221,9 @@ test('Netlify: a taken name gets a few letters; an existing site is reused', asy
   await publishNetlify({ token: KEY, name: 'My Shop', dir: s.dir });
   assert.match(seen[1].json.name, /^my-shop-[0-9a-f]{6}$/);
   seen.length = 0;
+  await publishNetlify({ token: KEY, account: 'work', name: 'Other', dir: s.dir });
+  assert.equal(seen[0].url, '/work/sites', 'the chosen team gets the site');
+  seen.length = 0;
   await publishNetlify({ token: KEY, siteId: 's1', name: 'My Shop', dir: s.dir });
   assert.ok(!seen.some((r) => r.url === '/sites'));
 });
@@ -245,15 +251,16 @@ function flyctl(root: string, body = '') {
   const js = path.join(root, 'flyctl.cjs');
   const out = path.join(root, 'called.json');
   fs.writeFileSync(js, `const fs=require('fs'),path=require('path');const a=process.argv.slice(2);const w=a[1];
+if(a[0]==='secrets'){fs.writeFileSync(${JSON.stringify(out + '.secret')},JSON.stringify({args:a,input:fs.readFileSync(0,'utf8')}));process.exit(0)}
 const ls=(d,r='')=>fs.readdirSync(path.join(d,r),{withFileTypes:true}).flatMap(e=>e.isDirectory()?ls(d,r+e.name+'/'):[r+e.name]);
 fs.writeFileSync(${JSON.stringify(out)},JSON.stringify({args:a,token:process.env.FLY_API_TOKEN,cruz:process.env.CRUZ_GUI_TOKEN,other:process.env.FLY_ACCESS_TOKEN,files:ls(w),toml:fs.readFileSync(path.join(w,'fly.toml'),'utf8'),docker:fs.readFileSync(path.join(w,'Dockerfile'),'utf8')}));
 const k=process.env.FLY_API_TOKEN;process.stdout.write('using '+k.slice(0,9));setTimeout(()=>{process.stdout.write(k.slice(9)+' now\\n');${body}},30);`);
   const bin = path.join(root, process.platform === 'win32' ? 'flyctl.cmd' : 'flyctl');
   fs.writeFileSync(bin, `#!/bin/sh\nexec "${process.execPath}" "${js}" "$@"\n`, { mode: 0o755 });
-  return { bin, called: () => JSON.parse(fs.readFileSync(out, 'utf8')) };
+  return { bin, called: () => JSON.parse(fs.readFileSync(out, 'utf8')), secret: () => JSON.parse(fs.readFileSync(out + '.secret', 'utf8')) };
 }
 const onUnix = { skip: process.platform === 'win32' && 'the stand-in flyctl is a shell script' };
-const flyJob = (s: { root: string; dir: string }, bin: string, more = {}) => ({ token: KEY, org: 'personal', name: 'My Shop', root: s.root, dir: s.dir, flyctl: bin, region: 'iad', ...more });
+const flyJob = (s: { root: string; dir: string }, bin: string, more = {}) => ({ token: KEY, org: 'personal', name: 'My Shop', dir: s.dir, flyctl: bin, region: 'iad', ...more });
 const tempFolders = () => fs.readdirSync(os.tmpdir()).filter((f) => f.startsWith('cruz-fly-'));
 
 test('Fly.io: creates the app and disk, hands flyctl a clean folder, and removes it', onUnix, async (t) => {
@@ -265,14 +272,17 @@ test('Fly.io: creates the app and disk, hands flyctl a clean folder, and removes
   process.env.CRUZ_GUI_TOKEN = 'internal';
   t.after(() => (delete process.env.FLY_ACCESS_TOKEN, delete process.env.CRUZ_GUI_TOKEN));
   const seen = await mock(t, ['CRUZ_TEST_FLY_API'], (r) => (r.method === 'POST' ? [201, {}] : undefined));
-  assert.deepEqual(await publishFly(flyJob(s, f.bin, { log: l.log })), { url: 'https://my-shop.fly.dev' });
+  assert.deepEqual(await publishFly(flyJob(s, f.bin, { log: l.log, migration: { name: '1_new.js', body: 'migrate(() => {})' }, ownerKey: 'owner-password-1' })), { url: 'https://my-shop.fly.dev' });
   assert.deepEqual(seen.filter((r) => r.method === 'POST').map((r) => [r.url, r.json]), [
     ['/apps', { name: 'my-shop', org_slug: 'personal' }],
     ['/apps/my-shop/volumes', { name: 'pb_data', region: 'iad', size_gb: 1 }],
   ]);
   const c = f.called();
-  assert.deepEqual(c.files.sort(), ['Dockerfile', 'fly.toml', 'pb_migrations/1_a.js', 'pb_public/assets/app one.js', 'pb_public/index.html']);
+  assert.deepEqual(c.files.sort(), ['Dockerfile', 'fly.toml', 'pb_migrations/1_new.js', 'pb_public/assets/app one.js', 'pb_public/index.html']);
   assert.equal(c.token, KEY);
+  const secret = f.secret();
+  assert.equal(secret.input, 'CRUZ_OWNER_KEY=owner-password-1\n');
+  assert.ok(!JSON.stringify([secret.args, c, l.lines]).includes('owner-password-1'), 'the owner password stays off command lines, files and logs');
   assert.ok(!c.other && !c.cruz && !c.args.join(' ').includes(KEY));
   assert.ok(c.args.includes('--remote-only') && c.args.includes('--ha=false'));
   assert.match(c.docker, /v0\.40\.6\/pocketbase_0\.40\.6_linux_amd64\.zip[\s\S]*[0-9a-f]{64} {2}\/tmp\/pb\.zip" \| sha256sum -c/);
@@ -288,11 +298,12 @@ test('Fly.io: an update keeps the disk and its region; other people\'s apps are 
   let volumes: any[] = [{ name: 'pb_data', region: 'lhr', state: 'created' }];
   let org = 'personal';
   const seen = await mock(t, ['CRUZ_TEST_FLY_API'], (r) => (r.url.endsWith('/volumes') ? [200, volumes] : r.url.endsWith('/machines') ? [200, [{ id: 'm' }]] : [200, { organization: { slug: org } }]));
-  await publishFly(flyJob(s, f.bin));
+  await fails(publishFly(flyJob(s, f.bin)), /this app didn't put it there/);
+  await publishFly(flyJob(s, f.bin, { overwrite: true }));
   assert.match(f.called().toml, /primary_region = "lhr"/);
   assert.ok(!seen.some((r) => r.method === 'POST'));
   volumes = [];
-  await fails(publishFly(flyJob(s, f.bin)), /CruzCode didn't publish/);
+  await fails(publishFly(flyJob(s, f.bin)), /this app didn't put it there/);
   org = 'work';
   await fails(publishFly(flyJob(s, f.bin)), /already exists in your Fly.io organization "work"/);
 });

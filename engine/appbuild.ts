@@ -3,6 +3,7 @@
 // 127.0.0.1 that adds an error reporter to the page, sends data calls to the project's PocketBase, and keeps the
 // same address from day to day (the browser ties what an app saves to its address).
 import crypto from 'node:crypto';
+import dgram from 'node:dgram';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
@@ -180,14 +181,33 @@ const freePort = (host = '127.0.0.1', want = 0): Promise<number> =>
   });
 
 /** This computer's address on the home or office network. */
-export function lanAddress(): string | null {
+export async function lanAddress(): Promise<string | null> {
   const all = Object.entries(os.networkInterfaces()).flatMap(([n, l]) => (l ?? []).map((a) => ({ n, ...a })));
-  const ok = all.filter((a) => a.family === 'IPv4' && !a.internal && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a.address) && !/^(utun|docker|br-|veth|vmnet|bridge|tailscale)/.test(a.n));
-  return ok[0]?.address ?? null;
+  const ok = all.filter((a) => a.family === 'IPv4' && !a.internal && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a.address) && !/^(utun|docker|br-|veth|virbr|vmnet|vboxnet|bridge|tailscale)|vEthernet|VirtualBox|VMware|WSL|Hyper-V|Loopback/i.test(a.n));
+  // the one that leads to the internet is the one a phone shares; asking for the route sends nothing
+  const main = await new Promise<string>((resolve) => {
+    const s = dgram.createSocket('udp4');
+    const done = (x = '') => (s.close(), resolve(x));
+    s.once('error', () => done());
+    s.connect(53, '192.0.2.1', () => done(s.address().address));
+  }).catch(() => '');
+  return (ok.find((a) => a.address === main) ?? ok[0])?.address ?? null;
 }
 
 const page = (title: string, text: string) =>
   `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="1"><style>body{font:15px system-ui;display:grid;place-items:center;height:95vh;margin:0;color:#57534e;background:#fafaf9;text-align:center}b{color:#1c1917}</style><div><b>${title}</b><br>${text}</div>`;
+
+/** What another device on the network may ask for. The dev server hands out any file in the project and takes commands
+ *  meant for the developer, so a phone gets only what Expo Go needs, and the app's own data without its admin side. */
+export function phoneMayAsk(method: string, raw: string, socket = false): boolean {
+  let url = raw;
+  for (let i = 0; i < 4; i++) url = url.replace(/%([0-9a-f]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)));
+  if (/\\|\.cruzapp|\.\.(\/|$)|(^|[\/=?&])\.(env|git|npmrc|ssh)|_superusers|pbc_3142635823/i.test(url)) return false;
+  const p = url.split('?')[0];
+  if (socket) return p === '/hot' || p === '/message';
+  if (p.startsWith('/api/')) return /^\/api\/(collections\/[A-Za-z0-9_]+\/|files\/|realtime$|health$)/.test(p);
+  return method === 'GET' || method === 'HEAD' || (method === 'POST' && p === '/logs');
+}
 
 /** The app behind one address: this computer's own (always), or its Wi-Fi address while a phone is connected. */
 function startProxy(a: App, host: string): Promise<http.Server> {
@@ -202,6 +222,7 @@ function startProxy(a: App, host: string): Promise<http.Server> {
   const srv = http.createServer((req, res) => {
     // only this computer's own address (or, while a phone is connected, its network address): no DNS rebinding
     if (!allowed(req.headers.host)) return void res.writeHead(403).end('Not allowed');
+    if (host !== '127.0.0.1' && !phoneMayAsk(req.method ?? 'GET', req.url ?? '/')) return void res.writeHead(403).end('Not allowed');
     const data = isData(req.url);
     const port = data ? a.dataPort : a.devPort;
     if (!port) return void res.writeHead(200, { 'content-type': 'text/html' }).end(page('Starting your app…', 'It appears here in a moment.'));
@@ -231,7 +252,7 @@ function startProxy(a: App, host: string): Promise<http.Server> {
   });
   // live updates travel over a web socket
   srv.on('upgrade', (req, sock, head) => {
-    if (!allowed(req.headers.host) || !a.devPort) return void sock.destroy();
+    if (!allowed(req.headers.host) || !a.devPort || (host !== '127.0.0.1' && !phoneMayAsk('GET', req.url ?? '/', true))) return void sock.destroy();
     const up = net.connect(a.devPort, '127.0.0.1', () => {
       const h = headersFor(req.headers, a.devPort);
       up.write(`${req.method} ${req.url} HTTP/1.1\r\n${Object.entries(h).map(([k, v]) => `${k}: ${v}`).join('\r\n')}\r\n\r\n`);
@@ -302,6 +323,7 @@ async function startDev(a: App) {
     }
     await new Promise((r) => setTimeout(r, 150));
   }
+  stopChild(a); // or the next try would take it for a running preview
   throw new Error(`The preview took too long to start.\n${tail(a.output.trim(), 15)}`);
 }
 
@@ -345,7 +367,11 @@ export function openApp(root: string, kind: BuildKind): Promise<void> {
         a.proxy = await startProxy(a, '127.0.0.1');
         saveNotes(root, { previewPort: a.port });
       }
-      if (a.lan && !a.lanProxy) a.lanProxy = await startProxy(a, a.lan); // that address only, never every network
+      if (a.lan && !a.lanProxy) {
+        // that address only, never every network. If the Wi-Fi has changed, sharing ends and the preview here goes on
+        a.lanProxy = await startProxy(a, a.lan).catch(() => undefined);
+        if (!a.lanProxy) a.lan = null;
+      }
       await allowOrigin(a.port);
       if (!a.child) await startDev(a);
       a.problem = null;
@@ -387,7 +413,7 @@ export async function restartApp(root: string, kind: BuildKind) {
   await a.starting?.catch(() => {});
   const lan = a.lan;
   stopApp(root);
-  a.lan = lan;
+  a.lan = lan && (await lanAddress()); // the network may be another one by now
   await openApp(root, kind);
 }
 export const stopAllApps = () => [...apps.keys()].forEach(stopApp);
@@ -396,7 +422,7 @@ export const stopAllApps = () => [...apps.keys()].forEach(stopApp);
 export async function phoneMode(root: string, on: boolean): Promise<void> {
   const a = appOf(root, 'mobile');
   await a.starting?.catch(() => {});
-  const lan = on ? lanAddress() : null;
+  const lan = on ? await lanAddress() : null;
   if (on && !lan) throw new Error('This computer isn’t on a Wi-Fi or office network, so a phone can’t reach it. Connect to the same Wi-Fi as the phone.');
   if (a.lan === lan && a.phase === 'ready') return;
   stopChild(a);
@@ -405,6 +431,7 @@ export async function phoneMode(root: string, on: boolean): Promise<void> {
   a.lan = lan;
   await openApp(root, 'mobile');
   if (on && a.phase === 'error') throw new Error(a.message);
+  if (on && !a.lan) throw new Error('This computer’s network changed. Try again.');
 }
 
 export function appState(root: string): AppState {

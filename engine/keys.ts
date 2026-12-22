@@ -7,8 +7,10 @@ import { vaultDelete, vaultGet, vaultSet } from './vault.ts';
 
 export const KEY_NAMES = ['cloudflare', 'netlify', 'fly', 'expo', 'apple', 'google'] as const;
 export type KeyName = (typeof KEY_NAMES)[number];
+/** `data-<app>`: the owner's password for a published app's database, made by CruzCode. */
+type Slot = KeyName | `data-${string}`;
 const file = () => path.join(dataDir(), 'publish-keys.json');
-const vaultId = (n: KeyName) => `publish-${n}`;
+const vaultId = (n: Slot) => `publish-${n}`;
 const readFile = (): Record<string, string> => {
   try {
     return JSON.parse(fs.readFileSync(file(), 'utf8'));
@@ -23,7 +25,7 @@ function writeFile(all: Record<string, string>) {
 }
 
 /** Save a key's fields. Stored as one line (the key stores refuse line breaks), and read back to be sure. */
-export function setKey(n: KeyName, value: Record<string, string>): { where: 'system' | 'file' } {
+export function setKey(n: Slot, value: Record<string, string>): { where: 'system' | 'file' } {
   const packed = Buffer.from(JSON.stringify(value)).toString('base64');
   const { [n]: _, ...rest } = readFile();
   if (vaultSet(vaultId(n), packed) && vaultGet(vaultId(n)) === packed) {
@@ -33,7 +35,7 @@ export function setKey(n: KeyName, value: Record<string, string>): { where: 'sys
   writeFile({ ...rest, [n]: packed });
   return { where: 'file' };
 }
-export function getKey(n: KeyName): Record<string, string> | null {
+export function getKey(n: Slot): Record<string, string> | null {
   const packed = readFile()[n] ?? vaultGet(vaultId(n));
   if (!packed) return null;
   try {

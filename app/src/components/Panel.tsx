@@ -67,6 +67,7 @@ export function Panel() {
         }}
       />
       <div className="flex h-12 shrink-0 items-center gap-1 border-b border-line px-2">
+        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&>button]:shrink-0">
         {app && (
           <>
             <TabBtn active={tab === 'app'} onClick={() => setPanel({ tab: 'app' })} icon={<Eye size={14} />} label="App" />
@@ -80,8 +81,8 @@ export function Panel() {
         {isProject && !app && <TabBtn active={tab === 'preview'} onClick={() => setPanel({ tab: 'preview' })} icon={<Eye size={14} />} label="Preview" />}
         {isProject && !app && <TabBtn active={tab === 'git'} onClick={() => setPanel({ tab: 'git' })} icon={<GitBranch size={14} />} label="Git" />}
         {isProject && <TabBtn active={tab === 'checkpoints'} onClick={() => setPanel({ tab: 'checkpoints' })} icon={<History size={14} />} label={app ? 'Undo' : 'Checkpoints'} />}
-        <div className="flex-1" />
-        <Button variant="ghost" size="iconSm" onClick={() => setPanel({ open: false })} title="Close panel">
+        </div>
+        <Button variant="ghost" size="iconSm" className="shrink-0" onClick={() => setPanel({ open: false })} title="Close panel">
           <X size={16} />
         </Button>
       </div>

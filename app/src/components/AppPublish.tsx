@@ -27,6 +27,21 @@ export function DataPanel() {
   useEffect(() => {
     if (!live) void load();
   }, [conv.id, version, live]);
+  // the published app's own data, read with the owner's login that publishing made
+  const online = useApp((s) => !!s.info?.published?.fly);
+  const [place, setPlace] = useState<'here' | 'online'>('here');
+  const [counts, setCounts] = useState<Record<string, number> | null>(null);
+  useEffect(() => (setPlace('here'), setRows(null), setLeaks(null)), [conv.id]);
+  const show = async (p: 'here' | 'online') => {
+    setPlace(p);
+    setRows(null);
+    if (p === 'here') return;
+    setCounts(null);
+    const r: any = await tryCall('live-data');
+    if (useStore.getState().conv?.id !== conv.id) return;
+    if (r) setCounts(Object.fromEntries(r.collections.map((c: any) => [c.name, c.count])));
+    else setPlace('here');
+  };
   const setWho = async (name: string, who: string) => {
     setBusy(name);
     const r = await tryCall('who', { name, who });
@@ -61,14 +76,23 @@ export function DataPanel() {
     <div className="h-full overflow-y-auto px-4 py-4 text-[13.5px]">
       <div className="text-[15px] font-semibold">Who can see this?</div>
       <p className="mt-0.5 mb-3 text-[12.5px] text-fg-2">CruzCode turns your choice into the access rules itself, then tries to get in as a stranger and as another user.</p>
+      {online && (
+        <div className="mb-3 flex rounded-lg border border-line p-0.5" role="tablist" aria-label="Which data">
+          {(['here', 'online'] as const).map((x) => (
+            <button key={x} role="tab" aria-selected={place === x} onClick={() => void show(x)} className={clsx('flex-1 rounded-md px-3 py-1.5', place === x ? 'bg-hover font-medium' : 'text-muted hover:text-fg')}>
+              {x === 'here' ? 'Test data' : 'Published app'}
+            </button>
+          ))}
+        </div>
+      )}
       <ul className="space-y-3">
         {d.collections.map((c) => (
           <li key={c.name} className="rounded-xl border border-line px-3.5 py-3">
             <div className="flex items-center gap-2">
               <Lock size={14} className="shrink-0 text-muted" />
               <span className="font-medium">{c.name}</span>
-              <button className="ml-auto text-[12px] text-accent hover:underline" onClick={async () => setRows(rows?.name === c.name ? null : { name: c.name, list: ((await tryCall('rows', { name: c.name })) as any)?.rows ?? [] })}>
-                {c.count} saved here
+              <button className="ml-auto text-[12px] text-accent hover:underline" onClick={async () => setRows(rows?.name === c.name ? null : { name: c.name, list: ((await tryCall(place === 'online' ? 'live-rows' : 'rows', { name: c.name })) as any)?.rows ?? [] })}>
+                {place === 'here' ? `${c.count} saved here` : counts ? `${counts[c.name] ?? 0} saved online` : 'Looking…'}
               </button>
             </div>
             <div className="mt-1 text-[12px] text-muted">{c.fields.join(', ')}</div>
@@ -92,7 +116,7 @@ export function DataPanel() {
           <span>{leaks.length ? leaks.map((l) => `${l.collection}: ${l.problem}`).join('; ') : 'Tested: strangers and other users can only do what you chose.'}</span>
         </div>
       )}
-      <p className="mt-4 text-[12px] text-muted">What you see here is test data on this computer. Publishing the app starts with an empty database.</p>
+      <p className="mt-4 text-[12px] text-muted">{place === 'here' ? 'What you see here is test data on this computer. Publishing the app starts with an empty database.' : 'This is what people saved or sent in your published app. A change to who can see it takes effect there when you publish again.'}</p>
     </div>
   );
 }
@@ -266,6 +290,10 @@ function WebPublish({ dataOnly }: { dataOnly?: boolean }) {
   const accounts = k.keys?.[host]?.accounts ?? [];
   const chosen = account || before?.account || accounts[0]?.id || '';
   const busy = info?.job?.status === 'running';
+  const [sure, setSure] = useState(false);
+  useEffect(() => setSure(false), [host, name, chosen]);
+  const publish = (replace = false) => void tryCall('publish', { host, name, account: chosen, confirmed: true, replace });
+  const taken = info?.job?.kind === 'publish' && info.job.status === 'failed' && /replace what's there/.test(info.job.error ?? '');
   const body = (
     <>
       {!dataOnly && (
@@ -298,9 +326,20 @@ function WebPublish({ dataOnly }: { dataOnly?: boolean }) {
               </select>
             </Field>
           )}
-          <Button variant="primary" disabled={busy || !!live || !name} onClick={() => void tryCall('publish', { host, name, account: chosen, confirmed: true })}>
+          <Button variant="primary" disabled={busy || !!live || !name} onClick={() => publish()}>
             <Rocket size={14} /> {before ? 'Publish the changes' : dataOnly ? 'Put the data online' : `Publish to ${HOSTS[host].label}`}
           </Button>
+          {taken && (
+            <div className="rounded-xl bg-err/10 px-3.5 py-3">
+              <label className="flex items-start gap-2">
+                <input type="checkbox" className="mt-1" checked={sure} onChange={(e) => setSure(e.target.checked)} />
+                <span>Replace what is online as “{name}” in my {HOSTS[host].label} account. The app that is there now stops working{host === 'fly' && ', and this app uses its database'}.</span>
+              </label>
+              <Button variant="danger" size="sm" className="mt-2" disabled={busy || !!live || !name || !sure} onClick={() => (setSure(false), publish(true))}>
+                Replace it
+              </Button>
+            </div>
+          )}
           <p className="text-[12px] text-muted">{dataOnly ? 'This starts the app’s database on your own Fly.io account.' : 'This puts the app on the internet, in your own account, where anyone with the address can open it.'}{host === 'fly' && ' Fly.io charges your account for what it uses.'}</p>
         </div>
       )}

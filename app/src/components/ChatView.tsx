@@ -191,14 +191,14 @@ function ChatHeader() {
             const m = MODES.find((x) => x.id === (conv.permissionMode ?? 'default')) ?? MODES[0];
             return (
               <button title={m.hint} className={clsx('flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[12px] whitespace-nowrap', m.id === 'yolo' ? 'border-err/50 text-err' : 'border-line text-fg-2 hover:text-fg')}>
-                <ShieldCheck size={13} /> <span className="[html[data-device=phone]_&]:hidden">{m.label}</span> <ChevronDown size={12} className="opacity-60" />
+                {!(isBuild(conv) && panel.open) && <ShieldCheck size={13} />} <span className="[html[data-device=phone]_&]:hidden">{m.label}</span> <ChevronDown size={12} className="opacity-60" />
               </button>
             );
           }}
           items={MODES.map((m) => ({ label: m.label, hint: m.hint, checked: (conv.permissionMode ?? 'default') === m.id, onClick: () => void (m.id === 'yolo' ? setAutoApprove(conv, true, update) : update({ permissionMode: m.id })) }))}
         />
       )}
-      {contextPct > 0 && (
+      {contextPct > 0 && !(isBuild(conv) && panel.open && contextPct < 55) && (
         <div className="hidden items-center gap-1.5 text-[11px] text-muted md:flex" title={`About ${contextPct}% of the model's context window is used. Older parts are summarized automatically when it fills.`}>
           <div className="h-1.5 w-12 overflow-hidden rounded-full bg-line">
             <div className={clsx('h-full rounded-full', contextPct > 80 ? 'bg-err' : contextPct > 55 ? 'bg-warn' : 'bg-ok')} style={{ width: `${Math.max(3, contextPct)}%` }} />
@@ -262,14 +262,15 @@ function BuildHeader() {
   const conv = useStore((s) => s.conv)!;
   const live = useStore((s) => s.live);
   const checking = useIsChecking();
+  const wide = !useStore((s) => s.panel.open); // beside the preview there's little room: the title comes first
   const m = MODE_INFO[modeOf(conv)];
   return (
     <>
       <span className="flex shrink-0 items-center gap-1.5 text-[12px] text-fg-2 [html[data-device=phone]_&]:hidden" title={m.hint}>
         <m.icon size={13} /> <span className="hidden 2xl:inline">{m.label}</span>
       </span>
-      <Button size="sm" onClick={checkApplication} disabled={checking || !!live} title="Compare the app with the rules and look for problems">
-        {checking ? <Spinner size={12} /> : <ShieldCheck size={13} />} <span className="[html[data-device=phone]_&]:hidden">Check Application</span>
+      <Button size="sm" onClick={checkApplication} disabled={checking || !!live} aria-label="Check Application" title="Check Application: compare the app with the rules and look for problems">
+        {checking ? <Spinner size={12} /> : <ShieldCheck size={13} />} <span className={clsx('[html[data-device=phone]_&]:hidden', !wide && 'hidden 2xl:inline')}>Check Application</span>
       </Button>
     </>
   );

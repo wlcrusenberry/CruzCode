@@ -240,9 +240,37 @@ fn same_origin(u: &tauri::Url, engine: &tauri::Url) -> bool {
         && u.password().is_none()
 }
 
+/// Pages that exist to be shown inside another page.
+fn is_embed(u: &tauri::Url) -> bool {
+    if u.scheme() != "https" || !u.username().is_empty() || u.password().is_some() || u.port().is_some() {
+        return false;
+    }
+    let p = u.path();
+    match u.host_str().unwrap_or("") {
+        "www.youtube.com" | "www.youtube-nocookie.com" | "open.spotify.com" => p.starts_with("/embed/"),
+        "player.vimeo.com" => p.starts_with("/video/"),
+        "www.google.com" => p.starts_with("/maps/embed") || p.starts_with("/recaptcha/"),
+        "maps.google.com" => u.query().is_some_and(|q| q.contains("output=embed")),
+        "www.openstreetmap.org" => p.starts_with("/export/embed"),
+        "w.soundcloud.com" => p.starts_with("/player"),
+        "js.stripe.com" | "hooks.stripe.com" | "challenges.cloudflare.com" => true,
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{is_preview, same_origin};
+    use super::{is_embed, is_preview, same_origin};
+    #[test]
+    fn only_pages_made_for_embedding() {
+        let ok = |s: &str| s.parse::<tauri::Url>().map(|u| is_embed(&u)).unwrap_or(false);
+        assert!(ok("https://www.youtube.com/embed/abc?x=1"));
+        assert!(ok("https://www.google.com/maps/embed?pb=1"));
+        assert!(!ok("https://www.youtube.com/watch?v=abc"));
+        assert!(!ok("http://www.youtube.com/embed/abc"));
+        assert!(!ok("https://www.youtube.com@evil.example/embed/abc"));
+        assert!(!ok("https://www.youtube.com.evil.example/embed/abc"));
+    }
     #[test]
     fn only_registered_previews() {
         let ports = std::collections::HashSet::from([5199u16]);
@@ -290,6 +318,11 @@ fn open_window(app: &AppHandle, url: &str) {
             // compared as parsed parts, so an address like http://127.0.0.1:47317@elsewhere/ can't pass for the engine's
             let s = u.as_str();
             if same_origin(u, &engine) || is_preview(u, &lock(&previews.0)) || s.starts_with("about:blank") || u.scheme() == "blob" {
+                return true;
+            }
+            // a map, video or payment box inside an app's preview: this hook can't tell a frame from the window, so only
+            // the addresses made for embedding may load
+            if s.starts_with("about:srcdoc") || (!lock(&previews.0).is_empty() && is_embed(u)) {
                 return true;
             }
             if s.starts_with("http://") || s.starts_with("https://") || s.starts_with("mailto:") {

@@ -1,5 +1,6 @@
 // The app-building part of the server: everything the preview, Check Application, Data and Publish panels ask for,
 // under /api/app/<conversation>/<action>, plus the publishing keys under /api/publish-keys.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -69,7 +70,6 @@ async function buildSite(root: string, kind: BuildKind, log: (t: string) => void
     const r = await B.dataCheck(root);
     if (r && !r.ok) throw new Error(`Not published: the data isn't safe or complete yet.\n${r.output}`);
     log('✓ Strangers and other users were kept out.');
-    B.writeMigration(root);
   }
   const out = path.join('.cruzapp', 'publish');
   if (kind === 'mobile') {
@@ -85,6 +85,30 @@ async function buildSite(root: string, kind: BuildKind, log: (t: string) => void
   return path.join(root, out);
 }
 
+/** The published database itself is asked which rules it follows: the test before publishing only saw a copy. */
+async function checkLive(root: string, url: string, ownerKey: string, log: (t: string) => void, signal: AbortSignal): Promise<string | undefined> {
+  log('Checking who can see the data in the published app…');
+  for (let i = 0; ; i++) {
+    const r = await B.liveLeaks(root, url, ownerKey).then((bad) => ({ bad }), (e) => ({ error: String(e?.message ?? e) }));
+    if ('bad' in r) {
+      if (r.bad.length) throw new Error(`The app is online at ${url}, but its access rules aren't what you chose for: ${r.bad.join(', ')}. Publish again. If this stays, take the app offline on Fly.io until it's fixed.`);
+      log('✓ The published app follows your choices.');
+      return undefined;
+    }
+    if (signal.aborted) throw new Error('Stopped');
+    if (i >= 20) return `The app is online, but CruzCode couldn’t check its access rules there (${r.error}). Publish again to repeat the check.`;
+    await new Promise((ok) => setTimeout(ok, 3000)); // a new address needs a moment
+  }
+}
+
+/** The published app's address and the owner's password for its data. */
+function livePlace(root: string): { url: string; password: string } {
+  const p = A.readNotes(root).published?.fly;
+  const password = p && getKey(`data-${p.name}`)?.password;
+  if (!password) throw new Error('This computer has no login for the published app’s data. Publish the app again to connect it.');
+  return { url: p.url, password };
+}
+
 function publishApp(root: string, kind: BuildKind, b: any, d: BuildDeps): Job {
   const host = String(b.host) as H.HostKind;
   if (!['cloudflare', 'netlify', 'fly'].includes(host)) throw new Error('Choose where to publish.');
@@ -94,16 +118,32 @@ function publishApp(root: string, kind: BuildKind, b: any, d: BuildDeps): Job {
   if (!key?.token) throw new Error(`Connect your ${host} account first.`);
   const name = A.slugOf(String(b.name || path.basename(root)));
   const before = A.readNotes(root).published?.[host] ?? {};
-  const again = before.name === name;
+  const account = String(b.account || before.account || '');
+  // names this app has used itself; anything else with that name is another app, replaced only when the user says so
+  const mine = `${account}/${name}`;
+  const claimed: string[] = A.readNotes(root).claimed?.[host] ?? [];
+  const again = (before.name === name && (before.account ?? '') === account) || claimed.includes(mine);
+  const onClaim = () => {
+    const all = A.readNotes(root).claimed ?? {};
+    A.saveNotes(root, { claimed: { ...all, [host]: [...new Set([...(all[host] ?? []), mine])] } });
+  };
+  const overwrite = again || b.replace === true;
   return startJob(root, 'publish', `Publish to ${{ cloudflare: 'Cloudflare', netlify: 'Netlify', fly: 'Fly.io' }[host]}`, d, async (log, signal) => {
     const dir = await buildSite(root, kind, log, signal);
-    const account = String(b.account || before.account || '');
+    let note = host === 'netlify' ? 'New Netlify teams start with private sites. If other people can’t open it, choose “Make public” for the site on Netlify.' : undefined;
     let out: { url: string; siteId?: string };
-    if (host === 'cloudflare') out = await H.publishCloudflare({ token: key.token, accountId: account, name, dir, log, signal, overwrite: again });
-    else if (host === 'netlify') out = await H.publishNetlify({ token: key.token, siteId: again ? before.siteId : A.readNotes(root).netlifySite?.[name], name, dir, log, signal, onSite: (id: string) => A.saveNotes(root, { netlifySite: { [name]: id } }) });
-    else out = await H.publishFly({ token: key.token, org: account, name, root, dir, flyctl: await ensureTool('flyctl', log), region: String(b.region || 'iad'), log, signal, overwrite: again });
+    if (host === 'cloudflare') out = await H.publishCloudflare({ token: key.token, accountId: account, name, dir, log, signal, overwrite, onClaim });
+    else if (host === 'netlify') out = await H.publishNetlify({ token: key.token, account, siteId: A.readNotes(root).netlifySite?.[mine], name, dir, log, signal, onSite: (id: string) => A.saveNotes(root, { netlifySite: { ...(A.readNotes(root).netlifySite ?? {}), [mine]: id } }) });
+    else {
+      const data = B.usesData(root);
+      // the owner's way in to what people save and send; kept in this computer's key store
+      const ownerKey = data ? (getKey(`data-${name}`)?.password ?? crypto.randomBytes(24).toString('hex')) : undefined;
+      if (ownerKey) setKey(`data-${name}`, { password: ownerKey });
+      out = await H.publishFly({ token: key.token, org: account, name, dir, flyctl: await ensureTool('flyctl', log), region: String(b.region || 'iad'), migration: data ? B.migrationFor(root) : undefined, ownerKey, log, signal, overwrite, onClaim });
+      if (ownerKey) note = await checkLive(root, out.url, ownerKey, log, signal);
+    }
     A.saveNotes(root, { published: { ...(A.readNotes(root).published ?? {}), [host]: { name, account, url: out.url, siteId: out.siteId, at: Date.now() } }, lastHost: host });
-    return { url: out.url, note: host === 'netlify' ? 'New Netlify teams start with private sites. If other people can’t open it, choose “Make public” for the site on Netlify.' : undefined };
+    return { url: out.url, note };
   });
 }
 
@@ -213,6 +253,14 @@ export async function appAction(c: Conversation & { build: BuildKind; folder: st
       return { who: B.WHO, ...(B.usesData(root) ? { problems: B.readPlan(root).problems, collections: B.readPlan(root).problems.length ? [] : await B.dataSummary(root) } : { problems: [], collections: [] }) };
     case 'rows':
       return { rows: await B.dataRows(root, String(b.name)) };
+    case 'live-data': {
+      const l = livePlace(root);
+      return { collections: await B.liveSummary(root, l.url, l.password) };
+    }
+    case 'live-rows': {
+      const l = livePlace(root);
+      return { rows: await B.liveRows(root, l.url, l.password, String(b.name)) };
+    }
     case 'who':
       if (d.busy(root)) throw new Error('Wait for the reply to finish first.');
       B.setWho(root, String(b.name), String(b.who));

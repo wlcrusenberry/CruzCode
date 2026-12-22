@@ -51,7 +51,7 @@ import { classify, extractText } from './extract.ts';
 import { detect, defaultTarget, scaffold } from './packaging.ts';
 import { scaffoldWindows } from './packaging-win.ts';
 import { uiDir } from './paths.ts';
-import { adoptLoginPath, openWith, zipFolder, IS_MAC } from './platform.ts';
+import { adoptLoginPath, openWith, zipFolder, IS_MAC, IS_WIN } from './platform.ts';
 import { vaultName, vaultGet, vaultSet, vaultDelete, VAULT_REF } from './vault.ts';
 import { HOLD_DAYS, listTrash, restoreFromTrash, purgeTrash, emptyTrash, putInTrash, updateTrash, onTrash, startTrashSweeper, trashItemDir } from './trash.ts';
 import type { TrashItem } from './trash.ts';
@@ -2464,6 +2464,10 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
         const chats = store.listConversations().filter((m) => m.projectId === id);
         if (chats.some((m) => runs.has(m.id) || starting.has(m.id))) return json(res, 409, { error: 'A chat in this project is still working. Stop it first, or wait.' });
         for (const m of chats) dropAgent(m.id);
+        // their previews and databases hold files in the folders that are about to move
+        const folders = new Set(chats.map((m) => m.folder).filter((f): f is string => !!f));
+        for (const f of folders) (stopApp(f), closeData(f));
+        if (folders.size) await new Promise((ok) => setTimeout(ok, IS_WIN ? 700 : 50));
         const t = store.deleteProjectEverything(id);
         log('info', `project ${id} deleted with everything (${chats.length} chats)`);
         pushState();

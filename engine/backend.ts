@@ -12,7 +12,7 @@ import type { ChildProcess } from 'node:child_process';
 import { templatesDir } from './paths.ts';
 import { IS_WIN, killTree } from './platform.ts';
 import { ensureTool, runTool, toolEnv } from './toolchain.ts';
-import { kindOf, readNotes, saveNotes, setDataPort } from './appbuild.ts';
+import { kindOf, setDataPort } from './appbuild.ts';
 import type { CheckResult } from './validate.ts';
 
 export type Who = 'only-me' | 'signed-in' | 'team' | 'everyone' | 'inbox';
@@ -90,6 +90,7 @@ export function rulesFor(who: Who) {
 }
 
 /** A stable id, so the same collection is the same one on this computer and once published. */
+const fieldId = (c: string, f: Field) => idOf([c, f.name, f.type, f.to ?? ''].join('.')); // another type is another field: a field's type can't change
 const idOf = (s: string) => 'cz' + crypto.createHash('sha256').update(s).digest('hex').slice(0, 13);
 /** The collections as PocketBase wants them. */
 export function toPocketBase(list: Collection[]) {
@@ -99,8 +100,9 @@ export function toPocketBase(list: Collection[]) {
     type: 'base',
     fields: [
       ...c.fields.map((f) => ({
-        id: idOf(`${c.name}.${f.name}`),
+        id: fieldId(c.name, f),
         name: f.name,
+        hidden: false,
         required: f.type === 'bool' || f.type === 'number' ? false : !!f.required, // PocketBase counts 0 and false as missing
         ...(f.type === 'link' ? { type: 'relation', collectionId: idOf(f.to!), maxSelect: 1, cascadeDelete: true } : f.type === 'select' ? { type: 'select', values: f.options, maxSelect: 1 } : f.type === 'json' ? { type: 'json', maxSize: 200_000 } : { type: f.type }),
       })),
@@ -113,6 +115,37 @@ export function toPocketBase(list: Collection[]) {
 }
 /** Accounts: people see and change only their own. */
 const USER_RULES = { listRule: 'id = @request.auth.id', viewRule: 'id = @request.auth.id', createRule: '', updateRule: 'id = @request.auth.id', deleteRule: 'id = @request.auth.id' };
+
+// Fits the plan onto a database that already holds data, here and once published. Data the plan no longer mentions is
+// locked, never deleted; a field it no longer mentions is kept but hidden and not required (or nothing could be saved
+// any more), and gives up its name if a new field has it. Plain old JavaScript: PocketBase runs this same text.
+const FIT = `function fit(have, want) {
+  var out = want.map(function (w) { return Object.assign({}, w, { fields: w.fields.slice() }); });
+  have.forEach(function (h) {
+    if (String(h.id).indexOf('cz') !== 0) return;
+    var w = out.filter(function (x) { return x.id === h.id; })[0];
+    if (!w) {
+      out.push(Object.assign({}, h, { listRule: null, viewRule: null, createRule: null, updateRule: null, deleteRule: null }));
+      return;
+    }
+    var names = w.fields.map(function (f) { return f.name; });
+    var ids = w.fields.map(function (f) { return f.id; });
+    h.fields.forEach(function (f) {
+      if (String(f.id).indexOf('cz') !== 0 || ids.indexOf(f.id) >= 0) return;
+      var old = Object.assign({}, f, { required: false, hidden: true });
+      if (names.indexOf(f.name) >= 0) old.name = f.name + '_old_' + String(f.id).slice(-5);
+      if (old.cascadeDelete) old.cascadeDelete = false;
+      w.fields.push(old);
+    });
+  });
+  return out;
+}`;
+const fit = new Function(`${FIT}; return fit;`)() as (have: any[], want: any[]) => any[];
+const allCollections = async (at: number | string, token: string) => {
+  const r = await call(at, 'GET', '/api/collections?perPage=500', undefined, token);
+  if (r.status !== 200) throw new Error(`The app's database didn't answer (${r.status}).`);
+  return r.body.items as any[];
+};
 
 // ---------- running it ----------
 
@@ -131,8 +164,8 @@ const freePort = (): Promise<number> =>
   });
 
 type Reply = { status: number; body: any };
-async function call(port: number, method: string, p: string, body?: any, token?: string): Promise<Reply> {
-  const r = await fetch(`http://127.0.0.1:${port}${p}`, { method, headers: { 'content-type': 'application/json', ...(token ? { authorization: token } : {}) }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(20_000) });
+async function call(at: number | string, method: string, p: string, body?: any, token?: string): Promise<Reply> {
+  const r = await fetch(`${typeof at === 'number' ? `http://127.0.0.1:${at}` : at}${p}`, { method, headers: { 'content-type': 'application/json', ...(token ? { authorization: token } : {}) }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(20_000) });
   return { status: r.status, body: await r.json().catch(() => ({})) };
 }
 
@@ -168,7 +201,7 @@ function applyPlan(db: Db, list: Collection[]): Promise<void> {
 async function applyNow(db: Db, list: Collection[]) {
   const key = JSON.stringify(list);
   if (db.applied === key) return;
-  const r = await call(db.port, 'PUT', '/api/collections/import', { collections: toPocketBase(list), deleteMissing: false }, db.token);
+  const r = await call(db.port, 'PUT', '/api/collections/import', { collections: fit(await allCollections(db.port, db.token), toPocketBase(list)), deleteMissing: false }, db.token);
   if (r.status !== 204 && r.status !== 200) throw new Error(`The data description was refused: ${r.body?.message ?? r.status} ${JSON.stringify(r.body?.data ?? {}).slice(0, 600)}`);
   const u = await call(db.port, 'PATCH', '/api/collections/users', USER_RULES, db.token);
   if (u.status !== 200) throw new Error(`Accounts couldn't be set up: ${u.body?.message}`);
@@ -183,9 +216,8 @@ export async function openData(root: string): Promise<{ port: number }> {
   if (!db || db.child.exitCode !== null) {
     let p = opening.get(root);
     if (!p) {
-      let password = String(readNotes(root).dataKey ?? '');
-      if (!password) saveNotes(root, { dataKey: (password = crypto.randomBytes(18).toString('hex')) });
-      p = startDb(path.join(root, '.cruzapp', 'data'), password).finally(() => opening.delete(root));
+      // a new password every time, never written down: nothing in the project's folder opens its database
+      p = startDb(path.join(root, '.cruzapp', 'data'), crypto.randomBytes(18).toString('hex')).finally(() => opening.delete(root));
       opening.set(root, p);
     }
     db = await p;
@@ -338,25 +370,61 @@ export async function dataCheck(root: string): Promise<CheckResult | null> {
   }
 }
 
-/** For publishing: one file PocketBase runs on its next start, bringing the live database to this app's description. */
-export function writeMigration(root: string): string {
+// ---------- the published database ----------
+
+/** One file PocketBase runs on its next start, bringing the live database to this app's description. Made new for every
+ *  publish, so going back to an earlier description also takes effect, and handed over directly: a file someone (or the
+ *  model) put in the project is never run. CRUZ_OWNER_KEY, a secret on the server, becomes the owner's password. */
+export function migrationFor(root: string): { name: string; body: string } {
   const { collections, problems } = readPlan(root);
   if (problems.length) throw new Error(problems.join('\n'));
-  const dir = path.join(root, 'data', 'pb_migrations');
-  fs.mkdirSync(dir, { recursive: true });
   const body = `// Written by CruzCode from data/collections.json. Don't edit: change that file and publish again.
 migrate((app) => {
-  app.importCollections(${JSON.stringify(toPocketBase(collections), null, 2).replaceAll('\n', '\n  ')}, false);
+  ${FIT.replaceAll('\n', '\n  ')}
+  const have = JSON.parse(JSON.stringify(app.findAllCollections('base')));
+  app.importCollections(fit(have, ${JSON.stringify(toPocketBase(collections), null, 2).replaceAll('\n', '\n  ')}), false);
   const users = app.findCollectionByNameOrId('users');
   Object.assign(users, ${JSON.stringify(USER_RULES)});
   app.save(users);
+  const key = $os.getenv('CRUZ_OWNER_KEY');
+  if (key) {
+    let owner;
+    try {
+      owner = app.findAuthRecordByEmail('_superusers', '${ADMIN}');
+    } catch (_) {
+      owner = new Record(app.findCollectionByNameOrId('_superusers'));
+      owner.set('email', '${ADMIN}');
+    }
+    owner.set('password', key);
+    app.save(owner);
+  }
 }, (app) => {});
 `;
-  const hash = crypto.createHash('sha256').update(body).digest('hex').slice(0, 10);
-  const have = fs.readdirSync(dir).filter((f) => f.endsWith('.js')).sort();
-  const last = have.at(-1);
-  if (last?.includes(hash)) return path.join(dir, last);
-  const f = path.join(dir, `${Math.floor(Date.now() / 1000)}_cruzcode_${hash}.js`);
-  fs.writeFileSync(f, body);
-  return f;
+  return { name: `${Date.now()}_cruzcode_${crypto.randomBytes(4).toString('hex')}.js`, body };
+}
+
+const signIn = async (url: string, password: string): Promise<string> => {
+  const a = await call(url, 'POST', '/api/collections/_superusers/auth-with-password', { identity: ADMIN, password });
+  if (!a.body?.token) throw new Error('CruzCode couldn’t open the published app’s data. Publish the app again to connect it.');
+  return a.body.token;
+};
+/** Compare the rules that are really in force in the published app with the user's choices. */
+export async function liveLeaks(root: string, url: string, password: string): Promise<string[]> {
+  const live = await allCollections(url, await signIn(url, password));
+  const want = toPocketBase(readPlan(root).collections);
+  const same = (a: any, b: any) => ['listRule', 'viewRule', 'createRule', 'updateRule', 'deleteRule'].every((k) => (a?.[k] ?? null) === (b[k] ?? null));
+  const locked = { listRule: null, viewRule: null, createRule: null, updateRule: null, deleteRule: null };
+  const bad = live.filter((c) => String(c.id).startsWith('cz') && !same(c, want.find((w) => w.id === c.id) ?? locked)).map((c) => String(c.name));
+  bad.push(...want.filter((w) => !live.some((c) => c.id === w.id)).map((w) => w.name));
+  if (!same(live.find((c) => c.name === 'users'), USER_RULES)) bad.push('accounts');
+  return bad;
+}
+/** What people saved or sent in the published app. */
+export async function liveSummary(root: string, url: string, password: string) {
+  const token = await signIn(url, password);
+  return Promise.all(readPlan(root).collections.map(async (c) => ({ name: c.name, count: (await call(url, 'GET', `/api/collections/${c.name}/records?perPage=1`, undefined, token)).body?.totalItems ?? 0 })));
+}
+export async function liveRows(root: string, url: string, password: string, name: string): Promise<any[]> {
+  if (!readPlan(root).collections.some((c) => c.name === name)) throw new Error('No such data');
+  return (await call(url, 'GET', `/api/collections/${name}/records?perPage=50&sort=-created`, undefined, await signIn(url, password))).body?.items ?? [];
 }

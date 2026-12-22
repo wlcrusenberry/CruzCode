@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 
 process.env.CRUZ_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'cruz-be-'));
 process.env.CRUZ_TOOLS ??= path.join(os.tmpdir(), 'cruz-test-tools');
@@ -88,18 +89,87 @@ test('the project database runs, keeps data through a change of plan, and the pu
   assert.equal((await api('GET', '/api/collections/lists/records')).items.length, 0);
 
   // published: a fresh PocketBase that only gets the migration file
-  const f = B.writeMigration(root);
-  assert.equal(B.writeMigration(root), f, 'unchanged data makes no new file');
-  const { runTool } = await import('../engine/toolchain.ts');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cruz-be-pub-'));
-  const r = await runTool(await ensureTool('pocketbase'), ['migrate', 'up', '--dir', path.join(dir, 'd'), '--migrationsDir', path.dirname(f)], { cwd: dir });
-  assert.ok(r.ok && /Applied \d+_cruzcode/.test(r.output), r.output.slice(-800));
+  const live = await published();
+  const { dir } = live;
+  await live.publish();
   const { DatabaseSync } = await import('node:sqlite');
   const db = new DatabaseSync(path.join(dir, 'd', 'data.db'), { readOnly: true });
   const row: any = db.prepare('select listRule from _collections where name = ?').get('lists');
   assert.equal(row.listRule, 'owner = @request.auth.id');
   assert.equal((db.prepare('select viewRule from _collections where name = ?').get('users') as any).viewRule, 'id = @request.auth.id');
   db.close();
+});
+
+/** A stand-in for the server on Fly.io: keeps its data, and gets one new migration file per publish. */
+async function published() {
+  const { runTool, toolEnv } = await import('../engine/toolchain.ts');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cruz-be-pub-'));
+  const bin = await ensureTool('pocketbase');
+  const mig = path.join(dir, 'm');
+  const publish = async () => {
+    fs.rmSync(mig, { recursive: true, force: true });
+    fs.mkdirSync(mig);
+    const f = B.migrationFor(root);
+    fs.writeFileSync(path.join(mig, f.name), f.body);
+    const r = await runTool(bin, ['migrate', 'up', '--dir', path.join(dir, 'd'), '--migrationsDir', mig], { cwd: dir, env: toolEnv({ CRUZ_OWNER_KEY: 'owner-password-1' }) });
+    assert.ok(r.ok && /Applied \d+_cruzcode/.test(r.output), r.output.slice(-800));
+  };
+  /** Run it for a moment, as the live site. */
+  const serve = async <T>(job: (url: string) => Promise<T>): Promise<T> => {
+    const port = 20000 + Math.floor(Math.random() * 20000);
+    const child = spawn(bin, ['serve', '--http', `127.0.0.1:${port}`, '--dir', path.join(dir, 'd'), '--migrationsDir', mig, '--automigrate=0'], { cwd: dir, stdio: 'ignore' });
+    const gone = new Promise((ok) => child.on('exit', ok));
+    try {
+      for (let i = 0; i < 100 && !(await fetch(`http://127.0.0.1:${port}/api/health`).then((r) => r.ok, () => false)); i++) await new Promise((r) => setTimeout(r, 50));
+      return await job(`http://127.0.0.1:${port}`);
+    } finally {
+      child.kill('SIGKILL');
+      await gone;
+    }
+  };
+  return { dir, publish, serve };
+}
+
+test('publishing over live data: going back to private really is private, and dropped or retyped fields don\'t block saving', async (t) => {
+  if (!online) return t.skip('no internet');
+  const live = await published();
+  const KEY = 'owner-password-1';
+  const lists = (who: string, fields: any[]) => [{ name: 'lists', who, fields }];
+  const amount = (type: string) => ({ name: 'amount', type, required: type === 'text' });
+  const send = async (url: string, p: string, body: any, token = '') => {
+    const r = await fetch(url + p, { method: 'POST', headers: { 'content-type': 'application/json', authorization: token }, body: JSON.stringify(body) });
+    return { status: r.status, body: (await r.json()) as any };
+  };
+  plan(lists('only-me', [text, amount('text'), { name: 'category', type: 'text', required: true }]));
+  await B.openData(root);
+  await live.publish();
+  plan([...lists('everyone', [text, amount('text'), { name: 'category', type: 'text', required: true }]), { name: 'extra', who: 'everyone', fields: [text] }]);
+  await B.openData(root);
+  await live.publish();
+  const me = await live.serve(async (url) => {
+    assert.deepEqual(await B.liveLeaks(root, url, KEY), []);
+    await send(url, '/api/collections/users/records', { email: 'a@example.test', password: 'longenough1', passwordConfirm: 'longenough1' });
+    const a = (await send(url, '/api/collections/users/auth-with-password', { identity: 'a@example.test', password: 'longenough1' })).body;
+    assert.equal((await send(url, '/api/collections/lists/records', { title: 'Milk', amount: 'two', category: 'x', owner: a.record.id }, a.token)).status, 200);
+    assert.equal((await B.liveRows(root, url, KEY, 'lists'))[0].title, 'Milk');
+    return a;
+  });
+  // back to the first choice, one field gone, one now a number, one collection gone
+  plan(lists('only-me', [text, amount('number')]));
+  assert.equal((await B.dataCheck(root))?.output, '', 'the database here takes the change too');
+  await live.serve(async (url) => assert.deepEqual((await B.liveLeaks(root, url, KEY)).sort(), ['extra', 'lists'], 'rules that are not the chosen ones are noticed'));
+  await live.publish();
+  await live.serve(async (url) => {
+    assert.deepEqual(await B.liveLeaks(root, url, KEY), []);
+    assert.equal(((await (await fetch(`${url}/api/collections/lists/records`)).json()) as any).items.length, 0, 'strangers see nothing');
+    assert.notEqual((await fetch(`${url}/api/collections/extra/records`)).status, 200, 'data the app no longer has is locked');
+    const r = await send(url, '/api/collections/lists/records', { title: 'Tea', amount: 3, owner: me.record.id }, me.token);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.amount, 3);
+    assert.ok(!('category' in r.body), 'the dropped field is hidden');
+    assert.deepEqual(await B.liveSummary(root, url, KEY), [{ name: 'lists', count: 2 }]);
+  });
+  await assert.rejects(live.serve((url) => B.liveRows(root, url, 'wrong', 'lists')), /couldn’t open the published/);
 });
 
 test('the preview and a check asking for the data at the same moment both succeed', async (t) => {
