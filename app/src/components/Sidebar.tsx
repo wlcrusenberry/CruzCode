@@ -4,7 +4,7 @@
 import { pickFolder } from './FolderPicker';
 import { useMemo, useState } from 'react';
 import clsx from 'clsx';
-import { Plus, Search, FolderKanban, Star, MoreHorizontal, Pencil, Trash2, PanelLeftClose, Settings, Code2, FolderInput, MessageSquare, ChevronRight, Folder, Tag } from 'lucide-react';
+import { Plus, Search, FolderKanban, Star, MoreHorizontal, Pencil, Trash2, PanelLeftClose, Settings, Code2, Globe, Smartphone, FolderInput, MessageSquare, ChevronRight, Folder, Tag } from 'lucide-react';
 import { useStore, activeConn } from '../store';
 import { api } from '../api';
 import { deletedToast, HOLD_NOTE } from '../lib/trash';
@@ -427,7 +427,7 @@ function ConvRow({ c, active, live }: { c: ConversationMeta; active: boolean; li
         />
       ) : (
         <button onClick={() => st.openConversation(c.id)} className="flex min-w-0 flex-1 items-center gap-2 px-2.5 py-1.5 text-left text-[13px]" title={c.preview}>
-          {c.mode === 'project' ? <Code2 size={13} className="shrink-0 text-muted" /> : null}
+          {c.build === 'web' ? <Globe size={13} className="shrink-0 text-muted" aria-label="Web app" /> : c.build === 'mobile' ? <Smartphone size={13} className="shrink-0 text-muted" aria-label="Phone app" /> : c.mode === 'project' ? <Code2 size={13} className="shrink-0 text-muted" /> : null}
           <span className={clsx('truncate', active ? 'text-fg' : 'text-fg-2')}>{c.title}</span>
           {live && <span className="pulse ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />}
         </button>

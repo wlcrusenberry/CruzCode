@@ -14,6 +14,10 @@ import type { Artifact } from '../lib/artifacts';
 import { kbd } from '../lib/platform';
 import { offersCode, chatToCode } from '../lib/tocode';
 import { CheckpointNote } from './Checkpoints';
+import { splitPlan } from '../lib/appstate';
+import { IdeaFallback, PlanCard } from './BuildModes';
+
+const NO_PLAN = { before: '', plan: null, after: '' };
 
 type Props = { node: Node; conv: Conversation; live?: { blocks: Block[]; status: string | null } | null; isLast: boolean; onEdit?: (n: Node) => void; versionOf: (key: string) => { version: number; versions: number } };
 
@@ -147,13 +151,20 @@ function AssistantMessage({ node, conv, live, isLast, versionOf }: { node: Node;
               const segs = parseSegments(b.text);
               return (
                 <div key={i} className="text-[15px]">
-                  {segs.map((s, k) =>
-                    s.kind === 'md' ? (
+                  {segs.map((s, k) => {
+                    const { before, plan, after } = s.kind === 'md' && conv.build === 'idea' ? splitPlan(s.text) : NO_PLAN;
+                    return s.kind === 'md' && plan ? (
+                      <div key={k}>
+                        {before.trim() && <Markdown text={before} streaming={false} />}
+                        <PlanCard plan={plan} streaming={streaming} />
+                        {after.trim() && <Markdown text={after} streaming={streaming && i === lastText} />}
+                      </div>
+                    ) : s.kind === 'md' ? (
                       s.text.trim() ? <Markdown key={k} text={s.text} streaming={streaming && i === lastText} /> : null
                     ) : (
                       <ArtifactCard key={k} art={s.art} artKey={`${node.id}:${artIndex++}`} versionOf={versionOf} />
-                    ),
-                  )}
+                    );
+                  })}
                 </div>
               );
             }
@@ -232,7 +243,8 @@ function AssistantMessage({ node, conv, live, isLast, versionOf }: { node: Node;
             <CircleStop size={13} /> Stopped
           </div>
         )}
-        {!streaming && isLast && conv.mode === 'chat' && !node.error && offersCode(conv.nodes[node.parent ?? '']?.content ?? '', text) && <DoInCode conv={conv} />}
+        {!streaming && isLast && conv.build === 'idea' && !node.error && !splitPlan(text).plan && <IdeaFallback conv={conv} text={text} />}
+        {!streaming && isLast && conv.mode === 'chat' && conv.build !== 'idea' && !node.error && offersCode(conv.nodes[node.parent ?? '']?.content ?? '', text) && <DoInCode conv={conv} />}
       </div>
       {!streaming && (
         <div className={clsx('mt-2 flex items-center gap-0.5 transition-opacity', isLast ? 'opacity-100' : 'opacity-0 group-hover/msg:opacity-100')}>

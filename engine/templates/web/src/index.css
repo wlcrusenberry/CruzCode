@@ -1,0 +1,14 @@
+@import 'tailwindcss';
+
+/* The app's look, in one place. Change these and the whole app follows. */
+@theme {
+  --color-brand: #0f766e;
+  --color-brand-dark: #115e59;
+  --color-paper: #fafaf9;
+  --color-ink: #1c1917;
+}
+
+body {
+  background: var(--color-paper);
+  color: var(--color-ink);
+}

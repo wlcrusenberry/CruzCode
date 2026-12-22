@@ -86,7 +86,7 @@ export function waves(jobs: Job[]): Job[][] | null {
 }
 
 export function fileList(root: string, max = 200): string {
-  const skip = new Set(['node_modules', '.git', 'dist', 'build', '.next', '.cache', '__pycache__', '.venv', 'venv', 'target', 'coverage', '.cruz']);
+  const skip = new Set(['node_modules', '.git', 'dist', 'build', '.next', '.cache', '__pycache__', '.venv', 'venv', 'target', 'coverage', '.cruz', '.cruzapp', '.expo']);
   const out: string[] = [];
   const walk = (dir: string, depth: number) => {
     let ents: fs.Dirent[] = [];

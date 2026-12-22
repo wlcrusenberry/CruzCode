@@ -13,6 +13,7 @@ import { listingText } from './skillformat.ts';
 import { getProject, knowledgeText } from './store.ts';
 import type { Conversation } from './store.ts';
 import { skillsDir } from './paths.ts';
+import { buildGuide, IDEA_GUIDE } from './buildprompt.ts';
 
 export const ARTIFACTS = `# Artifacts
 For substantial, self-contained content the user will want to view, run, reuse or save (web pages, apps, components, complete programs, documents, diagrams, SVG images), write an artifact instead of a plain code block:
@@ -120,9 +121,11 @@ export function systemPromptFor(o: PromptInput): string {
       core: customCore(cfg),
       extra: [cfg.appendSystemPrompt, ...extra].filter(Boolean).join('\n\n'),
     }).replace("runs in the user's terminal", 'runs on the user\'s Mac inside the CruzCode app').replace('Markdown is rendered in the terminal.', 'Markdown is rendered in the app.');
+    if (conv.build === 'web' || conv.build === 'mobile') return [directApplies(o.model, !!o.local, o.directMode) ? DIRECT_MODE : '', base, buildGuide(conv.build, conv.folder ?? o.cwd)].filter(Boolean).join('\n\n');
     return [directApplies(o.model, !!o.local, o.directMode) ? DIRECT_MODE : '', base, VALIDATE_PROJECT, `# Showing results\nFiles you write go straight to the project folder and the user sees them in the Files panel. When you create a web page or app, the user can preview its index.html live. Small standalone demos may also be given as artifacts:\n<artifact id="…" type="html|react|svg|markdown|mermaid" title="…">…</artifact>`, guide].filter(Boolean).join('\n\n');
   }
 
+  if (conv.build === 'idea') return [customCore(cfg) ?? CHAT_CORE, ...(directApplies(o.model, !!o.local, o.directMode) ? [DIRECT_MODE] : []), IDEA_GUIDE, ...extra].join('\n\n');
   const parts = [customCore(cfg) ?? CHAT_CORE, ...(directApplies(o.model, !!o.local, o.directMode) ? [DIRECT_MODE] : []), ARTIFACTS, VALIDATE_CHAT];
   parts.push(`# Environment\nDate: ${new Date().toISOString().slice(0, 10)}\nThe user is on ${osName()}. Model: ${o.model}.${conv.webSearch ? '\nYou have WebSearch and WebFetch tools: use them for current events, facts you are unsure of, and documentation.' : '\nYou have no internet access in this chat.'}\nThis is a chat: you cannot run commands, install software or touch the user's files here. When a request needs that (installing, compiling, building an app, .exe or .dmg, running code or tests), give what you can here, then tell the user in one line to click **Do it in Code mode** below your reply: CruzCode then switches this chat to Code mode in a project folder and does the request there.`);
   if (o.skills.some((s) => s.modelInvocable !== false)) parts.push(`# Skills\nThe user added these skills. When a request matches one, load it with the Skill tool first and follow its instructions:\n${o.skills.filter((s) => s.modelInvocable !== false).map((s) => `- ${s.name}${s.argumentHint ? ` ${s.argumentHint}` : ''}: ${listingText(s)}`).join('\n')}`);

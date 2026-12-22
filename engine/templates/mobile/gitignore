@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.expo/
+.cruzapp/
+.env
+.env.*
+*.local
+.DS_Store
+*.p8
+*.p12
+*.jks
+*.keystore
+*.mobileprovision
+credentials.json
+*.aab
+*.ipa
+*.apk

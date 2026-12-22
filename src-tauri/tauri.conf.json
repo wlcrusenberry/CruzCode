@@ -39,7 +39,8 @@
     ],
     "resources": {
       "../app/dist/": "ui/",
-      "../engine/skills/": "skills/"
+      "../engine/skills/": "skills/",
+      "../engine/templates/": "templates/"
     },
     "macOS": {
       "minimumSystemVersion": "12.0",

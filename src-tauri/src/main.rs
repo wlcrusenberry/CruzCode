@@ -23,6 +23,15 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The ports of the app previews the engine is running (Web App and Mobile App projects). The window may show those
+/// pages in a frame, and no others; each preview's address is http://127.0.0.1:<port>.
+#[derive(Default, Clone)]
+struct Previews(Arc<Mutex<std::collections::HashSet<u16>>>);
+
+fn is_preview(u: &tauri::Url, ports: &std::collections::HashSet<u16>) -> bool {
+    u.scheme() == "http" && u.host_str() == Some("127.0.0.1") && u.username().is_empty() && u.password().is_none() && u.port().is_some_and(|p| ports.contains(&p))
+}
+
 /// Start a program without a console window flashing up on Windows.
 fn quiet(c: &mut Command) -> &mut Command {
     #[cfg(windows)]
@@ -123,6 +132,13 @@ fn handle_update(app: &AppHandle, stdin: Arc<Mutex<Option<ChildStdin>>>, req: se
 fn handle_request(app: &AppHandle, stdin: Arc<Mutex<Option<ChildStdin>>>, req: serde_json::Value) {
     if matches!(req.get("kind").and_then(|k| k.as_str()), Some("checkUpdate") | Some("installUpdate")) {
         return handle_update(app, stdin, req);
+    }
+    // an app preview is starting: let the window show its address
+    if req.get("kind").and_then(|k| k.as_str()) == Some("previewOrigin") {
+        if let Some(p) = req.get("port").and_then(|p| p.as_u64()).and_then(|p| u16::try_from(p).ok()) {
+            lock(&app.state::<Previews>().0).insert(p);
+        }
+        return send(&stdin, serde_json::json!({ "id": req.get("id").cloned().unwrap_or(serde_json::Value::Null) }));
     }
     // the engine put a backup of the user's data back: start again so everything is read fresh
     if req.get("kind").and_then(|k| k.as_str()) == Some("relaunch") {
@@ -226,7 +242,19 @@ fn same_origin(u: &tauri::Url, engine: &tauri::Url) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::same_origin;
+    use super::{is_preview, same_origin};
+    #[test]
+    fn only_registered_previews() {
+        let ports = std::collections::HashSet::from([5199u16]);
+        let ok = |s: &str| s.parse::<tauri::Url>().map(|u| is_preview(&u, &ports)).unwrap_or(false);
+        assert!(ok("http://127.0.0.1:5199/a?b#c"));
+        assert!(!ok("http://127.0.0.1:5198/"));
+        assert!(!ok("http://127.0.0.1/"));
+        assert!(!ok("https://127.0.0.1:5199/"));
+        assert!(!ok("http://localhost:5199/"));
+        assert!(!ok("http://127.0.0.1:5199@evil.example/"));
+        assert!(!ok("http://x@127.0.0.1:5199/"));
+    }
     #[test]
     fn only_the_engines_own_pages() {
         let engine: tauri::Url = "http://127.0.0.1:47317/?token=abc".parse().unwrap();
@@ -246,6 +274,7 @@ mod tests {
 fn open_window(app: &AppHandle, url: &str) {
     let Ok(parsed) = url.parse::<tauri::Url>() else { return };
     let engine = parsed.clone();
+    let previews = app.state::<Previews>().inner().clone();
     let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(parsed));
     #[cfg(target_os = "macos")]
     let builder = builder.title_bar_style(tauri::TitleBarStyle::Visible);
@@ -260,7 +289,7 @@ fn open_window(app: &AppHandle, url: &str) {
             // stay on the engine's page; anything else opens in the default browser
             // compared as parsed parts, so an address like http://127.0.0.1:47317@elsewhere/ can't pass for the engine's
             let s = u.as_str();
-            if same_origin(u, &engine) || s.starts_with("about:blank") || u.scheme() == "blob" {
+            if same_origin(u, &engine) || is_preview(u, &lock(&previews.0)) || s.starts_with("about:blank") || u.scheme() == "blob" {
                 return true;
             }
             if s.starts_with("http://") || s.starts_with("https://") || s.starts_with("mailto:") {
@@ -391,6 +420,7 @@ fn main() {
                 let _ = w.set_focus();
             }
         }))
+        .manage(Previews::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_window_state::Builder::default().build())

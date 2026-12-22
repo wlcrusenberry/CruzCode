@@ -1,0 +1,103 @@
+// Saved data: the description's checks, CruzCode's own access rules, and the stranger test against a real PocketBase
+// (downloaded and checked once; skipped with a note when there is no internet).
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+process.env.CRUZ_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'cruz-be-'));
+process.env.CRUZ_TOOLS ??= path.join(os.tmpdir(), 'cruz-test-tools');
+const B = await import('../engine/backend.ts');
+const { ensureTool } = await import('../engine/toolchain.ts');
+const { scaffoldApp } = await import('../engine/appbuild.ts');
+
+let online = true;
+before(async () => {
+  await ensureTool('pocketbase').catch((e) => {
+    if (!/internet connection/.test(e.message)) throw e;
+    online = false;
+  });
+});
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cruz-be-app-'));
+after(() => B.closeAllData());
+const plan = (collections: any) => {
+  fs.mkdirSync(path.join(root, 'data'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'data', 'collections.json'), JSON.stringify({ collections }));
+};
+const text = { name: 'title', type: 'text', required: true };
+const ALL = [
+  { name: 'lists', who: 'only-me', fields: [text] },
+  { name: 'tasks', who: 'only-me', fields: [text, { name: 'done', type: 'bool', required: true }, { name: 'list', type: 'link', to: 'lists', required: true }] },
+  { name: 'posts', who: 'everyone', fields: [text, { name: 'kind', type: 'select', options: ['a', 'b'] }] },
+  { name: 'events', who: 'signed-in', fields: [text, { name: 'day', type: 'date' }, { name: 'extra', type: 'json' }] },
+  { name: 'shopping', who: 'team', fields: [text, { name: 'n', type: 'number' }] },
+  { name: 'messages', who: 'inbox', fields: [{ name: 'email', type: 'email', required: true }, { name: 'site', type: 'url' }] },
+] as any;
+
+test('mistakes in the description are explained', () => {
+  plan([{ name: 'My Tasks', who: 'admins', fields: [{ name: 'id', type: 'string' }, { name: 'k', type: 'select' }, { name: 'l', type: 'link', to: 'nope' }] }]);
+  const { collections, problems } = B.readPlan(root);
+  assert.equal(collections.length, 0);
+  assert.equal(problems.length, 6, problems.join('\n'));
+  plan([{ name: 'users', who: 'only-me', fields: [text] }]);
+  assert.match(B.readPlan(root).problems.join(), /accounts are built in/);
+});
+
+test('the rules CruzCode writes keep strangers out, for every choice', async (t) => {
+  if (!online) return t.skip('no internet');
+  assert.deepEqual(await B.strangerTest(ALL), []);
+});
+
+test('the stranger test catches mistakes', async (t) => {
+  if (!online) return t.skip('no internet');
+  const one = [ALL[0]];
+  const signed = '@request.auth.id != ""';
+  const plants: Record<string, any> = {
+    'open reads': { listRule: '', viewRule: '' },
+    'open single read': { viewRule: '' },
+    'any member reads': { listRule: signed, viewRule: signed },
+    'anyone changes': { updateRule: '' },
+    'any member deletes': { deleteRule: signed },
+    'no owner check': { createRule: signed },
+    'owner can change': { updateRule: 'owner = @request.auth.id' },
+    'locked out': { listRule: null, viewRule: null },
+  };
+  const found = await Promise.all(Object.values(plants).map((p) => B.strangerTest(one, (c) => c.map((x: any) => ({ ...x, ...p })))));
+  Object.keys(plants).forEach((k, i) => assert.ok(found[i].length, `missed: ${k}`));
+});
+
+test('the project database runs, keeps data through a change of plan, and the published form gives the same rules', async (t) => {
+  if (!online) return t.skip('no internet');
+  scaffoldApp(root, 'web', 'Lists');
+  plan([ALL[0]]);
+  assert.equal((await B.dataCheck(root))?.output, '');
+  assert.ok(fs.existsSync(path.join(root, 'src/lib/data.js')) && fs.existsSync(path.join(root, 'src/lib/dataPlace.js')));
+  const { port } = await B.openData(root);
+  const api = async (m: string, p: string, body?: any, token?: string) => (await fetch(`http://127.0.0.1:${port}${p}`, { method: m, headers: { 'content-type': 'application/json', ...(token ? { authorization: token } : {}) }, body: body && JSON.stringify(body) })).json() as any;
+  await api('POST', '/api/collections/users/records', { email: 'a@example.test', password: 'longenough1', passwordConfirm: 'longenough1' });
+  const me = await api('POST', '/api/collections/users/auth-with-password', { identity: 'a@example.test', password: 'longenough1' });
+  await api('POST', '/api/collections/lists/records', { title: 'Milk', owner: me.record.id }, me.token);
+  plan([{ ...ALL[0], who: 'everyone', fields: [text, { name: 'color', type: 'text' }] }, ALL[2]]);
+  await B.openData(root);
+  const seen = await api('GET', '/api/collections/lists/records');
+  assert.equal(seen.items[0].title, 'Milk');
+  assert.deepEqual((await B.dataSummary(root)).map((x) => [x.name, x.count]), [['lists', 1], ['posts', 0]]);
+  B.setWho(root, 'lists', 'only-me');
+  await B.openData(root);
+  assert.equal((await api('GET', '/api/collections/lists/records')).items.length, 0);
+
+  // published: a fresh PocketBase that only gets the migration file
+  const f = B.writeMigration(root);
+  assert.equal(B.writeMigration(root), f, 'unchanged data makes no new file');
+  const { runTool } = await import('../engine/toolchain.ts');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cruz-be-pub-'));
+  const r = await runTool(await ensureTool('pocketbase'), ['migrate', 'up', '--dir', path.join(dir, 'd'), '--migrationsDir', path.dirname(f)], { cwd: dir });
+  assert.ok(r.ok && /Applied \d+_cruzcode/.test(r.output), r.output.slice(-800));
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(path.join(dir, 'd', 'data.db'), { readOnly: true });
+  const row: any = db.prepare('select listRule from _collections where name = ?').get('lists');
+  assert.equal(row.listRule, 'owner = @request.auth.id');
+  assert.equal((db.prepare('select viewRule from _collections where name = ?').get('users') as any).viewRule, 'id = @request.auth.id');
+  db.close();
+});

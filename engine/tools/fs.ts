@@ -29,11 +29,21 @@ function isBinary(buf: Buffer) {
   return false;
 }
 
+/** CruzCode's own starter screen in a new app: there's nothing of the user's in it to lose. */
+const isStarterFile = (file: string) => {
+  try {
+    return /(^|[\\/])App\.jsx?$/.test(file) && fs.readFileSync(file, 'utf8').startsWith('// The first screen. CruzCode replaces this with your app.');
+  } catch {
+    return false;
+  }
+};
+
 /** Write needs a fresh Read so it never overwrites what the model hasn't seen. An assisted Edit does not: it only
  *  replaces text that is in the file right now, which already proves the model knows what it is changing. */
 function mustHaveRead(file: string, ctx: ToolContext, exactEdit = false) {
   if (exactEdit) return;
   const seen = ctx.state.readFiles.get(file);
+  if (seen === undefined && isStarterFile(file)) return;
   if (seen === undefined) throw new ToolError(`You must Read ${file} before changing it.`);
   const now = fs.statSync(file).mtimeMs;
   if (now > seen + 1) throw new ToolError(`${file} changed on disk since you read it (by the user or a command). Read it again first.`);

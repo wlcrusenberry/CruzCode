@@ -58,6 +58,11 @@ import type { TrashItem } from './trash.ts';
 import { beforeTurn, afterTurn, needsFirstCopy, sweepGuards } from './guard.ts';
 import { saveCheckpoint, listCheckpoints, planRestore, restoreCheckpoint, DEFAULT_KEEP_DAYS } from './checkpoints.ts';
 import { checkModel } from './modelcheck.ts';
+import { onApp, openApp, scaffoldApp, setAllowOrigin, stopAllApps, stopApp } from './appbuild.ts';
+import { closeAllData, closeData, openData, usesData } from './backend.ts';
+import { appChecks } from './appchecks.ts';
+import { appAction, isBuild, keysRoute, rememberReport } from './buildapi.ts';
+import type { BuildDeps } from './buildapi.ts';
 import { makeBackup, listBackups, restoreBackup } from './backup.ts';
 import { routeStats, recordOutcome, resetRouteStats } from './routestats.ts';
 import { knowledgeTool, needsSearch, embedKnowledge, embeddingModel } from './knowledge.ts';
@@ -609,7 +614,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     const hasKnowledge = !!store.getProject(c.projectId)?.knowledge.length;
     const skillKey = discoverSkills(c.mode === "project" ? (folder ?? null) : null).map((s) => s.name).join(',');
     const shared = g.crossChat === true;
-    const key = `${c.mode}|${folder}|${profileName}|${provider.model}|${c.webSearch ? 1 : 0}|${shared ? 1 : 0}|${hasKnowledge ? 1 : 0}|${skillKey}|${JSON.stringify(g.profiles[profileName])}`;
+    const key = `${c.mode}|${c.build ?? ''}|${folder}|${profileName}|${provider.model}|${c.webSearch ? 1 : 0}|${shared ? 1 : 0}|${hasKnowledge ? 1 : 0}|${skillKey}|${JSON.stringify(g.profiles[profileName])}`;
     const cached = agents.get(c.id);
     if (cached?.key === key) return cached.agent;
 
@@ -724,11 +729,45 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     log('info', `project ${proj.id} → new folder ${folder}`);
     return folder;
   };
+  // ---------- Web App and Mobile App projects (appbuild.ts, buildapi.ts) ----------
+  const startPreview = (root: string, kind: 'web' | 'mobile') =>
+    void openApp(root, kind)
+      .then(() => (usesData(root) ? openData(root) : null))
+      .catch((e) => log('warn', `preview of ${root}: ${e?.message ?? e}`));
+  if (viaHost()) setAllowOrigin((p) => Promise.race([hostRequest({ kind: 'previewOrigin', port: p }), new Promise((r) => setTimeout(r, 2000))]).then(() => {}));
+  onApp((root) => broadcast({ type: 'app', root }));
+  const buildDeps: BuildDeps = {
+    broadcast,
+    log: (level, text) => log(level, text),
+    pickSavePath,
+    busy: (root) =>
+      [...runs.values()].some((r) => {
+        const rc = store.getConversation(r.convId);
+        return !!rc?.folder && path.resolve(rc.folder) === path.resolve(root);
+      }),
+  };
+  /** The previews and databases started here end with the app. */
+  const stopPreviews = () => {
+    stopAllApps();
+    closeAllData();
+  };
+  process.on('exit', stopPreviews);
   const newConversation = (b: any) => {
     const g = globalCfg();
     const proj = store.getProject(b.projectId);
-    const mode = b.mode === 'project' ? 'project' : 'chat';
+    const build = ['web', 'mobile', 'idea'].includes(b.build) ? (b.build as Conversation['build']) : undefined;
+    const mode = build === 'idea' ? 'chat' : build || b.mode === 'project' ? 'project' : 'chat';
+    if (build === 'web' || build === 'mobile') {
+      // an app gets a folder of its own with the starter app in it, and its preview starts at once
+      const name = String(b.appName || '').trim() || 'My app';
+      b.folder = b.folder ?? makeProjectFolder(b.appName ? name : titleFrom(String(b.text ?? '')) || name);
+      scaffoldApp(b.folder, build, name);
+      b.permissionMode ??= g.permissionMode === 'yolo' ? 'yolo' : 'acceptEdits'; // its own folder, with checkpoints: no asking per file
+      startPreview(b.folder, build);
+    }
     return store.createConversation({
+      ...(build ? { build } : {}),
+      ...(b.appName ? { title: String(b.appName).slice(0, 60) } : {}),
       projectId: proj?.id ?? null,
       mode,
       folder: b.folder ?? (mode === 'project' && proj ? projectFolder(proj) : (proj?.folder ?? null)),
@@ -804,19 +843,35 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
   const validateTurn = async (run: Run, c: Conversation, agent: Agent, final: string): Promise<string> => {
     const MAX = 3;
     if (c.mode === 'project') {
-      if (!run.worked) return final;
+      if (!run.worked || (c.build && c.permissionMode === 'plan')) return final;
       for (let attempt = 1; attempt <= MAX && !run.stopped; attempt++) {
         const root = c.folder!;
-        const checks = detectChecks(root, [...run.changed]);
-        const statics = staticChecks(root, [...run.changed]);
+        const building = isBuild(c);
+        const checks = building ? [] : detectChecks(root, [...run.changed]);
+        const statics = building ? [] : staticChecks(root, [...run.changed]);
         // run the app too, when code changed and the project has a dev/start script
         const codeChanged = [...run.changed].some((f) => !/\.(md|txt|png|jpe?g|gif|svg|ico)$/i.test(f));
-        const appRun = codeChanged && globalCfg().runCheck !== false ? appRunCommand(root) : null;
-        if (!checks.length && !statics.length && !appRun) return final;
-        if (attempt === 1) vlog(run, `Validating: ${[...statics.map((x) => x.label), ...checks.map((x) => x.label), ...(appRun ? [appRun.label] : [])].join(', ')}`);
+        const appRun = !building && codeChanged && globalCfg().runCheck !== false ? appRunCommand(root) : null;
+        if (!building && !checks.length && !statics.length && !appRun) return final;
+        if (attempt === 1 && !building) vlog(run, `Validating: ${[...statics.map((x) => x.label), ...checks.map((x) => x.label), ...(appRun ? [appRun.label] : [])].join(', ')}`);
         run.status = 'Validating…';
         broadcast({ type: 'status', conv: run.convId, node: run.nodeId, text: 'Validating…' });
         const results: CheckResult[] = [...statics];
+        if (building) {
+          const say = (t: string) => {
+            run.status = t;
+            broadcast({ type: 'status', conv: run.convId, node: run.nodeId, text: t });
+          };
+          try {
+            results.push(...(await appChecks(root, c.build as 'web' | 'mobile', { say, reload: () => broadcast({ type: 'app_reload', root }), onReport: (r) => rememberReport(root, r), signal: run.abort.signal })));
+          } catch (e: any) {
+            // not something the model can fix (no internet for a package, a missing tool)
+            vlog(run, `Couldn't check the app: ${e?.message ?? e}`);
+            return final;
+          }
+          if (run.stopped) return final;
+          broadcast({ type: 'app', root });
+        }
         for (const ch of checks) {
           if (run.stopped) return final;
           const r = await runCheck(ch, root, run.abort.signal);
@@ -1211,7 +1266,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     }
     return abs;
   };
-  const SKIP = new Set(['.git', 'node_modules', '.venv', '.venv-build', 'venv', '__pycache__', '.DS_Store', '.next', '.cache', 'target', '.build', 'DerivedData', '.cruz']);
+  const SKIP = new Set(['.git', 'node_modules', '.venv', '.venv-build', 'venv', '__pycache__', '.DS_Store', '.next', '.cache', 'target', '.build', 'DerivedData', '.cruz', '.cruzapp', '.expo']);
   const tree = (root: string) => {
     const out: { path: string; dir: boolean; size: number; mtime: number }[] = [];
     const walk = (d: string, depth: number) => {
@@ -1423,6 +1478,18 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
         const out = await G.action(root, gm[1], b, token);
         if (['commit', 'checkout', 'merge', 'pull', 'discard', 'stash-pop', 'init'].includes(gm[1])) broadcast({ type: 'fs_changed', root });
         return json(res, 200, out);
+      }
+      const am = p.match(/^\/api\/app\/([\w-]+)\/([\w-]+)$/);
+      if (am) {
+        const c = store.getConversation(am[1]);
+        if (!isBuild(c)) return json(res, 404, { error: 'This chat isn’t building an app.' });
+        // a paired phone can look and check; running programs, keys and publishing stay on the computer
+        if (remote && !['state', 'check', 'data'].includes(am[2])) return json(res, 403, { error: 'Only the CruzCode app on this computer can do that.' });
+        return json(res, 200, await appAction(c, am[2], req.method === 'POST' ? await readBody(req) : {}, buildDeps));
+      }
+      if (p === '/api/publish-keys') {
+        if (remote) return json(res, 403, { error: 'Only the CruzCode app on this computer can do that.' });
+        return json(res, 200, await keysRoute(req.method ?? 'GET', req.method === 'POST' ? await readBody(req) : {}));
       }
       const m = p.match(/^\/api\/(conversations|projects)\/([\w-]+)(?:\/([\w-]+))?(?:\/([\w-]+))?$/);
       if (m) return await entityRoute(req, res, m[1], m[2], m[3], m[4], remote);
@@ -2327,7 +2394,8 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
         const b = await readBody(req);
         if (b.permissionMode !== undefined && !['default', 'acceptEdits', 'plan', 'yolo'].includes(b.permissionMode)) return json(res, 400, { error: 'Unknown permission mode' });
         if (b.categoryId && !store.listCategories().chats.some((x) => x.id === b.categoryId)) return json(res, 400, { error: 'That category no longer exists.' });
-        for (const k of ['title', 'starred', 'projectId', 'categoryId', 'mode', 'folder', 'model', 'profile', 'permissionMode', 'webSearch'] as const) if (b[k] !== undefined) (c as any)[k] = b[k];
+        for (const k of ['title', 'starred', 'projectId', 'categoryId', 'mode', 'build', 'folder', 'model', 'profile', 'permissionMode', 'webSearch'] as const) if (b[k] !== undefined) (c as any)[k] = b[k];
+        store.normalizeConversation(c); // the kind of app only means something in its own mode
         if (b.current && c.nodes[b.current]) c.current = store.deepestLeaf(c, b.current);
         const agent = agents.get(c.id)?.agent;
         if (agent && b.permissionMode && c.mode === 'project') agent.mode = allowedMode(b.permissionMode);
@@ -2362,6 +2430,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       if (req.method === 'POST' && action === 'delete') {
         if (runs.has(id)) return json(res, 409, { error: 'Stop it first' });
         dropAgent(id);
+        if (isBuild(c) && !store.listConversations().some((x) => x.id !== id && x.folder === c.folder)) (stopApp(c.folder), closeData(c.folder));
         const t = store.deleteConversation(id);
         pushState();
         return json(res, 200, { ok: true, trashed: t?.id });
@@ -2501,6 +2570,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     url,
     port,
     close: () => {
+      stopPreviews();
       server.close();
       devices.close();
     },

@@ -12,6 +12,9 @@ import { Composer } from './Composer';
 import { Menu, Button, CruzMark, Spinner } from './ui';
 import type { Node, PermissionMode } from '../types';
 import { collectArtifacts } from '../lib/artifacts';
+import { isBuild } from '../lib/appstate';
+import { IdeaLink, MODE_INFO, modeOf } from './BuildModes';
+import { checkApplication, useIsChecking } from './AppChecks';
 import { setAutoApprove } from '../lib/autoapprove';
 import { kbd, PACKAGE, FILE_MANAGER, THIS_COMPUTER } from '../lib/platform';
 
@@ -94,7 +97,7 @@ export function ChatView() {
       <ChatHeader />
       <div ref={scroller} onScroll={onScroll} className="relative min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-[var(--chat-width,768px)] flex-col gap-7 px-6 pt-6 pb-10 [html[data-device=phone]_&]:gap-5 [html[data-device=phone]_&]:px-3 [html[data-device=phone]_&]:pt-4">
-          {path.length === 0 && <EmptyConversation mode={conv.mode} folder={conv.folder} />}
+          {path.length === 0 && <EmptyConversation mode={conv.mode} build={conv.build} folder={conv.folder} />}
           {path.map((n, i) => (
             <ErrorBoundary key={n.id} label="This message" resetKey={n.content.length + (n.blocks?.length ?? 0) + (liveHere?.node === n.id ? liveHere.blocks.length : 0)}>
             <Message
@@ -179,7 +182,7 @@ function ChatHeader() {
           </button>
         )}
       </div>
-      <ModeToggle conv={conv} />
+      {isBuild(conv) ? <BuildHeader /> : <ModeToggle conv={conv} />}
       {proj && (
         <Menu
           align="right"
@@ -203,7 +206,7 @@ function ChatHeader() {
           {contextPct}%
         </div>
       )}
-      {proj && (
+      {proj && !isBuild(conv) && (
         <>
           <Button variant="ghost" size="sm" onClick={() => useStore.getState().setModal({ kind: 'package' })} title={`Package this project as ${PACKAGE.short}`}>
             <Package size={14} /> <span className={clsx('[html[data-device=phone]_&]:hidden', panel.open && 'hidden 2xl:inline')}>Package</span>
@@ -222,7 +225,7 @@ function ChatHeader() {
           </Button>
         </>
       )}
-      <Button variant="ghost" size="icon" title={`Artifacts panel (${kbd('⌘\\')})`} onClick={() => setPanel({ open: !(panel.open && panel.tab === 'artifact'), tab: 'artifact' })} className={clsx(panel.open && panel.tab === 'artifact' && 'text-accent')}>
+      <Button variant="ghost" size="icon" title={isBuild(conv) ? 'Show or hide the app' : `Artifacts panel (${kbd('⌘\\')})`} onClick={() => (isBuild(conv) ? setPanel({ open: !panel.open }) : setPanel({ open: !(panel.open && panel.tab === 'artifact'), tab: 'artifact' }))} className={clsx(panel.open && panel.tab === 'artifact' && 'text-accent')}>
         <PanelRight size={16} />
       </Button>
       <Menu
@@ -254,6 +257,24 @@ function ChatHeader() {
   );
 }
 
+/** In a Web App or Mobile App chat: what kind it is, and Check Application, always one click away. */
+function BuildHeader() {
+  const conv = useStore((s) => s.conv)!;
+  const live = useStore((s) => s.live);
+  const checking = useIsChecking();
+  const m = MODE_INFO[modeOf(conv)];
+  return (
+    <>
+      <span className="flex shrink-0 items-center gap-1.5 text-[12px] text-fg-2 [html[data-device=phone]_&]:hidden" title={m.hint}>
+        <m.icon size={13} /> {m.label}
+      </span>
+      <Button size="sm" onClick={checkApplication} disabled={checking || !!live} title="Compare the app with the rules and look for problems">
+        {checking ? <Spinner size={12} /> : <ShieldCheck size={13} />} <span className="[html[data-device=phone]_&]:hidden">Check Application</span>
+      </Button>
+    </>
+  );
+}
+
 /** Chat ↔ Code switch shown in every conversation's header; always reflects the live mode. */
 function ModeToggle({ conv }: { conv: { id: string; mode: 'chat' | 'project'; folder?: string | null; title?: string } }) {
   const [busy, setBusy] = useState(false);
@@ -282,6 +303,28 @@ const GREETINGS = () => {
   return h < 5 ? 'Up late?' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
 };
 
+const APP_STARTERS = {
+  web: [
+    { icon: LayoutTemplate, text: 'A booking page for a dog groomer: services with prices, a week of free times, and a form' },
+    { icon: Boxes, text: 'A shared shopping list my family can log in to and tick off together' },
+    { icon: Sparkles, text: 'A habit tracker with a weekly grid and streaks' },
+    { icon: FileCode2, text: 'A unit converter for cooking: cups, grams, ounces and milliliters' },
+  ],
+  mobile: [
+    { icon: Boxes, text: 'A plant watering reminder list: each plant shows the days until it needs water' },
+    { icon: Sparkles, text: 'A workout timer with rounds, rest, and a big countdown' },
+    { icon: LayoutTemplate, text: 'A tip calculator that splits the bill between friends' },
+    { icon: FileCode2, text: 'A reading log: books, pages read today, and a yearly goal' },
+  ],
+  idea: [
+    { icon: Sparkles, text: 'I run a small bakery and take orders by phone. It gets messy. What could help?' },
+    { icon: Boxes, text: 'I want an app that helps my kids do their chores' },
+    { icon: LayoutTemplate, text: 'I have an idea for an app but don’t know if it should be on phones or the web' },
+    { icon: FileCode2, text: 'I want to track my car’s repairs and what they cost' },
+  ],
+};
+const startersFor = (mode: 'chat' | 'project', build?: string) => (build && build in APP_STARTERS ? APP_STARTERS[build as keyof typeof APP_STARTERS] : STARTERS[mode]);
+
 const STARTERS = {
   chat: [
     { icon: LayoutTemplate, text: 'Build a polished landing page for a coffee shop as an HTML artifact' },
@@ -306,16 +349,16 @@ function fillComposer(t: string) {
   ta.focus();
 }
 
-function EmptyConversation({ mode, folder }: { mode: 'chat' | 'project'; folder?: string | null }) {
+function EmptyConversation({ mode, build, folder }: { mode: 'chat' | 'project'; build?: string; folder?: string | null }) {
   return (
     <div className="flex flex-col items-center pt-[14vh] text-center">
       <CruzMark size={30} />
-      <h2 className="mt-3 font-serif text-[26px]">{mode === 'project' && folder ? folder.split('/').pop() : 'New chat'}</h2>
+      <h2 className="mt-3 font-serif text-[26px]">{mode === 'project' && folder ? folder.split(/[\\/]/).pop() : 'New chat'}</h2>
       <p className="mt-1 max-w-md text-[13.5px] text-fg-2">
         {mode === 'project' ? 'CruzCode can read, write and run code in this folder. Describe what to build or change.' : 'Ask anything, or ask for a web page, app, document or diagram.'}
       </p>
       <div className="mt-6 grid w-full grid-cols-1 gap-2 sm:grid-cols-2">
-        {STARTERS[mode].map((s) => (
+        {startersFor(mode, build).map((s) => (
           <button key={s.text} onClick={() => fillComposer(s.text)} className="flex items-start gap-2.5 rounded-xl border border-line px-3.5 py-2.5 text-left text-[13px] text-fg-2 hover:border-line-2 hover:bg-hover hover:text-fg">
             <s.icon size={15} className="mt-0.5 shrink-0 text-muted" />
             {s.text}
@@ -344,8 +387,9 @@ function Welcome() {
         ) : (
           <>
             <Composer conv={null} autoFocus />
+            {draft.mode === 'chat' && <IdeaLink />}
             <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {STARTERS[draft.mode].map((s) => (
+              {startersFor(draft.mode, draft.build).map((s) => (
                 <button key={s.text} onClick={() => fill(s.text)} className="flex items-start gap-2.5 rounded-xl border border-line px-3.5 py-2.5 text-left text-[13px] text-fg-2 hover:border-line-2 hover:bg-hover hover:text-fg">
                   <s.icon size={15} className="mt-0.5 shrink-0 text-muted" />
                   {s.text}

@@ -74,6 +74,8 @@ export type Conversation = {
   categoryId?: string | null;
   /** chat: Claude.ai-style chat with artifacts. project: the coding agent working in `folder`. */
   mode: 'chat' | 'project';
+  /** web, mobile: Code mode building an app with a live preview (appbuild.ts). idea: a chat that shapes an idea into a plan. */
+  build?: 'web' | 'mobile' | 'idea';
   folder?: string | null;
   profile?: string;
   model?: string;
@@ -84,7 +86,7 @@ export type Conversation = {
   current: string | null;
 };
 
-export type ConversationMeta = Pick<Conversation, 'id' | 'title' | 'createdAt' | 'updatedAt' | 'starred' | 'projectId' | 'categoryId' | 'mode' | 'folder' | 'model' | 'permissionMode'> & { preview: string };
+export type ConversationMeta = Pick<Conversation, 'id' | 'title' | 'createdAt' | 'updatedAt' | 'starred' | 'projectId' | 'categoryId' | 'mode' | 'build' | 'folder' | 'model' | 'permissionMode'> & { preview: string };
 
 const convFile = (id: string) => path.join(dir('conversations'), `${id.replace(/[^\w-]/g, '')}.json`);
 const convCache = new Map<string, Conversation>();
@@ -114,6 +116,7 @@ export function normalizeConversation(raw: any, id?: string): Conversation | und
   if (typeof c.current !== 'string' || !nodes[c.current]) c.current = Object.values(nodes).sort((a, b) => b.createdAt - a.createdAt)[0]?.id ?? null;
   if (typeof c.title !== 'string') c.title = 'Untitled';
   if (c.mode !== 'chat' && c.mode !== 'project') c.mode = 'chat';
+  if (c.build !== undefined && !(c.mode === 'project' ? ['web', 'mobile'] : ['idea']).includes(c.build)) delete c.build;
   if (typeof c.createdAt !== 'number') c.createdAt = 0;
   if (typeof c.updatedAt !== 'number') c.updatedAt = c.createdAt;
   return c;
@@ -121,7 +124,7 @@ export function normalizeConversation(raw: any, id?: string): Conversation | und
 
 function metaOf(c: Conversation): ConversationMeta {
   const first = Object.values(c.nodes).find((n) => n.role === 'user' && !n.parent);
-  return { id: c.id, title: c.title, createdAt: c.createdAt, updatedAt: c.updatedAt, starred: c.starred, projectId: c.projectId, categoryId: c.categoryId ?? null, mode: c.mode, folder: c.folder, model: c.model, permissionMode: c.permissionMode, preview: (first?.content ?? '').slice(0, 140) };
+  return { id: c.id, title: c.title, createdAt: c.createdAt, updatedAt: c.updatedAt, starred: c.starred, projectId: c.projectId, categoryId: c.categoryId ?? null, mode: c.mode, build: c.build, folder: c.folder, model: c.model, permissionMode: c.permissionMode, preview: (first?.content ?? '').slice(0, 140) };
 }
 
 export function listConversations(): ConversationMeta[] {

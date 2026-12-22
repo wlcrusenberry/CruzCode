@@ -4,9 +4,10 @@ import { api, connectEvents, openLinksInBrowser } from './api';
 import { applyEvent } from '@engine/blocks.ts';
 import type { Block, Conversation, ServerState, Node } from './types';
 import type { Artifact } from './lib/artifacts';
+import { appEvent, isBuild } from './lib/appstate';
 
 export type View = { kind: 'chat' } | { kind: 'projects' } | { kind: 'project'; id: string } | { kind: 'trash' };
-export type PanelTab = 'artifact' | 'files' | 'preview' | 'git' | 'checkpoints';
+export type PanelTab = 'artifact' | 'files' | 'preview' | 'git' | 'checkpoints' | 'app' | 'check' | 'data' | 'publish';
 export type Toast = { id: number; text: string; kind?: 'ok' | 'err' | 'info'; action?: { label: string; run: () => void } };
 
 type Live = { conv: string; node: string; blocks: Block[]; status: string | null };
@@ -24,12 +25,12 @@ type S = {
   /** Every reply streaming now, by conversation: chats run in parallel. */
   lives: Record<string, Live>;
   /** Draft settings for the next new chat. */
-  draft: { mode: 'chat' | 'project'; folder: string | null; projectId: string | null; webSearch: boolean; model?: string; profile?: string };
+  draft: { mode: 'chat' | 'project'; build?: 'web' | 'mobile' | 'idea'; folder: string | null; projectId: string | null; webSearch: boolean; model?: string; profile?: string };
   /** goes up when a project folder's checkpoints change (the panel reloads) */
   checkpointsTick: number;
   panel: { open: boolean; tab: PanelTab; artifactKey: string | null; adhoc: Artifact | null; file: string | null; width: number };
   sidebarOpen: boolean;
-  modal: null | { kind: 'settings'; tab?: string } | { kind: 'search' } | { kind: 'shortcuts' } | { kind: 'package' } | { kind: 'newProject' } | { kind: 'publish' } | { kind: 'folders'; prompt: string; done: (path: string | null) => void } | { kind: 'feedback'; tab?: import('./components/ReportProblem').FeedbackKind } | { kind: 'update'; update: import('./lib/updates').UpdateInfo };
+  modal: null | { kind: 'settings'; tab?: string } | { kind: 'search' } | { kind: 'guide'; id: string; back?: S['modal'] } | { kind: 'appDetails' } | { kind: 'appIcon' } | { kind: 'shortcuts' } | { kind: 'package' } | { kind: 'newProject' } | { kind: 'publish' } | { kind: 'folders'; prompt: string; done: (path: string | null) => void } | { kind: 'feedback'; tab?: import('./components/ReportProblem').FeedbackKind } | { kind: 'update'; update: import('./lib/updates').UpdateInfo };
   toasts: Toast[];
   /** The guided tour is showing. */
   tour: boolean;
@@ -99,7 +100,7 @@ export const useStore = create<S>((set, get) => ({
       if (get().convId !== id) return;
       localStorage.setItem('cruz.lastConv', id);
       const p = get().panel;
-      set({ conv: r.conv, contextPct: r.contextPct, panel: { ...p, artifactKey: null, adhoc: null, file: null, open: r.conv.mode === 'project' ? p.open : false, tab: r.conv.mode === 'project' ? 'files' : 'artifact' } });
+      set({ conv: r.conv, contextPct: r.contextPct, panel: { ...p, artifactKey: null, adhoc: null, file: null, open: isBuild(r.conv) ? get().device !== 'phone' : r.conv.mode === 'project' ? p.open : false, tab: isBuild(r.conv) ? 'app' : r.conv.mode === 'project' ? 'files' : 'artifact' } });
     } catch {
       localStorage.removeItem('cruz.lastConv');
       set({ conv: null, convId: null });
@@ -195,6 +196,11 @@ export function handleEvent(e: any) {
         if (e.node) return { ...l, [e.conv]: { conv: e.conv, node: e.node, blocks: [], status: e.text } };
         return l;
       });
+      break;
+    case 'app':
+    case 'app_reload':
+    case 'app_job':
+      appEvent(e);
       break;
     case 'checkpoints':
       useStore.setState({ checkpointsTick: st.checkpointsTick + 1 });

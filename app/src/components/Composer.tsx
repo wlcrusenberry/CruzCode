@@ -6,6 +6,8 @@ import { CheckBadge } from './ModelCheck';
 import clsx from 'clsx';
 import { ArrowUp, Square, Paperclip, X, FileText, Globe, Code2, MessageSquare, Folder, ChevronDown, Check, Settings2, Eye, Wrench, Brain, Loader2, Sparkles, AlertTriangle } from 'lucide-react';
 import { api, fileToBase64, attachmentUrl } from '../api';
+import { isBuild } from '../lib/appstate';
+import { MODE_INFO } from './BuildModes';
 import { enterCode } from '../lib/tocode';
 import { useStore, activeConn, stopConversation } from '../store';
 import type { Attachment, Conversation, ModelInfo } from '../types';
@@ -38,6 +40,7 @@ export function Composer({ conv, editing, onCancelEdit, onEditLast, autoFocus, p
   const busy = !!live;
   const mode = conv?.mode ?? draft.mode;
   const folder = conv ? conv.folder : draft.folder;
+  const building = conv ? conv.build : draft.build;
   const webSearch = conv?.webSearch ?? draft.webSearch;
 
   useEffect(() => {
@@ -81,13 +84,13 @@ export function Composer({ conv, editing, onCancelEdit, onEditLast, autoFocus, p
     if ((!t && !atts.length) || busy || files.some((f) => f.uploading)) return;
     const st = useStore.getState();
     // a new chat in a project gets the project's folder, made on first send if the project has none
-    if (mode === 'project' && !folder && !(!conv && draft.projectId)) {
+    if (mode === 'project' && !folder && !building && !(!conv && draft.projectId)) {
       st.toast('Choose a project folder first (the folder button below).', 'err');
       return;
     }
     const body: any = { text: t, attachments: atts };
     if (conv) body.conv = conv.id;
-    else Object.assign(body, { mode: draft.mode, folder: draft.folder, projectId: draft.projectId, webSearch: draft.webSearch, model: draft.model, profile: draft.profile, permissionMode: (draft as any).permissionMode });
+    else Object.assign(body, { mode: draft.mode, build: draft.build, folder: draft.build ? undefined : draft.folder, projectId: draft.projectId, webSearch: draft.webSearch, model: draft.model, profile: draft.profile, permissionMode: (draft as any).permissionMode });
     if (editing) body.editOf = editing.id;
     setText('');
     setFiles([]);
@@ -167,7 +170,7 @@ export function Composer({ conv, editing, onCancelEdit, onEditLast, autoFocus, p
         rows={1}
         autoFocus={autoFocus}
         value={text}
-        placeholder={placeholder ?? (mode === 'project' ? 'Describe what to build or change…' : 'How can I help you today?')}
+        placeholder={placeholder ?? (building ? (building === 'idea' ? 'What would you like to make? Say it in your own words…' : conv?.current ? 'What should change?' : `Describe the ${building === 'web' ? 'web' : 'phone'} app you want…`) : mode === 'project' ? 'Describe what to build or change…' : 'How can I help you today?')}
         onChange={(e) => setText(e.target.value)}
         onPaste={(e) => {
           const fl = Array.from(e.clipboardData.files);
@@ -196,19 +199,27 @@ export function Composer({ conv, editing, onCancelEdit, onEditLast, autoFocus, p
         <IconBtn title="Attach files or images" onClick={() => fileInput.current?.click()}>
           <Paperclip size={16} />
         </IconBtn>
-        <div data-tour="mode" className="ml-0.5 flex shrink-0 items-center rounded-lg border border-line p-0.5 text-[12.5px]">
-          <button onClick={() => setOpt({ mode: 'chat' })} className={clsx('flex items-center gap-1 rounded-md px-2 py-1', mode === 'chat' ? 'bg-hover text-fg' : 'text-muted hover:text-fg')} title="Chat with artifacts">
+        {conv && isBuild(conv) ? null : <div data-tour="mode" className="ml-0.5 flex shrink-0 items-center rounded-lg border border-line p-0.5 text-[12.5px]">
+          <button onClick={() => setOpt({ mode: 'chat', build: undefined })} className={clsx('flex items-center gap-1 rounded-md px-2 py-1', mode === 'chat' ? 'bg-hover text-fg' : 'text-muted hover:text-fg')} title="Chat with artifacts">
             <MessageSquare size={13} /> <span className="@max-[540px]:hidden">Chat</span>
           </button>
           <button
-            onClick={() => (folder ? setOpt({ mode: 'project' }) : enterCode(conv ?? null))}
-            className={clsx('flex items-center gap-1 rounded-md px-2 py-1', mode === 'project' ? 'bg-hover text-fg' : 'text-muted hover:text-fg')}
+            onClick={() => (folder ? setOpt({ mode: 'project', build: undefined }) : (!conv && useStore.setState({ draft: { ...useStore.getState().draft, build: undefined } }), enterCode(conv ?? null)))}
+            className={clsx('flex items-center gap-1 rounded-md px-2 py-1', mode === 'project' && !building ? 'bg-hover text-fg' : 'text-muted hover:text-fg')}
             title="Project mode: CruzCode reads, writes and runs code in a folder"
           >
             <Code2 size={13} /> <span className="@max-[540px]:hidden">Code</span>
           </button>
-        </div>
-        {mode === 'project' ? (
+          {!conv && (['web', 'mobile'] as const).map((b) => {
+            const m = MODE_INFO[b];
+            return (
+              <button key={b} onClick={() => setOpt({ mode: 'project', build: b })} aria-pressed={building === b} className={clsx('flex items-center gap-1 rounded-md px-2 py-1 whitespace-nowrap', building === b ? 'bg-hover text-fg' : 'text-muted hover:text-fg')} title={m.hint}>
+                <m.icon size={13} /> <span className="@max-[640px]:hidden">{m.label}</span>
+              </button>
+            );
+          })}
+        </div>}
+        {building ? null : mode === 'project' ? (
           <button onClick={chooseFolder} className="flex min-w-0 items-center gap-1 rounded-lg px-2 py-1.5 text-[12.5px] text-fg-2 hover:bg-hover" title={folder ?? 'Choose a folder'}>
             <Folder size={14} className="shrink-0" />
             <span className="max-w-[160px] truncate @max-[540px]:max-w-[70px]">{folder ? folder.split('/').pop() : !conv && draft.projectId ? 'New project folder' : 'Choose folder…'}</span>

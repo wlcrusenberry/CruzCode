@@ -20,6 +20,9 @@ import { exportDiagnostics } from './lib/diagnostics';
 import { FeedbackModal } from './components/ReportProblem';
 import { FolderPicker } from './components/FolderPicker';
 import { AutoApproveHost } from './lib/autoapprove';
+import { GuideModal } from './components/Guides';
+import { AppDetailsModal, AppIconModal } from './components/AppChecks';
+import { refreshApp } from './lib/appstate';
 import { UpdateDialog } from './components/UpdateDialog';
 import { kbd } from './lib/platform';
 
@@ -48,6 +51,12 @@ export function App() {
   useEffect(() => {
     if (useStore.getState().drawerOpen) useStore.setState({ drawerOpen: false });
   }, [convId, view.kind, (view as any).id, modal?.kind]);
+
+  // a chat that builds an app: what the engine knows about it (preview, last check, publishing)
+  const build = useStore((s) => s.conv?.build);
+  useEffect(() => {
+    if (connected) refreshApp(true);
+  }, [convId, build, connected]);
 
   // first run: the tour (which ends by opening the connection settings when nothing is connected yet)
   useEffect(() => {
@@ -117,6 +126,9 @@ export function App() {
       {modal?.kind === 'newProject' && <NewProjectModal />}
       {modal?.kind === 'publish' && <PublishModal />}
       {modal?.kind === 'update' && <UpdateDialog update={modal.update} />}
+      {modal?.kind === 'guide' && <GuideModal key={modal.id} id={modal.id} />}
+      {modal?.kind === 'appDetails' && <AppDetailsModal />}
+      {modal?.kind === 'appIcon' && <AppIconModal />}
       {modal?.kind === 'feedback' && <FeedbackModal kind={modal.tab} />}
       {modal?.kind === 'folders' && <FolderPicker prompt={modal.prompt} done={modal.done} />}
       <AutoApproveHost />

@@ -14,6 +14,8 @@ export function resourceDir(): string {
 
 const first = (...c: string[]) => c.find((p) => fs.existsSync(p)) ?? c[0];
 export const skillsDir = () => first(path.join(resourceDir(), 'skills'), path.join(resourceDir(), 'engine', 'skills'));
+/** The starter apps for Web App and Mobile App projects. */
+export const templatesDir = () => first(path.join(resourceDir(), 'templates'), path.join(resourceDir(), 'engine', 'templates'));
 export const uiDir = () => first(path.join(resourceDir(), 'ui'), path.join(resourceDir(), 'app', 'dist'));
 
 /** Where CruzCode keeps conversations, projects, knowledge and the trash (read each call, so tests can point it elsewhere). */

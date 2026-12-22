@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import clsx from 'clsx';
 import {
   X, Copy, Check, Download, ChevronLeft, ChevronRight, Code2, Eye, FolderDown, ExternalLink, RotateCw, Folder, FolderOpen, File as FileIcon,
-  ChevronDown, Boxes, FolderTree, Terminal, Wand2, Package, GitBranch, History,
+  ChevronDown, Boxes, FolderTree, Terminal, Wand2, Package, GitBranch, History, ShieldCheck, Database, Rocket,
 } from 'lucide-react';
 import JSZip from 'jszip';
 import { useStore } from '../store';
@@ -16,6 +16,10 @@ import { CodeBlock, Markdown } from './Markdown';
 import { Button, Menu, copyText, Spinner, fmtBytes } from './ui';
 import { fileNameFor, langOfPath, slugify } from '../lib/artifacts';
 import type { Artifact, ArtifactFile } from '../lib/artifacts';
+import { isBuild, useApp } from '../lib/appstate';
+import { AppPreview } from './AppPreview';
+import { CheckPanel } from './AppChecks';
+import { DataPanel, PublishPanel } from './AppPublish';
 import { PACKAGE, IS_WIN, FILE_MANAGER } from '../lib/platform';
 
 export function Panel() {
@@ -26,7 +30,9 @@ export function Panel() {
   const setPanel = useStore((s) => s.setPanel);
   const drag = useRef<{ x: number; w: number } | null>(null);
   const isProject = conv?.mode === 'project' && !!conv.folder;
-  const tab = !isProject && panel.tab !== 'artifact' ? 'artifact' : panel.tab;
+  const app = isBuild(conv);
+  const problems = useApp((s) => (s.conv === conv?.id ? (s.info?.report?.findings ?? []).filter((f) => f.level === 'block').length : 0));
+  const tab = app ? (panel.tab === 'artifact' || panel.tab === 'preview' ? 'app' : panel.tab) : !isProject || ['app', 'check', 'data', 'publish'].includes(panel.tab) ? 'artifact' : panel.tab;
 
   useEffect(() => {
     const move = (e: MouseEvent) => {
@@ -61,17 +67,29 @@ export function Panel() {
         }}
       />
       <div className="flex h-12 shrink-0 items-center gap-1 border-b border-line px-2">
-        <TabBtn active={tab === 'artifact'} onClick={() => setPanel({ tab: 'artifact' })} icon={<Boxes size={14} />} label="Artifacts" />
+        {app && (
+          <>
+            <TabBtn active={tab === 'app'} onClick={() => setPanel({ tab: 'app' })} icon={<Eye size={14} />} label="App" />
+            <TabBtn active={tab === 'check'} onClick={() => setPanel({ tab: 'check' })} icon={<ShieldCheck size={14} />} label="Check" badge={problems} />
+            <TabBtn active={tab === 'data'} onClick={() => setPanel({ tab: 'data' })} icon={<Database size={14} />} label="Data" />
+            <TabBtn active={tab === 'publish'} onClick={() => setPanel({ tab: 'publish' })} icon={<Rocket size={14} />} label={conv!.build === 'mobile' ? 'Stores' : 'Publish'} />
+          </>
+        )}
+        {!app && <TabBtn active={tab === 'artifact'} onClick={() => setPanel({ tab: 'artifact' })} icon={<Boxes size={14} />} label="Artifacts" />}
         {isProject && <TabBtn active={tab === 'files'} onClick={() => setPanel({ tab: 'files' })} icon={<FolderTree size={14} />} label="Files" />}
-        {isProject && <TabBtn active={tab === 'preview'} onClick={() => setPanel({ tab: 'preview' })} icon={<Eye size={14} />} label="Preview" />}
-        {isProject && <TabBtn active={tab === 'git'} onClick={() => setPanel({ tab: 'git' })} icon={<GitBranch size={14} />} label="Git" />}
-        {isProject && <TabBtn active={tab === 'checkpoints'} onClick={() => setPanel({ tab: 'checkpoints' })} icon={<History size={14} />} label="Checkpoints" />}
+        {isProject && !app && <TabBtn active={tab === 'preview'} onClick={() => setPanel({ tab: 'preview' })} icon={<Eye size={14} />} label="Preview" />}
+        {isProject && !app && <TabBtn active={tab === 'git'} onClick={() => setPanel({ tab: 'git' })} icon={<GitBranch size={14} />} label="Git" />}
+        {isProject && <TabBtn active={tab === 'checkpoints'} onClick={() => setPanel({ tab: 'checkpoints' })} icon={<History size={14} />} label={app ? 'Undo' : 'Checkpoints'} />}
         <div className="flex-1" />
         <Button variant="ghost" size="iconSm" onClick={() => setPanel({ open: false })} title="Close panel">
           <X size={16} />
         </Button>
       </div>
       <div className="min-h-0 flex-1">
+        {app && tab === 'app' && <AppPreview key={conv!.id} />}
+        {app && tab === 'check' && <CheckPanel />}
+        {app && tab === 'data' && <DataPanel key={conv!.id} />}
+        {app && tab === 'publish' && <PublishPanel key={conv!.id} />}
         {tab === 'artifact' && <ArtifactView />}
         {tab === 'files' && isProject && <FilesView />}
         {tab === 'preview' && isProject && <LivePreview />}
@@ -82,10 +100,11 @@ export function Panel() {
   );
 }
 
-function TabBtn({ active, onClick, icon, label }: { active: boolean; onClick: () => void; icon: any; label: string }) {
+function TabBtn({ active, onClick, icon, label, badge }: { active: boolean; onClick: () => void; icon: any; label: string; badge?: number }) {
   return (
     <button onClick={onClick} className={clsx('flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px]', active ? 'bg-hover text-fg' : 'text-muted hover:text-fg')}>
       {icon} {label}
+      {!!badge && <span className="rounded-full bg-err/20 px-1.5 text-[11px] text-err" title={`${badge} to fix`}>{badge}</span>}
     </button>
   );
 }

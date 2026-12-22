@@ -76,6 +76,7 @@ export type Conversation = {
   starred?: boolean;
   projectId?: string | null;
   mode: 'chat' | 'project';
+  build?: 'web' | 'mobile' | 'idea';
   folder?: string | null;
   profile?: string;
   model?: string;
@@ -85,7 +86,7 @@ export type Conversation = {
   current: string | null;
 };
 
-export type ConversationMeta = { id: string; title: string; createdAt: number; updatedAt: number; starred?: boolean; projectId?: string | null; categoryId?: string | null; mode: 'chat' | 'project'; folder?: string | null; model?: string; permissionMode?: PermissionMode; preview: string };
+export type ConversationMeta = { id: string; title: string; createdAt: number; updatedAt: number; starred?: boolean; projectId?: string | null; categoryId?: string | null; mode: 'chat' | 'project'; build?: 'web' | 'mobile' | 'idea'; folder?: string | null; model?: string; permissionMode?: PermissionMode; preview: string };
 
 export type Knowledge = { id: string; name: string; size: number; chars: number; addedAt: number };
 export type Project = { id: string; name: string; description: string; instructions: string; folder?: string | null; knowledge: Knowledge[]; createdAt: number; updatedAt: number; starred?: boolean; categoryId?: string | null };

@@ -23,6 +23,7 @@ WORKDIR /app
 COPY --from=build /src/dist/cruz-engine.cjs /app/cruz-engine.cjs
 COPY --from=build /src/app/dist /app/ui
 COPY --from=build /src/engine/skills /app/skills
+COPY --from=build /src/engine/templates /app/templates
 RUN mkdir -p /data/home /projects && chown -R node:node /data /projects
 ENV CRUZ_IN_DOCKER=1 \
     CRUZ_RESOURCES=/app \
