@@ -65,6 +65,58 @@ jobs:
       - name: Build the installer
         run: npx tauri build --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":false}}'
 
+      # Updating must never lose anything: install the last public release, use it, add chats, a project, settings and
+      # a skill, then update to this build exactly the way the app's updater does (/P /UPDATE) and check it's all there.
+      - name: Updating from the last release keeps every chat, project and setting
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/wlcrusenberry/CruzCode-releases/releases/latest' -Headers @{ 'User-Agent' = 'cruz-ci' }
+          $asset = $rel.assets | Where-Object { $_.name -like '*x64-setup.exe' } | Select-Object -First 1
+          if (-not $asset) { throw 'No Windows installer in the latest release' }
+          $old = Join-Path $env:RUNNER_TEMP $asset.name
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $old
+          Write-Host "Installing the last release: $($asset.name)"
+          Start-Process $old -ArgumentList '/S' -Wait
+          $exe = Join-Path $env:LOCALAPPDATA 'CruzCode\CruzCode.exe'
+          if (-not (Test-Path $exe)) { throw 'The last release did not install' }
+          $oldVersion = (Get-Item $exe).VersionInfo.ProductVersion
+          # use it once, so it makes its own folders and files
+          $app = Start-Process $exe -PassThru
+          Start-Sleep -Seconds 20
+          Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
+          Get-Process cruz-engine -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep -Seconds 2
+          # the user's things: a chat, a project, settings, a skill
+          $data = Join-Path $env:APPDATA 'CruzCode'
+          $home2 = Join-Path $env:USERPROFILE '.cruzcode'
+          $files = @{
+            (Join-Path $data 'conversations\ci-keep-me.json') = '{"id":"ci-keep-me","title":"Keep me through updates","mode":"chat","nodes":{},"current":null,"createdAt":1,"updatedAt":1}'
+            (Join-Path $data 'projects.json') = '[{"id":"ci-proj","name":"CI project","instructions":"keep","createdAt":1,"updatedAt":1}]'
+            (Join-Path $home2 'skills\ci-skill\SKILL.md') = "---`nname: ci-skill`ndescription: kept through updates`n---`nhello"
+          }
+          foreach ($f in $files.Keys) { New-Item -ItemType Directory -Force -Path (Split-Path $f) | Out-Null; Set-Content -Path $f -Value $files[$f] -NoNewline }
+          $before = @{}
+          Get-ChildItem -Recurse -File $data, $home2 | Where-Object { $_.FullName -notmatch '\\(logs|backups|tmp)\\' } | ForEach-Object { $before[$_.FullName] = (Get-FileHash $_.FullName).Hash }
+          Write-Host "$($before.Count) files of user data before updating from $oldVersion"
+          # update to this build the way the updater does
+          $setup = Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe | Select-Object -First 1
+          Start-Process $setup.FullName -ArgumentList '/P','/UPDATE' -Wait
+          $newVersion = (Get-Item $exe).VersionInfo.ProductVersion
+          Write-Host "Installed version is now $newVersion"
+          $lost = @($before.Keys | Where-Object { -not (Test-Path $_) -or (Get-FileHash $_).Hash -ne $before[$_] })
+          if ($lost.Count) { $lost | ForEach-Object { Write-Host "LOST OR CHANGED: $_" }; throw "$($lost.Count) files of user data were lost or changed by the update" }
+          Write-Host "All $($before.Count) files of user data are unchanged after updating."
+          # and the updated app still opens with them
+          $app = Start-Process $exe -PassThru
+          Start-Sleep -Seconds 20
+          if ($app.HasExited) { throw "The updated CruzCode exited right away (code $($app.ExitCode))" }
+          Stop-Process -Id $app.Id -Force
+          Get-Process cruz-engine -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep -Seconds 2
+          foreach ($f in $files.Keys) { if (-not (Test-Path $f)) { throw "The updated app lost $f" } }
+          Write-Host 'Updating kept everything.'
+
       - name: Install it and open CruzCode
         shell: pwsh
         run: |

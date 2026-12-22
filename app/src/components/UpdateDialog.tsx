@@ -17,14 +17,16 @@ export function UpdateDialog({ update }: { update: UpdateInfo }) {
     updateLater(update.version);
     close();
   };
-  const go = async () => {
+  const [backupFailed, setBackupFailed] = useState(false);
+  const go = async (withoutBackup = false) => {
     setError('');
     setState('installing');
     try {
-      await installUpdate();
+      await installUpdate({ withoutBackup });
       setState('restarting');
     } catch (e: any) {
       setError(e?.message ?? String(e));
+      setBackupFailed(/safety copy/.test(String(e?.message)));
       setState('ask');
     }
   };
@@ -44,7 +46,12 @@ export function UpdateDialog({ update }: { update: UpdateInfo }) {
             <Button variant="ghost" onClick={later}>
               Later
             </Button>
-            <Button variant="primary" onClick={go}>
+            {backupFailed && (
+              <Button variant="outline" onClick={() => go(true)} title="Your data stays where it is either way; this only skips the extra copy">
+                Update without a copy
+              </Button>
+            )}
+            <Button variant="primary" onClick={() => go()}>
               <Download size={14} /> {error ? 'Try again' : 'Update'}
             </Button>
           </>
@@ -55,10 +62,10 @@ export function UpdateDialog({ update }: { update: UpdateInfo }) {
         <p className="text-fg-2">
           {current ? (
             <>
-              You have {current}. Updating keeps your chats, projects and settings, and CruzCode restarts by itself when it's done.
+              You have {current}. Updating keeps your chats, projects and settings: CruzCode saves a safety copy of them first (Settings → Data), then restarts by itself when it's done.
             </>
           ) : (
-            <>Updating keeps your chats, projects and settings, and CruzCode restarts by itself when it's done.</>
+            <>Updating keeps your chats, projects and settings: CruzCode saves a safety copy of them first (Settings → Data), then restarts by itself when it's done.</>
           )}
         </p>
         <div>
@@ -70,7 +77,7 @@ export function UpdateDialog({ update }: { update: UpdateInfo }) {
         {busy && (
           <div className="flex items-center gap-2 rounded-lg bg-accent-soft px-3 py-2.5 text-fg" role="status">
             <Spinner />
-            {state === 'installing' ? 'Downloading and installing… this can take a minute.' : 'Installed. Restarting CruzCode…'}
+            {state === 'installing' ? 'Saving a safety copy of your data, then downloading and installing… this can take a minute.' : 'Installed. Restarting CruzCode…'}
           </div>
         )}
         {error && (

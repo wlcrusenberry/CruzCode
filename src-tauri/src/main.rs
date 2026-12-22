@@ -124,6 +124,15 @@ fn handle_request(app: &AppHandle, stdin: Arc<Mutex<Option<ChildStdin>>>, req: s
     if matches!(req.get("kind").and_then(|k| k.as_str()), Some("checkUpdate") | Some("installUpdate")) {
         return handle_update(app, stdin, req);
     }
+    // the engine put a backup of the user's data back: start again so everything is read fresh
+    if req.get("kind").and_then(|k| k.as_str()) == Some("relaunch") {
+        let app = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            app.restart();
+        });
+        return;
+    }
     let app = app.clone();
     std::thread::spawn(move || {
         let id = req.get("id").cloned().unwrap_or(serde_json::Value::Null);

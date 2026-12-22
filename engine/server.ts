@@ -58,6 +58,7 @@ import type { TrashItem } from './trash.ts';
 import { beforeTurn, afterTurn, needsFirstCopy, sweepGuards } from './guard.ts';
 import { saveCheckpoint, listCheckpoints, planRestore, restoreCheckpoint, DEFAULT_KEEP_DAYS } from './checkpoints.ts';
 import { checkModel } from './modelcheck.ts';
+import { makeBackup, listBackups, restoreBackup } from './backup.ts';
 import { routeStats, recordOutcome, resetRouteStats } from './routestats.ts';
 import { knowledgeTool, needsSearch, embedKnowledge, embeddingModel } from './knowledge.ts';
 import { CLOUD_SERVICES, cloudService } from './cloud.ts';
@@ -525,6 +526,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       conn: Object.fromEntries(conn),
       conversations: store.listConversations(),
       projects: store.listProjects(),
+      categories: store.listCategories(),
       active: firstRun() ? runInfo(firstRun()!) : null,
       running: [...runs.values()].map(runInfo),
       defaults: { permissionMode: g.permissionMode ?? 'default', webSearch: g.webSearch ?? 'duckduckgo' },
@@ -2019,11 +2021,66 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
         case 'POST /api/update/install': {
           if (!viaHost()) return json(res, 400, { error: 'Updates are installed by the CruzCode app.' });
           if (runs.size) return json(res, 409, { error: 'Wait for the running replies to finish (or stop them) before updating.' });
+          // a safety copy of your data first (updates don't touch it, but nothing is left to chance)
+          const ub = await readBody(req);
+          if (!ub.withoutBackup) {
+            try {
+              const b = makeBackup('update', VERSION);
+              log('info', `safety copy before updating: ${b.id} (${b.files} files)`);
+            } catch (e: any) {
+              log('error', `safety copy before updating failed: ${e?.message ?? e}`);
+              return json(res, 500, { error: `CruzCode couldn't make a safety copy of your data first (${e?.message ?? e}), so it didn't update.`, backupFailed: true });
+            }
+          }
           log('info', 'installing update');
           const r = await hostRequest({ kind: 'installUpdate', url: `http://127.0.0.1:${port}/u/${updateToken}/latest.json` });
           if (r?.error) return json(res, 500, { error: r.error });
           broadcast({ type: 'update_installed', update: r?.update ?? null });
           return json(res, 200, { installed: !!r?.installed, update: r?.update ?? null });
+        }
+        // sidebar categories for projects and for chats: add, rename, move, remove (what's in one is never deleted)
+        case 'POST /api/categories': {
+          const b = await readBody(req);
+          const kind = b.kind === 'projects' ? 'projects' : b.kind === 'chats' ? 'chats' : null;
+          if (!kind) return json(res, 400, { error: 'Say whether it is for projects or chats.' });
+          try {
+            let out: any = {};
+            if (b.remove) out = { moved: store.removeCategory(kind, String(b.id)) };
+            else if (b.id && b.to !== undefined) store.moveCategory(kind, String(b.id), Number(b.to));
+            else if (b.id) out = { category: store.renameCategory(kind, String(b.id), b.name) };
+            else out = { category: store.addCategory(kind, b.name) };
+            pushState();
+            return json(res, 200, out);
+          } catch (e: any) {
+            return json(res, 400, { error: e.message });
+          }
+        }
+        // safety copies of your data (backup.ts): made before every update, or now; restoring restarts CruzCode
+        case 'GET /api/backups':
+          return json(res, 200, { backups: listBackups() });
+        case 'POST /api/backups': {
+          try {
+            return json(res, 200, { backup: makeBackup('manual', VERSION) });
+          } catch (e: any) {
+            return json(res, 500, { error: `Couldn't make the copy: ${e?.message ?? e}` });
+          }
+        }
+        case 'POST /api/backups/restore': {
+          if (remote) return json(res, 403, { error: 'Only the CruzCode app on this computer can do that.' });
+          if (runs.size) return json(res, 409, { error: 'Wait for the running replies to finish (or stop them) first.' });
+          const b = await readBody(req);
+          try {
+            const r = restoreBackup(String(b.id ?? ''), VERSION);
+            log('info', `restored backup ${r.restored.id} (saved ${r.before.id} first)`);
+            // read everything again from what was put back; the app also restarts, to be sure nothing old is kept
+            store.reloadFromDisk();
+            pushState();
+            json(res, 200, { restored: r.restored, before: r.before, restarting: viaHost() });
+            if (viaHost()) setTimeout(() => void hostRequest({ kind: 'relaunch' }).catch(() => {}), 600);
+            return;
+          } catch (e: any) {
+            return json(res, 400, { error: e?.message ?? String(e) });
+          }
         }
         case 'GET /api/skills': {
           const root = skillRoot(url);
@@ -2269,7 +2326,8 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       if (req.method === 'POST' && action === 'update') {
         const b = await readBody(req);
         if (b.permissionMode !== undefined && !['default', 'acceptEdits', 'plan', 'yolo'].includes(b.permissionMode)) return json(res, 400, { error: 'Unknown permission mode' });
-        for (const k of ['title', 'starred', 'projectId', 'mode', 'folder', 'model', 'profile', 'permissionMode', 'webSearch'] as const) if (b[k] !== undefined) (c as any)[k] = b[k];
+        if (b.categoryId && !store.listCategories().chats.some((x) => x.id === b.categoryId)) return json(res, 400, { error: 'That category no longer exists.' });
+        for (const k of ['title', 'starred', 'projectId', 'categoryId', 'mode', 'folder', 'model', 'profile', 'permissionMode', 'webSearch'] as const) if (b[k] !== undefined) (c as any)[k] = b[k];
         if (b.current && c.nodes[b.current]) c.current = store.deepestLeaf(c, b.current);
         const agent = agents.get(c.id)?.agent;
         if (agent && b.permissionMode && c.mode === 'project') agent.mode = allowedMode(b.permissionMode);
@@ -2322,7 +2380,9 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     const pr = store.getProject(id);
     if (!pr) return json(res, 404, { error: 'No such project' });
     if (req.method === 'POST' && action === 'update') {
-      const out = store.updateProject(id, await readBody(req));
+      const pb = await readBody(req);
+      if (pb.categoryId && !store.listCategories().projects.some((x) => x.id === pb.categoryId)) return json(res, 400, { error: 'That category no longer exists.' });
+      const out = store.updateProject(id, pb);
       pushState();
       return json(res, 200, { project: out });
     }

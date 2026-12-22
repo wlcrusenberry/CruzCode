@@ -9,8 +9,8 @@ export type UpdateCheck = { configured: boolean; update?: UpdateInfo | null; cur
 const LATER = 'cruz.updateLater';
 
 /** Downloads and installs the update; the app restarts by itself when it's done. Throws on failure. */
-export async function installUpdate(): Promise<void> {
-  await api('/api/update/install', {});
+export async function installUpdate(o: { withoutBackup?: boolean } = {}): Promise<void> {
+  await api('/api/update/install', o);
 }
 
 /** Show the "new version" window. Automatic checks stay quiet about a version you chose Later for, until next start;

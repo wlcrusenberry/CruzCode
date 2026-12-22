@@ -2,6 +2,7 @@
 // Instructions, Appearance, Coding, Data, Shortcuts, About.
 import { exportDiagnostics } from '../lib/diagnostics';
 import { CheckLine } from './ModelCheck';
+import { SafetyCopies } from './Backups';
 import { checkForUpdates } from '../lib/updates';
 import { useEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
@@ -918,6 +919,7 @@ function DataTab() {
         </Button>
       </div>
       <p className="text-[12.5px] text-muted">{server.conversations.length} conversations · {server.projects.length} projects</p>
+      <SafetyCopies />
       <h3 className="pt-3 text-[14px] font-semibold">Troubleshooting</h3>
       <p className="text-[13px] text-fg-2">CruzCode keeps a log of errors and of each reply (no message text, no keys). A diagnostics file has the log, versions and connection status, with every secret removed, to look at or to share when something goes wrong.</p>
       {server.logFile && <Row label="Engine log" value={server.logFile} onOpen={() => reveal(server.logFile!)} />}

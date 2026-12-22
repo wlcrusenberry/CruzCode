@@ -45,8 +45,8 @@ export const TOUR_STEPS: Step[] = [
   { title: 'Search the web', body: 'Turn this on to let a chat search the web and read pages. It’s off unless you turn it on.', target: () => byTitle('Web search is off')() ?? byTitle('Web search is on')() },
   {
     title: 'Projects',
-    body: 'Group chats with shared instructions and knowledge files, or start a coding project in a folder. In Project mode, team mode splits big tasks across several agents working at once.',
-    target: byText('button', /^Projects/),
+    body: 'Group chats with shared instructions and knowledge files, or start a coding project in a folder. The + adds a category, here and under Chats; drag projects and chats into them.',
+    target: () => document.querySelector('[data-tour="projects"]') ?? byText('button', /^Projects/)(),
   },
   { title: 'Find anything', body: 'Search every conversation (⌘K).', target: byText('button', /^Search/) },
   {

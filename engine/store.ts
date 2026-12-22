@@ -70,6 +70,8 @@ export type Conversation = {
   updatedAt: number;
   starred?: boolean;
   projectId?: string | null;
+  /** a category in the sidebar's Chats section (categories.json); chats in a project are listed with their project */
+  categoryId?: string | null;
   /** chat: Claude.ai-style chat with artifacts. project: the coding agent working in `folder`. */
   mode: 'chat' | 'project';
   folder?: string | null;
@@ -82,7 +84,7 @@ export type Conversation = {
   current: string | null;
 };
 
-export type ConversationMeta = Pick<Conversation, 'id' | 'title' | 'createdAt' | 'updatedAt' | 'starred' | 'projectId' | 'mode' | 'folder' | 'model' | 'permissionMode'> & { preview: string };
+export type ConversationMeta = Pick<Conversation, 'id' | 'title' | 'createdAt' | 'updatedAt' | 'starred' | 'projectId' | 'categoryId' | 'mode' | 'folder' | 'model' | 'permissionMode'> & { preview: string };
 
 const convFile = (id: string) => path.join(dir('conversations'), `${id.replace(/[^\w-]/g, '')}.json`);
 const convCache = new Map<string, Conversation>();
@@ -119,7 +121,7 @@ export function normalizeConversation(raw: any, id?: string): Conversation | und
 
 function metaOf(c: Conversation): ConversationMeta {
   const first = Object.values(c.nodes).find((n) => n.role === 'user' && !n.parent);
-  return { id: c.id, title: c.title, createdAt: c.createdAt, updatedAt: c.updatedAt, starred: c.starred, projectId: c.projectId, mode: c.mode, folder: c.folder, model: c.model, permissionMode: c.permissionMode, preview: (first?.content ?? '').slice(0, 140) };
+  return { id: c.id, title: c.title, createdAt: c.createdAt, updatedAt: c.updatedAt, starred: c.starred, projectId: c.projectId, categoryId: c.categoryId ?? null, mode: c.mode, folder: c.folder, model: c.model, permissionMode: c.permissionMode, preview: (first?.content ?? '').slice(0, 140) };
 }
 
 export function listConversations(): ConversationMeta[] {
@@ -252,6 +254,80 @@ export function searchConversations(q: string): { id: string; title: string; sni
   return out;
 }
 
+/** Forget what's held in memory and read everything from disk again (after a safety copy is put back). */
+export function reloadFromDisk() {
+  convCache.clear();
+  metaCache = null;
+  projects = null;
+  categories = null;
+}
+
+// ---------- sidebar categories: for projects, and for chats that aren't in a project ----------
+// Deleting a category never deletes what's in it: those projects and chats just have no category again.
+
+export type CategoryKind = 'projects' | 'chats';
+export type Category = { id: string; name: string };
+export type Categories = Record<CategoryKind, Category[]>;
+const catFile = () => path.join(dir(), 'categories.json');
+let categories: Categories | null = null;
+
+export function listCategories(): Categories {
+  if (!categories) {
+    categories = { projects: [], chats: [] };
+    try {
+      const raw = JSON.parse(fs.readFileSync(catFile(), 'utf8'));
+      for (const k of ['projects', 'chats'] as const)
+        if (Array.isArray(raw?.[k])) categories[k] = raw[k].filter((c: any) => c && typeof c.id === 'string' && typeof c.name === 'string').map((c: any) => ({ id: c.id, name: c.name }));
+    } catch {}
+  }
+  return categories;
+}
+const saveCategories = () => writeAtomic(catFile(), JSON.stringify(listCategories(), null, 1));
+const catName = (name: string) => {
+  const n = String(name ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
+  if (!n) throw new Error('Give the category a name.');
+  return n;
+};
+export function addCategory(kind: CategoryKind, name: string): Category {
+  const c = { id: newId('cat'), name: catName(name) };
+  listCategories()[kind].push(c);
+  saveCategories();
+  return c;
+}
+export function renameCategory(kind: CategoryKind, id: string, name: string): Category {
+  const c = listCategories()[kind].find((x) => x.id === id);
+  if (!c) throw new Error('That category no longer exists.');
+  c.name = catName(name);
+  saveCategories();
+  return c;
+}
+/** Move a category up or down the list. */
+export function moveCategory(kind: CategoryKind, id: string, to: number) {
+  const list = listCategories()[kind];
+  const i = list.findIndex((x) => x.id === id);
+  if (i < 0) throw new Error('That category no longer exists.');
+  const [c] = list.splice(i, 1);
+  list.splice(Math.max(0, Math.min(list.length, to)), 0, c);
+  saveCategories();
+}
+/** Removes the category; its projects or chats stay, with no category. */
+export function removeCategory(kind: CategoryKind, id: string): number {
+  const cats = listCategories();
+  cats[kind] = cats[kind].filter((x) => x.id !== id);
+  saveCategories();
+  let n = 0;
+  if (kind === 'projects') {
+    for (const p of listProjects()) if (p.categoryId === id) (delete p.categoryId, n++);
+    if (n) saveProjects();
+  } else
+    for (const m of listConversations())
+      if (m.categoryId === id) {
+        const c = getConversation(m.id);
+        if (c) (delete c.categoryId, saveConversation(c, false), n++);
+      }
+  return n;
+}
+
 // ---------- projects (Claude-style: instructions, knowledge, conversations) ----------
 
 export type Knowledge = { id: string; name: string; size: number; chars: number; addedAt: number };
@@ -266,6 +342,8 @@ export type Project = {
   createdAt: number;
   updatedAt: number;
   starred?: boolean;
+  /** a category in the sidebar's Projects section */
+  categoryId?: string | null;
 };
 
 const projFile = () => path.join(dir(), 'projects.json');
@@ -302,8 +380,9 @@ export function createProject(init: Partial<Project>): Project {
 export function updateProject(id: string, patch: Partial<Project>) {
   const p = getProject(id);
   if (!p) throw new Error('No such project');
-  for (const k of ['name', 'description', 'instructions', 'folder', 'starred'] as const) if (patch[k] !== undefined) (p as any)[k] = patch[k];
-  p.updatedAt = Date.now();
+  for (const k of ['name', 'description', 'instructions', 'folder', 'starred', 'categoryId'] as const) if (patch[k] !== undefined) (p as any)[k] = patch[k];
+  // filing a project in a category isn't a change to the project
+  if (Object.keys(patch).some((k) => k !== 'categoryId')) p.updatedAt = Date.now();
   saveProjects();
   return p;
 }
