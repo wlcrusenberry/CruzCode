@@ -5,6 +5,7 @@ import { exportDiagnostics } from '../lib/diagnostics';
 import { CheckLine } from './ModelCheck';
 import { SafetyCopies } from './Backups';
 import { checkForUpdates } from '../lib/updates';
+import { FEEDBACK_ON } from './ReportProblem';
 import { useEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
 import { Plug, ScrollText, Palette, Code2, Database, Keyboard, Info, Plus, Trash2, RefreshCw, Check, Server, Cpu, Laptop, Globe2, ChevronLeft, Search, Loader2, Github, GitBranch, Lock, Gauge, Sparkles, LifeBuoy, Smartphone, Cloud, Package } from 'lucide-react';
@@ -968,11 +969,12 @@ function DataTab() {
       <p className="text-[13px] text-fg-2">CruzCode keeps a log of errors and of each reply (no message text, no keys). A diagnostics file has the log, versions and connection status, with every secret removed, to look at or to share when something goes wrong.</p>
       {server.logFile && <Row label="Engine log" value={server.logFile} onOpen={() => reveal(server.logFile!)} />}
       <div className="flex gap-2">
-        <Button onClick={() => useStore.getState().setModal({ kind: 'feedback', tab: 'problem' })}>Report a problem…</Button>
-        <Button variant="outline" onClick={() => useStore.getState().setModal({ kind: 'feedback', tab: 'idea' })}>Suggest a feature…</Button>
-        <Button variant="outline" onClick={() => useStore.getState().setModal({ kind: 'feedback', tab: 'message' })}>Message the developer…</Button>
+        <Button disabled={!FEEDBACK_ON} onClick={() => useStore.getState().setModal({ kind: 'feedback', tab: 'problem' })}>Report a problem…</Button>
+        <Button variant="outline" disabled={!FEEDBACK_ON} onClick={() => useStore.getState().setModal({ kind: 'feedback', tab: 'idea' })}>Suggest a feature…</Button>
+        <Button variant="outline" disabled={!FEEDBACK_ON} onClick={() => useStore.getState().setModal({ kind: 'feedback', tab: 'message' })}>Message the developer…</Button>
         <Button variant="ghost" onClick={() => void exportDiagnostics()}>Export diagnostics…</Button>
       </div>
+      {!FEEDBACK_ON && <p className="text-[12.5px] text-muted">Reporting a problem, suggesting a feature and messaging the developer are turned off for now.</p>}
     </div>
   );
 }

@@ -22,7 +22,7 @@ import { copyText } from './components/ui';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Tour, hasNews, startTour, tourDone } from './components/Tour';
 import { exportDiagnostics } from './lib/diagnostics';
-import { FeedbackModal } from './components/ReportProblem';
+import { FEEDBACK_ON, FeedbackModal } from './components/ReportProblem';
 import { FolderPicker } from './components/FolderPicker';
 import { AutoApproveHost } from './lib/autoapprove';
 import { InstallHost } from './components/InstallAsk';
@@ -149,7 +149,7 @@ export function App() {
       {modal?.kind === 'guide' && <GuideModal key={modal.id} id={modal.id} />}
       {modal?.kind === 'appDetails' && <AppDetailsModal />}
       {modal?.kind === 'appIcon' && <AppIconModal />}
-      {modal?.kind === 'feedback' && <FeedbackModal kind={modal.tab} />}
+      {FEEDBACK_ON && modal?.kind === 'feedback' && <FeedbackModal kind={modal.tab} />}
       {modal?.kind === 'folders' && <FolderPicker prompt={modal.prompt} done={modal.done} />}
       <AutoApproveHost />
       <TiinyHost />
@@ -187,11 +187,11 @@ function runCommand(cmd: string) {
     case 'diagnostics':
       return exportDiagnostics();
     case 'report':
-      return st.setModal({ kind: 'feedback', tab: 'problem' });
+      return FEEDBACK_ON && st.setModal({ kind: 'feedback', tab: 'problem' });
     case 'suggest':
-      return st.setModal({ kind: 'feedback', tab: 'idea' });
+      return FEEDBACK_ON && st.setModal({ kind: 'feedback', tab: 'idea' });
     case 'message':
-      return st.setModal({ kind: 'feedback', tab: 'message' });
+      return FEEDBACK_ON && st.setModal({ kind: 'feedback', tab: 'message' });
     case 'updates':
       return checkForUpdates();
     case 'toggleSidebar': {

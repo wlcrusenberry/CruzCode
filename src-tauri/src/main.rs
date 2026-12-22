@@ -14,6 +14,9 @@ use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 use tauri_plugin_updater::UpdaterExt;
 
+/// Report a Problem, Suggest a Feature and Message the Developer: greyed out for now (see FEEDBACK_ON in ReportProblem.tsx).
+const FEEDBACK_ON: bool = false;
+
 struct Engine {
     child: Mutex<Option<Child>>,
     stdin: Arc<Mutex<Option<ChildStdin>>>,
@@ -224,7 +227,7 @@ fn start_engine(app: &AppHandle) -> Result<(), String> {
                 return;
             }
             app3.dialog()
-                .message("CruzCode's engine stopped unexpectedly. Your chats are saved. Restart to carry on; if it keeps happening, use Help → Report a Problem.")
+                .message("CruzCode's engine stopped unexpectedly. Your chats are saved. Restart to carry on.")
                 .title("CruzCode stopped")
                 .buttons(MessageDialogButtons::OkCancelCustom("Restart".into(), "Quit".into()))
                 .show(move |yes| if yes { app4.restart() } else { app4.exit(1) });
@@ -355,6 +358,7 @@ fn command(app: &AppHandle, cmd: &str) {
 
 fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let item = |id: &str, label: &str, accel: Option<&str>| MenuItem::with_id(app, id, label, true, accel);
+    let feedback = |id: &str, label: &str| MenuItem::with_id(app, id, label, FEEDBACK_ON, None::<&str>);
     let sep = || PredefinedMenuItem::separator(app);
     let app_menu = Submenu::with_items(
         app,
@@ -440,7 +444,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         app,
         "Help",
         true,
-        &[&item("tour", "Take the Tour", None)?, &item("help", "CruzCode Help", None)?, &sep()?, &item("shortcuts", "Keyboard Shortcuts", Some("CmdOrCtrl+/"))?, &sep()?, &item("report", "Report a Problem…", None)?, &item("suggest", "Suggest a Feature…", None)?, &item("message", "Message the Developer…", None)?, &item("diagnostics", "Export Diagnostics…", None)?, #[cfg(not(target_os = "macos"))] &item("updates", "Check for Updates…", None)?],
+        &[&item("tour", "Take the Tour", None)?, &item("help", "CruzCode Help", None)?, &sep()?, &item("shortcuts", "Keyboard Shortcuts", Some("CmdOrCtrl+/"))?, &sep()?, &feedback("report", "Report a Problem…")?, &feedback("suggest", "Suggest a Feature…")?, &feedback("message", "Message the Developer…")?, &item("diagnostics", "Export Diagnostics…", None)?, #[cfg(not(target_os = "macos"))] &item("updates", "Check for Updates…", None)?],
     )?;
     Menu::with_items(app, &[&app_menu, &file, &edit, &view, &chat, &window, &help])
 }

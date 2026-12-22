@@ -10,6 +10,9 @@ import { Button, Modal, copyText } from './ui';
 import { exportDiagnostics } from '../lib/diagnostics';
 
 export const REPORT_REPO = 'wlcrusenberry/CruzCode-releases';
+/** Off for now: what people sent was public on GitHub. The buttons and menu items stay, greyed out, until there's a private
+ *  way to send. To turn it on again, change this and FEEDBACK_ON in src-tauri/src/main.rs. */
+export const FEEDBACK_ON: boolean = false;
 export type FeedbackKind = 'problem' | 'idea' | 'message';
 const MAX_URL = 7000; // the text travels in the link's address; keep it well under browser limits
 
