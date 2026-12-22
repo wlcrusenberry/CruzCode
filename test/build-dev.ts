@@ -112,9 +112,10 @@ process.env.CRUZ_BASE_URL = mock.url;
 process.env.CRUZ_TYPE = 'tiiny';
 process.env.CRUZ_GUI_PORT ??= '47322';
 process.env.CRUZ_GUI_TOKEN ??= 'devtoken';
+const KEY = process.env.CRUZ_GUI_TOKEN!; // the engine takes it out of the environment
 const { startGuiServer } = await import('../engine/server.ts');
 await startGuiServer({});
-const post = (p: string, b: any) => fetch(`http://127.0.0.1:${process.env.CRUZ_GUI_PORT}${p}`, { method: 'POST', headers: { 'x-cruz-token': process.env.CRUZ_GUI_TOKEN!, 'content-type': 'application/json' }, body: JSON.stringify(b) });
+const post = (p: string, b: any) => fetch(`http://127.0.0.1:${process.env.CRUZ_GUI_PORT}${p}`, { method: 'POST', headers: { 'x-cruz-token': KEY, 'content-type': 'application/json' }, body: JSON.stringify(b) });
 await post('/api/config', { profiles: { Pocket: { type: 'tiiny', url: mock.url } }, activeProfile: 'Pocket' });
 await post('/api/refresh', { profile: 'Pocket' });
 console.log(`projects: ${process.env.CRUZ_PROJECTS_DIR}`);

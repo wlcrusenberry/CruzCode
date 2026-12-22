@@ -1,12 +1,15 @@
 // The guided tour: a spotlight on each part of the app with a tooltip that explains it. It runs on first launch
 // and any time from Help (Settings → Help, or the Help menu). Esc or Skip ends it; ← → move between steps.
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import { useStore } from '../store';
 import { api } from '../api';
 import { Button } from './ui';
 
-type Step = { title: string; body: string; target?: () => Element | null };
+type Step = { title: string; body: string; target?: () => Element | null; /** new in this version: also shown once to people who took the tour before */ news?: boolean };
+
+/** Goes up when steps marked `news` are added, so everyone sees those once after an update. */
+export const TOUR_NEWS = '0.1.0';
 
 const byTitle = (t: string) => () => document.querySelector(`[title="${t}"]`) ?? document.querySelector(`[aria-label="${t}"]`);
 const byText = (sel: string, text: RegExp) => () => [...document.querySelectorAll(sel)].find((e) => text.test(e.textContent ?? '')) ?? null;
@@ -34,8 +37,14 @@ export const TOUR_STEPS: Step[] = [
   },
   {
     title: 'Four ways to work',
-    body: 'Chat answers questions and makes documents and small previews. Code works inside a folder on your computer. Web App and Mobile App build an app with you, with a live preview. Not sure? Click “Discuss your idea” under the message box.',
+    body: 'Chat answers questions and makes documents. Code works inside a folder on your computer. Web App and Mobile App build an app with you from a plain description. Not sure what to make? Click “Discuss your idea” under the message box.',
     target: () => document.querySelector('[data-tour="mode"]') ?? byTitle('Code')(),
+    news: true,
+  },
+  {
+    title: 'Watch your app take shape',
+    body: 'In Web App and Mobile App mode your app runs beside the chat and changes as you ask. After every change CruzCode opens it, tries it and fixes what broke. “Check application” compares it with Apple’s and Google’s rules, and “Publish” walks you through putting it online or in the stores.',
+    news: true,
   },
   {
     title: 'Pick a model, or let Auto',
@@ -50,6 +59,28 @@ export const TOUR_STEPS: Step[] = [
   },
   { title: 'Find anything', body: 'Search every conversation (⌘K).', target: byText('button', /^Search/) },
   {
+    title: 'Bots',
+    body: 'An assistant you set up once and use again: describe it in your own words, or start from a ready-made one. Give it files to answer from, have it work every morning on a schedule, or message it from your phone on Telegram.',
+    target: byText('button', /^Bots/),
+    news: true,
+  },
+  {
+    title: 'Models on your Tiiny',
+    body: 'See what is installed on your Tiiny Pocket, load a model, or browse its Model Store and download new ones. While you type, CruzCode suggests the model that suits the job.',
+    target: byText('button', /^(Tiiny )?Models/),
+    news: true,
+  },
+  {
+    title: 'It installs what it needs',
+    body: 'When a project needs software you don’t have, such as Node.js, Java or Python, CruzCode asks first, installs it for you, then checks that it works. See what was installed in Settings → Software.',
+    news: true,
+  },
+  {
+    title: 'Updates keep your data',
+    body: 'CruzCode looks for a new version each time it starts and asks before installing it. Your chats, projects, bots and settings stay, and a safety copy is made first.',
+    news: true,
+  },
+  {
     title: 'Settings and Help',
     body: 'Skills (add your own, from GitHub, or the ones CruzCode recommends), GitHub, appearance, team mode and more. The Help tab has this tour and tips.',
     target: () => document.querySelector('[data-tour="settings"]'),
@@ -60,21 +91,35 @@ export const TOUR_STEPS: Step[] = [
 /** Remembered by the engine too: the window's own storage belongs to its address, which can change. */
 export const tourDone = () => localStorage.getItem('cruz.tourDone') === '1' || !!useStore.getState().server?.tourDone;
 
+/** Took the tour before this version's new parts were added. */
+export const hasNews = () => tourDone() && (localStorage.getItem('cruz.tourNews') ?? useStore.getState().server?.tourNews) !== TOUR_NEWS;
+
+const hasTiiny = () => !!useStore.getState().server?.profiles.some((p) => p.type === 'tiiny');
+/** The steps that apply here. `new`: only what this version added. */
+export function tourSteps(which: true | 'new'): Step[] {
+  const all = TOUR_STEPS.filter((s) => hasTiiny() || s.title !== 'Models on your Tiiny');
+  if (which !== 'new') return all;
+  const news = all.filter((s) => s.news);
+  return [{ title: 'What’s new in CruzCode', body: `CruzCode was updated. Here are the ${news.length} main new things, in under a minute. The whole tour is always in Settings → Help.` }, ...news];
+}
+
 export function Tour() {
   const open = useStore((s) => s.tour);
   const [i, setI] = useState(0);
   const [rect, setRect] = useState<DOMRect | null>(null);
-  const step = TOUR_STEPS[i];
-  const last = i === TOUR_STEPS.length - 1;
+  const steps = useMemo(() => tourSteps(open || true), [open]);
+  const step = steps[i] ?? steps[0];
+  const last = i === steps.length - 1;
   const close = () => {
     localStorage.setItem('cruz.tourDone', '1');
-    if (!useStore.getState().server?.tourDone) void api('/api/config', { tourDone: true }).catch(() => {});
+    localStorage.setItem('cruz.tourNews', TOUR_NEWS);
+    void api('/api/config', { tourDone: true, tourNews: TOUR_NEWS }).catch(() => {});
     useStore.setState({ tour: false });
     setI(0);
     // nothing connected yet: the next thing to do is connect a model
     if (useStore.getState().server && !useStore.getState().server!.profiles.length) useStore.getState().setModal({ kind: 'settings', tab: 'connections' });
   };
-  const go = (d: number) => setI((k) => Math.max(0, Math.min(TOUR_STEPS.length - 1, k + d)));
+  const go = (d: number) => setI((k) => Math.max(0, Math.min(steps.length - 1, k + d)));
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -131,14 +176,14 @@ export function Tour() {
       <div className="fixed rounded-xl border border-line-2 bg-card p-4 shadow-2xl" style={{ ...pos, width: W }}>
         <div className="flex items-start gap-2">
           <div className="flex-1 text-[14.5px] font-semibold">{step.title}</div>
-          <button onClick={close} className="-mt-1 -mr-1 rounded p-1 text-muted hover:text-fg" aria-label="End the tour">
+          <button onClick={close} className="-mt-1 -mr-1 rounded p-1 text-muted hover:text-fg" aria-label="End the tour" title="End the tour">
             <X size={14} />
           </button>
         </div>
         <p className="mt-1.5 text-[13px] leading-relaxed text-fg-2">{step.body}</p>
         <div className="mt-3 flex items-center gap-2">
-          <div className="flex flex-1 gap-1" aria-label={`Step ${i + 1} of ${TOUR_STEPS.length}`}>
-            {TOUR_STEPS.map((_, k) => (
+          <div className="flex flex-1 gap-1" aria-label={`Step ${i + 1} of ${steps.length}`}>
+            {steps.map((_, k) => (
               <span key={k} className={`h-1.5 rounded-full transition-all ${k === i ? 'w-4 bg-accent' : 'w-1.5 bg-line-2'}`} />
             ))}
           </div>
@@ -160,6 +205,6 @@ export function Tour() {
   );
 }
 
-export function startTour() {
-  useStore.setState({ tour: true, modal: null });
+export function startTour(which: true | 'new' = true) {
+  useStore.setState({ tour: which, modal: null });
 }

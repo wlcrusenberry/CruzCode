@@ -14,6 +14,7 @@ import type { Attachment, Conversation, ModelInfo } from '../types';
 import { fmtBytes, fmtCtx, Spinner } from './ui';
 import { setAutoApprove } from '../lib/autoapprove';
 import { codeFitness, type BenchScore } from '../lib/fitness';
+import { TiinyHint } from './TiinyHint';
 
 export type Pending = { key: string; name: string; size: number; uploading: boolean; att?: Attachment; preview?: string; error?: string };
 
@@ -39,6 +40,7 @@ export function Composer({ conv, editing, onCancelEdit, onEditLast, autoFocus, p
   const server = useStore((s) => s.server);
   const busy = !!live;
   const mode = conv?.mode ?? draft.mode;
+  const bot = useStore((s) => (mode === 'chat' ? s.server?.bots?.find((b) => b.id === (conv ? conv.botId : draft.botId)) : undefined));
   const folder = conv ? conv.folder : draft.folder;
   const building = conv ? conv.build : draft.build;
   const webSearch = conv?.webSearch ?? draft.webSearch;
@@ -90,7 +92,7 @@ export function Composer({ conv, editing, onCancelEdit, onEditLast, autoFocus, p
     }
     const body: any = { text: t, attachments: atts };
     if (conv) body.conv = conv.id;
-    else Object.assign(body, { mode: draft.mode, build: draft.build, folder: draft.build ? undefined : draft.folder, projectId: draft.projectId, webSearch: draft.webSearch, model: draft.model, profile: draft.profile, permissionMode: (draft as any).permissionMode });
+    else Object.assign(body, { mode: draft.mode, build: draft.build, folder: draft.build ? undefined : draft.folder, projectId: draft.projectId, botId: draft.botId, webSearch: draft.webSearch, model: draft.model, profile: draft.profile, permissionMode: (draft as any).permissionMode });
     if (editing) body.editOf = editing.id;
     setText('');
     setFiles([]);
@@ -155,7 +157,7 @@ export function Composer({ conv, editing, onCancelEdit, onEditLast, autoFocus, p
                 <div className="truncate font-medium">{f.name}</div>
                 <div className="text-[11px] text-muted">{f.error ?? (f.uploading ? 'Uploading…' : `${fmtBytes(f.size)}${f.att?.kind === 'binary' ? ' · not readable' : ''}`)}</div>
               </div>
-              <button onClick={() => setFiles((x) => x.filter((p) => p.key !== f.key))} className="absolute top-1 right-1 rounded-full p-0.5 text-muted hover:bg-hover hover:text-fg">
+              <button title="Remove this file" aria-label="Remove this file" onClick={() => setFiles((x) => x.filter((p) => p.key !== f.key))} className="absolute top-1 right-1 rounded-full p-0.5 text-muted hover:bg-hover hover:text-fg">
                 <X size={13} />
               </button>
             </div>
@@ -163,6 +165,7 @@ export function Composer({ conv, editing, onCancelEdit, onEditLast, autoFocus, p
         </div>
       )}
       {mode === 'project' && <FitnessNote conv={conv} />}
+      <TiinyHint conv={conv} text={text} attachments={files.flatMap((f) => (f.att ? [f.att.id] : []))} mode={mode} off={busy || !!editing} />
       <textarea
         data-tour="composer"
         id="composer"
@@ -170,7 +173,7 @@ export function Composer({ conv, editing, onCancelEdit, onEditLast, autoFocus, p
         rows={1}
         autoFocus={autoFocus}
         value={text}
-        placeholder={placeholder ?? (building ? (building === 'idea' ? 'What would you like to make? Say it in your own words…' : conv?.current ? 'What should change?' : `Describe the ${building === 'web' ? 'web' : 'phone'} app you want…`) : mode === 'project' ? 'Describe what to build or change…' : 'How can I help you today?')}
+        placeholder={placeholder ?? (bot ? `Message ${bot.name}…` : building ? (building === 'idea' ? 'What would you like to make? Say it in your own words…' : conv?.current ? 'What should change?' : `Describe the ${building === 'web' ? 'web' : 'phone'} app you want…`) : mode === 'project' ? 'Describe what to build or change…' : 'How can I help you today?')}
         onChange={(e) => setText(e.target.value)}
         onPaste={(e) => {
           const fl = Array.from(e.clipboardData.files);
@@ -199,7 +202,7 @@ export function Composer({ conv, editing, onCancelEdit, onEditLast, autoFocus, p
         <IconBtn title="Attach files or images" onClick={() => fileInput.current?.click()}>
           <Paperclip size={16} />
         </IconBtn>
-        {conv && isBuild(conv) ? null : <div data-tour="mode" className="ml-0.5 flex shrink-0 items-center rounded-lg border border-line p-0.5 text-[12.5px]">
+        {(conv && isBuild(conv)) || bot ? null : <div data-tour="mode" className="ml-0.5 flex shrink-0 items-center rounded-lg border border-line p-0.5 text-[12.5px]">
           <button onClick={() => setOpt({ mode: 'chat', build: undefined })} className={clsx('flex items-center gap-1 rounded-md px-2 py-1', mode === 'chat' ? 'bg-hover text-fg' : 'text-muted hover:text-fg')} title="Chat with artifacts">
             <MessageSquare size={13} /> <span className="@max-[540px]:hidden">Chat</span>
           </button>

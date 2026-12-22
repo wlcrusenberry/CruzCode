@@ -10,7 +10,7 @@ const DAY = 86_400_000;
 /** How long deleted things are kept (tests shorten it with CRUZ_TRASH_HOLD_MS). */
 export const holdMs = () => Number(process.env.CRUZ_TRASH_HOLD_MS) || HOLD_DAYS * DAY;
 
-export type TrashKind = 'conversation' | 'project' | 'knowledge' | 'skill' | 'background' | 'files' | 'ai-files' | 'branch' | 'connection';
+export type TrashKind = 'conversation' | 'project' | 'knowledge' | 'skill' | 'background' | 'files' | 'ai-files' | 'branch' | 'connection' | 'bot';
 /** `ifHash`: a snapshot (Git discard) may go back over the file in place only while it is still exactly as the discard left it. */
 export type TrashFile = { orig: string; key: string; dir: boolean; ifHash?: string };
 export type TrashItem = { id: string; kind: TrashKind; label: string; detail?: string; deletedAt: number; purgeAt: number; files: TrashFile[]; size: number; meta?: any };

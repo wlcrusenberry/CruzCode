@@ -34,6 +34,11 @@ export function paramsB(m: ModelInfo): number {
   return fromText(m.params) || fromText(m.id) || (m.size ? m.size / 0.6e9 : 0);
 }
 
+/** The models of a connection that can answer now. A Tiiny never loads one on demand (a model that isn't loaded answers
+ *  404), so when it says which are loaded, Auto picks among those. */
+export const answerable = (type: string, models: ModelInfo[], refused: (id: string) => boolean = () => false): ModelInfo[] =>
+  type === 'tiiny' && models.some((m) => m.loaded && canChat(m) && !refused(m.id)) ? models.filter((m) => m.loaded) : models;
+
 const isCoder = (id: string) => /coder|code|devstral|codestral|starcoder|codegemma|codellama|deepseek-?coder|granite-?code|qwq|swe/i.test(id);
 const isEmbedding = (m: ModelInfo) => m.type === 'embedding' || /embed|bge-|nomic-embed|e5-|minilm|rerank/i.test(m.id);
 const isMoE = (id: string) => /a3b|a\d+b|moe|30b-a|mixtral|gpt-oss/i.test(id);

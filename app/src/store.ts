@@ -5,8 +5,10 @@ import { applyEvent } from '@engine/blocks.ts';
 import type { Block, Conversation, ServerState, Node } from './types';
 import type { Artifact } from './lib/artifacts';
 import { appEvent, isBuild } from './lib/appstate';
+import { installEvent } from './lib/installs';
+import { tiinyEvent } from './lib/tiiny';
 
-export type View = { kind: 'chat' } | { kind: 'projects' } | { kind: 'project'; id: string } | { kind: 'trash' };
+export type View = { kind: 'chat' } | { kind: 'projects' } | { kind: 'project'; id: string } | { kind: 'models' } | { kind: 'trash' } | { kind: 'bots' } | { kind: 'bot'; id: string; draft?: any };
 export type PanelTab = 'artifact' | 'files' | 'preview' | 'git' | 'checkpoints' | 'app' | 'check' | 'data' | 'publish';
 export type Toast = { id: number; text: string; kind?: 'ok' | 'err' | 'info'; action?: { label: string; run: () => void } };
 
@@ -25,7 +27,7 @@ type S = {
   /** Every reply streaming now, by conversation: chats run in parallel. */
   lives: Record<string, Live>;
   /** Draft settings for the next new chat. */
-  draft: { mode: 'chat' | 'project'; build?: 'web' | 'mobile' | 'idea'; folder: string | null; projectId: string | null; webSearch: boolean; model?: string; profile?: string };
+  draft: { mode: 'chat' | 'project'; build?: 'web' | 'mobile' | 'idea'; folder: string | null; projectId: string | null; webSearch: boolean; model?: string; profile?: string; botId?: string };
   /** goes up when a project folder's checkpoints change (the panel reloads) */
   checkpointsTick: number;
   panel: { open: boolean; tab: PanelTab; artifactKey: string | null; adhoc: Artifact | null; file: string | null; width: number };
@@ -33,7 +35,7 @@ type S = {
   modal: null | { kind: 'settings'; tab?: string } | { kind: 'search' } | { kind: 'guide'; id: string; back?: S['modal'] } | { kind: 'appDetails' } | { kind: 'appIcon' } | { kind: 'shortcuts' } | { kind: 'package' } | { kind: 'newProject' } | { kind: 'publish' } | { kind: 'folders'; prompt: string; done: (path: string | null) => void } | { kind: 'feedback'; tab?: import('./components/ReportProblem').FeedbackKind } | { kind: 'update'; update: import('./lib/updates').UpdateInfo };
   toasts: Toast[];
   /** The guided tour is showing. */
-  tour: boolean;
+  tour: boolean | 'new';
   /** What CruzCode runs on (lib/device.ts), whether the sidebar is a slide-over drawer, and whether that drawer is open. */
   device: 'phone' | 'tablet' | 'desktop';
   drawer: boolean;
@@ -161,6 +163,7 @@ export function stopConversation(conv?: string | null) {
 }
 
 export function handleEvent(e: any) {
+  if (installEvent(e) || tiinyEvent(e)) return;
   const st = useStore.getState();
   const set = useStore.setState;
   switch (e.type) {
@@ -237,6 +240,14 @@ export function handleEvent(e: any) {
       if (e.finished) st.toast(`Benchmark: ${e.finished.model} passed ${e.finished.passed} of ${e.finished.total}`, 'ok');
       if (e.error) st.toast(`Benchmark failed: ${e.error}`, 'err');
       break;
+    case 'bot_done': {
+      const b = e as any;
+      if (st.convId === b.conv) break;
+      const show = { label: 'Open', run: () => void (b.conv ? useStore.getState().openConversation(b.conv) : useStore.getState().setView({ kind: 'bot', id: b.bot })) };
+      if (b.error) st.toast(b.off ? `${b.name}: its schedule was turned off after three failed runs. ${b.error}` : `${b.name} couldn’t finish its scheduled run. ${b.error}`, 'err', show);
+      else st.toast(`${b.name} finished its scheduled run`, 'ok', show);
+      break;
+    }
     case 'update':
       if (e.update?.version) void import('./lib/updates').then((m) => m.offerUpdate(e.update));
       break;

@@ -4,7 +4,7 @@
 import { pickFolder } from './FolderPicker';
 import { useMemo, useState } from 'react';
 import clsx from 'clsx';
-import { Plus, Search, FolderKanban, Star, MoreHorizontal, Pencil, Trash2, PanelLeftClose, Settings, Code2, Globe, Smartphone, FolderInput, MessageSquare, ChevronRight, Folder, Tag } from 'lucide-react';
+import { Plus, Search, FolderKanban, Star, MoreHorizontal, Pencil, Trash2, PanelLeftClose, Settings, Code2, Globe, Smartphone, FolderInput, MessageSquare, ChevronRight, Folder, Tag, Bot, Cpu } from 'lucide-react';
 import { useStore, activeConn } from '../store';
 import { api } from '../api';
 import { deletedToast, HOLD_NOTE } from '../lib/trash';
@@ -34,8 +34,8 @@ export function Sidebar() {
   const st = useStore.getState();
   const [showAll, setShowAll] = useState(false);
   const convs = server?.conversations ?? [];
-  // chats in a project are listed under it, in Projects
-  const loose = useMemo(() => convs.filter((c) => !c.projectId || !server?.projects.some((p) => p.id === c.projectId)), [convs, server?.projects]);
+  // chats in a project are listed under it, in Projects; what a bot's schedule wrote is on the bot's page
+  const loose = useMemo(() => convs.filter((c) => c.via !== 'schedule').filter((c) => !c.projectId || !server?.projects.some((p) => p.id === c.projectId)), [convs, server?.projects]);
   const ac = activeConn(server);
 
   return (
@@ -59,6 +59,8 @@ export function Sidebar() {
           if (r.path) st.newChat({ mode: 'project', folder: r.path });
         }} />
         <NavBtn icon={<Search size={16} />} label="Search" hint={kbd('⌘K')} onClick={() => st.setModal({ kind: 'search' })} />
+        <NavBtn icon={<Bot size={16} />} label="Bots" active={view.kind === 'bots' || view.kind === 'bot'} onClick={() => st.setView({ kind: 'bots' })} />
+        {server?.profiles.some((p) => p.type === 'tiiny') && <NavBtn icon={<Cpu size={16} />} label="Tiiny Models" active={view.kind === 'models'} onClick={() => st.setView({ kind: 'models' })} />}
         <NavBtn icon={<Trash2 size={16} />} label="Recently Deleted" active={view.kind === 'trash'} onClick={() => st.setView({ kind: 'trash' })} />
       </div>
       <div className="mt-3 min-h-0 flex-1 overflow-y-auto px-2 pb-3">
@@ -229,7 +231,7 @@ function CategoryGroup({ kind, cat, count, open, onToggle, children }: { kind: K
             align="right"
             className="absolute right-1 opacity-0 group-hover:opacity-100 [&:has(div.absolute)]:opacity-100 [html.touch_&]:opacity-100"
             trigger={() => (
-              <button className="rounded-md p-1 text-muted hover:bg-line hover:text-fg" aria-label={`${cat.name} options`}>
+              <button className="rounded-md p-1 text-muted hover:bg-line hover:text-fg" aria-label={`${cat.name} options`} title="Category options">
                 <MoreHorizontal size={15} />
               </button>
             )}
@@ -311,7 +313,7 @@ function ProjectRow({ p, cats, chats, active, convId, lives }: { p: Project; cat
           align="right"
           className="absolute right-1 opacity-0 group-hover:opacity-100 [&:has(div.absolute)]:opacity-100 [html.touch_&]:opacity-100"
           trigger={() => (
-            <button className="rounded-md p-1 text-muted hover:bg-line hover:text-fg" aria-label={`${p.name} options`}>
+            <button className="rounded-md p-1 text-muted hover:bg-line hover:text-fg" aria-label={`${p.name} options`} title="Project options">
               <MoreHorizontal size={15} />
             </button>
           )}
@@ -437,7 +439,7 @@ function ConvRow({ c, active, live }: { c: ConversationMeta; active: boolean; li
           align="right"
           className="absolute right-1 opacity-0 group-hover:opacity-100 [&:has(div.absolute)]:opacity-100"
           trigger={() => (
-            <button className="rounded-md p-1 text-muted hover:bg-line hover:text-fg">
+            <button title="Chat options" aria-label="Chat options" className="rounded-md p-1 text-muted hover:bg-line hover:text-fg">
               <MoreHorizontal size={15} />
             </button>
           )}

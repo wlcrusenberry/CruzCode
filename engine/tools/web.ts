@@ -1,4 +1,6 @@
 // WebFetch and WebSearch. Both go straight to the site (or your own SearXNG); the page text is read by your model.
+import net from 'node:net';
+import dns from 'node:dns/promises';
 import { obj, ToolError } from './types.ts';
 import type { Tool } from './types.ts';
 import { clip } from './shell.ts';
@@ -10,7 +12,7 @@ export function decodeEntities(s: string) {
   return s.replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (m, e: string) => {
     if (e[0] === '#') {
       const n = e[1].toLowerCase() === 'x' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
-      return Number.isFinite(n) ? String.fromCodePoint(n) : m;
+      return n >= 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m;
     }
     return ENTITIES[e.toLowerCase()] ?? m;
   });
@@ -44,6 +46,57 @@ export function htmlToText(html: string): string {
   return s.trim();
 }
 
+const PRIVATE = new net.BlockList();
+for (const [a, bits] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 3]] as const) PRIVATE.addSubnet(a, bits, 'ipv4');
+for (const [a, bits] of [['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8]] as const) PRIVATE.addSubnet(a, bits, 'ipv6');
+/** An address on this computer or a home or office network, as opposed to the public internet. */
+export const isPrivateAddress = (ip: string): boolean => {
+  let v4 = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip)?.[1];
+  // IPv4 inside IPv6 (mapped, or a NAT64 network's 64:ff9b::): judge the address it really leads to
+  const hex = /^(?:::ffff:|64:ff9b::)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(ip);
+  if (hex) v4 = [hex[1], hex[2]].flatMap((h) => [parseInt(h, 16) >> 8, parseInt(h, 16) & 255]).join('.');
+  return PRIVATE.check(v4 ?? ip, net.isIPv6(v4 ?? ip) ? 'ipv6' : 'ipv4');
+};
+async function assertPublic(u: URL) {
+  const host = u.hostname.replace(/^\[|\]$/g, '');
+  const ips = net.isIP(host) ? [host] : (await dns.lookup(host, { all: true }).catch(() => [])).map((x) => x.address);
+  if (!ips.length) throw new ToolError(`There is no website at ${host}.`);
+  if (ips.some(isPrivateAddress)) throw new ToolError('Bots can only open public web pages, not addresses on this computer or network.');
+}
+/** Like fetch, but with `publicOnly` every address on the way (redirects too) must be on the public internet. */
+async function fetchPage(url: URL, init: RequestInit, publicOnly: boolean): Promise<Response> {
+  if (!publicOnly) return fetch(url, { ...init, redirect: 'follow' });
+  let at = url;
+  for (let i = 0; i < 6; i++) {
+    await assertPublic(at);
+    const r = await fetch(at, { ...init, redirect: 'manual' });
+    const to = r.status >= 300 && r.status < 400 ? r.headers.get('location') : null;
+    if (!to) return r;
+    await r.body?.cancel().catch(() => {});
+    at = new URL(to, at);
+    if (!/^https?:$/.test(at.protocol)) throw new ToolError('That page leads somewhere that isn’t a web page.');
+  }
+  throw new ToolError('That page redirects too many times.');
+}
+
+/** A page's text, up to 8 MB: an endless or enormous page must not fill the memory. */
+async function readText(res: Response, max = 8_000_000): Promise<string> {
+  const parts: Uint8Array[] = [];
+  let n = 0;
+  if (res.body)
+    for await (const c of res.body as any as AsyncIterable<Uint8Array>) {
+      parts.push(c);
+      if ((n += c.length) >= max) break; // leaving the loop closes the connection
+    }
+  const charset = /charset=["']?([\w-]+)/i.exec(res.headers.get('content-type') ?? '')?.[1] ?? 'utf-8';
+  const bytes = Buffer.concat(parts);
+  try {
+    return new TextDecoder(charset).decode(bytes);
+  } catch {
+    return bytes.toString('utf8');
+  }
+}
+
 export const WebFetch: Tool = {
   name: 'WebFetch',
   description:
@@ -61,17 +114,17 @@ export const WebFetch: Tool = {
       throw new ToolError(`Not a valid URL: ${i.url}`);
     }
     if (!/^https?:$/.test(url.protocol)) throw new ToolError('Only http and https URLs can be fetched.');
-    const res = await fetch(url, {
+    const res = await fetchPage(url, {
       headers: { 'User-Agent': UA, Accept: 'text/html,application/json,text/plain,*/*' },
-      redirect: 'follow',
       signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(30000)]),
-    }).catch((e) => {
+    }, ctx.config.webPublicOnly === true).catch((e) => {
+      if (e instanceof ToolError) throw e;
       throw new ToolError(`Fetch failed: ${e.cause?.message ?? e.message}`);
     });
     const type = res.headers.get('content-type') ?? '';
     if (!res.ok) throw new ToolError(`HTTP ${res.status} ${res.statusText} for ${res.url}`);
     if (/image|audio|video|octet-stream|pdf|zip/.test(type)) return `${res.url} is ${type} (${res.headers.get('content-length') ?? '?'} bytes); it can't be read as text.`;
-    const raw = await res.text();
+    const raw = await readText(res);
     let text = /html/.test(type) || /^\s*<(!doctype|html)/i.test(raw) ? htmlToText(raw) : raw;
     const header = `${res.url}${res.url !== url.href ? ` (redirected from ${url.href})` : ''}\n\n`;
     const budget = Math.max(4000, Math.floor(ctx.provider.contextWindow * 0.6));

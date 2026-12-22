@@ -6,18 +6,27 @@ import path from 'node:path';
 import vm from 'node:vm';
 import net from 'node:net';
 import { spawn, spawnSync } from 'node:child_process';
-import { which, shellFor, findBash, killTree, IS_WIN } from './platform.ts';
+import { shellFor, findBash, killTree, IS_WIN } from './platform.ts';
+import { available, hasProgram, present, softwareById, withOwnPath } from './software.ts';
+import type { Software } from './software.ts';
 
 export type Check = { label: string; cmd: string; timeoutMs: number };
 export type CheckResult = { label: string; ok: boolean; output: string; ms: number };
 
-const has = (bin: string) => which(bin) !== null;
+const has = (bin: string) => hasProgram(bin);
 const exists = (root: string, p: string) => fs.existsSync(path.join(root, p));
 // quote for the shell runCheck will use: bash/sh single quotes, or cmd.exe double quotes
 // checks run in cmd.exe on Windows (see shellFor's native), so quote for it there
 const q = (s: string) => (IS_WIN ? `"${s.replace(/"/g, '""')}"` : `'${s.replace(/'/g, `'\\''`)}'`);
 const python = () => (has('python3') ? 'python3' : IS_WIN && has('python') ? 'python' : null);
 const MIN = 60_000;
+
+/** Software this project's checks need and this computer doesn't have: offered before they'd be left out. */
+export function missingForChecks(root: string, changed: string[]): Software[] {
+  const rel = changed.map((f) => (path.isAbsolute(f) ? path.relative(root, f) : f)).filter((f) => !f.startsWith('..') && !/node_modules/.test(f) && exists(root, f));
+  const need = [exists(root, 'package.json') && 'node', exists(root, 'Cargo.toml') && 'rust', exists(root, 'go.mod') && 'go', rel.some((f) => f.endsWith('.py')) && 'python'];
+  return need.flatMap((id) => (id ? [softwareById(id)!] : [])).filter((s) => available(s) && !present(s));
+}
 
 /** The checks to run for this project, given the files changed in this task (relative paths). */
 export function detectChecks(root: string, changed: string[]): Check[] {
@@ -28,7 +37,7 @@ export function detectChecks(root: string, changed: string[]): Check[] {
     pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   } catch {}
 
-  if (pkg) {
+  if (pkg && has('npm')) {
     const pm = exists(root, 'pnpm-lock.yaml') && has('pnpm') ? 'pnpm' : exists(root, 'yarn.lock') && has('yarn') ? 'yarn' : 'npm';
     const deps = Object.keys({ ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) }).length;
     if (deps && !exists(root, 'node_modules')) checks.push({ label: `${pm} install`, cmd: pm === 'npm' ? 'npm install --no-audit --no-fund' : `${pm} install`, timeoutMs: 6 * MIN });
@@ -121,7 +130,7 @@ export function htmlProblems(html: string, dir?: string): string[] {
 export function runCheck(c: Check, root: string, signal?: AbortSignal): Promise<CheckResult> {
   const t0 = Date.now();
   return new Promise((resolve) => {
-    const sh = shellFor(c.cmd, { login: true, native: true });
+    const sh = shellFor(withOwnPath(c.cmd), { login: true, native: true });
     let child: ReturnType<typeof spawn>;
     try {
       child = spawn(sh.file, sh.args, { cwd: root, env: { ...process.env, CI: 'true', FORCE_COLOR: '0', NO_COLOR: '1' }, detached: !IS_WIN, windowsHide: true });
@@ -210,6 +219,7 @@ export function appRunCommand(root: string): { label: string; cmd: string } | nu
   const deps = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) };
   const web = ['vite', 'next', 'react-scripts', 'astro', '@sveltejs/kit', 'nuxt', 'parcel', 'webpack-dev-server'].some((d) => d in deps);
   const name = web && s.dev ? 'dev' : s.start ? 'start' : s.dev ? 'dev' : null;
+  if (!has('npm')) return null;
   if (!name || (/\b(watch|nodemon)\b/.test(String(s[name])) && !web)) return null;
   const pm = exists(root, 'pnpm-lock.yaml') && has('pnpm') ? 'pnpm' : exists(root, 'yarn.lock') && has('yarn') ? 'yarn' : 'npm';
   return { label: `run: ${pm} run ${name}`, cmd: `${pm} run ${name}` };
@@ -230,7 +240,7 @@ export async function runApp(root: string, run: { label: string; cmd: string }, 
   const t0 = Date.now();
   const port = await freePort();
   return new Promise((resolve) => {
-    const sh = shellFor(run.cmd, { login: true, native: true });
+    const sh = shellFor(withOwnPath(run.cmd), { login: true, native: true });
     let child: ReturnType<typeof spawn>;
     try {
       child = spawn(sh.file, sh.args, { cwd: root, env: { ...process.env, PORT: port ? String(port) : process.env.PORT, BROWSER: 'none', FORCE_COLOR: '0', NO_COLOR: '1' }, detached: !IS_WIN, windowsHide: true });

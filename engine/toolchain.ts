@@ -4,13 +4,15 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { dataDir } from './paths.ts';
 import { readZip } from './docread.ts';
 import { IS_WIN, killTree, which } from './platform.ts';
 
-type Download = { url: string; sha256: string };
-type Tool = { version: string; label: string; size: string; bin: string; files: Record<string, Download> };
+export type Download = { url: string; sha256: string };
+/** inside: what the archive holds. Nothing said: the program itself; 'folder': one folder with everything in it;
+ *  'components': Rust's way, one folder per part, laid over each other. */
+export type Tool = { version: string; label: string; size: string; bin: string; inside?: 'folder' | 'components'; files: Record<string, Download | Download[]> };
 
 const NODE_V = '26.15.1';
 const PB_V = '0.40.6';
@@ -24,6 +26,7 @@ export const TOOLS: Record<'node' | 'pocketbase' | 'flyctl', Tool> = {
     version: NODE_V,
     label: 'Node.js (runs the app while you build it)',
     size: 'about 60 MB',
+    inside: 'folder',
     bin: IS_WIN ? 'node.exe' : 'bin/node',
     files: {
       'darwin-arm64': node('darwin-arm64.tar.gz', '61736b6519adcc3142aba5a7cffe0763cd750f96b58a27ea4c95f109d9fe6515'),
@@ -66,32 +69,39 @@ export const TOOLS: Record<'node' | 'pocketbase' | 'flyctl', Tool> = {
 export type ToolName = keyof typeof TOOLS;
 export type Log = (text: string) => void;
 
-const toolsDir = () => process.env.CRUZ_TOOLS || path.join(dataDir(), 'tools');
-const homeOf = (t: ToolName) => path.join(toolsDir(), `${t}-${TOOLS[t].version}`);
-const binOf = (t: ToolName) => path.join(homeOf(t), TOOLS[t].bin);
+export const toolsDir = () => process.env.CRUZ_TOOLS || path.join(dataDir(), 'tools');
+export const homeOf = (id: string, tool: Tool) => path.join(toolsDir(), `${id}-${tool.version}`);
+const binOf = (t: ToolName) => path.join(homeOf(t, TOOLS[t]), TOOLS[t].bin);
 export const hasTool = (t: ToolName) => fs.existsSync(binOf(t));
+const shortName = (tool: Tool) => tool.label.replace(/ \(.*/, '');
+export const downloadFor = (tool: Tool) => tool.files[`${process.platform}-${process.arch}`];
 
 /** Unpack an archive into a folder. Zip entries can't land outside it; tar refuses that itself. */
-function unpack(archive: string, name: string, dest: string) {
+async function unpack(archive: string, name: string, dest: string) {
   if (!name.endsWith('.zip')) {
-    const r = spawnSync('tar', ['-xzf', archive, '-C', dest], { encoding: 'utf8', windowsHide: true });
-    if (r.status !== 0) throw new Error(`Couldn't unpack ${name}: ${r.stderr || r.error?.message}`);
+    // Windows' own tar: Git's takes the C: in a path for the name of another computer
+    const own = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
+    const r = await runTool(IS_WIN && fs.existsSync(own) ? own : 'tar', ['-xzf', archive, '-C', dest], { cwd: dest, env: process.env as Record<string, string> });
+    if (!r.ok) throw new Error(`Couldn't unpack ${name}: ${r.output}`);
     return;
   }
+  let n = 0;
   for (const [rel, read] of readZip(fs.readFileSync(archive))) {
     const f = path.resolve(dest, rel);
     if (!f.startsWith(path.resolve(dest) + path.sep) || rel.endsWith('/')) continue;
     fs.mkdirSync(path.dirname(f), { recursive: true });
     fs.writeFileSync(f, read(), { mode: 0o755 });
+    if (++n % 40 === 0) await new Promise((r) => setImmediate(r)); // big archives: let the app answer in between
   }
 }
 
-async function fetchChecked(d: Download, to: string, log: Log, label: string) {
+async function fetchChecked(d: Download, to: string, log: Log, label: string, signal?: AbortSignal) {
+  const failed = () => new Error(signal?.aborted ? 'Stopped.' : `Couldn't download ${label}. Check the internet connection, then try again.`);
   let r: Response;
   try {
-    r = await fetch(d.url, { redirect: 'follow' });
+    r = await fetch(d.url, { redirect: 'follow', signal });
   } catch {
-    throw new Error(`Couldn't download ${label}. Check the internet connection, then try again.`);
+    throw failed();
   }
   if (!r.ok || !r.body) throw new Error(`Couldn't download ${label} (the server answered ${r.status}). Try again in a few minutes.`);
   const total = Number(r.headers.get('content-length')) || 0;
@@ -107,47 +117,84 @@ async function fetchChecked(d: Download, to: string, log: Log, label: string) {
       const pct = total ? Math.floor((got / total) * 20) * 5 : -1;
       if (pct > shown) log(`Downloading ${label}: ${(shown = pct)}%`);
     }
+  } catch (e: any) {
+    throw e?.code === 'ENOSPC' ? new Error(`There isn't enough free space on the disk for ${label}.`) : failed();
   } finally {
     fs.closeSync(fd);
   }
   if (hash.digest('hex') !== d.sha256) throw new Error(`The download of ${label} doesn't match its official checksum, so CruzCode didn't use it. Try again; if it keeps happening, your network may be changing downloads.`);
 }
 
-const pending = new Map<ToolName, Promise<string>>();
-/** The full path of a tool, downloading and checking it first if it isn't here yet. */
+const pending = new Map<string, Promise<string>>();
+/** Download, check and unpack one tool into CruzCode's own tools folder; the path of its program. Asks nothing. */
+export function download(id: string, tool: Tool, log: Log = () => {}, signal?: AbortSignal): Promise<string> {
+  const home = homeOf(id, tool);
+  const bin = path.join(home, tool.bin);
+  if (fs.existsSync(bin)) return Promise.resolve(bin);
+  const busy = pending.get(id);
+  if (busy) return busy;
+  const p = (async () => {
+    const files = [downloadFor(tool) ?? []].flat();
+    if (!files.length) throw new Error(`${tool.label} isn't available for this kind of computer (${process.platform} ${process.arch}).`);
+    fs.mkdirSync(toolsDir(), { recursive: true });
+    // what a crash or a forced quit left behind
+    for (const n of fs.readdirSync(toolsDir())) if (n.startsWith('.new-') && Date.now() - fs.statSync(path.join(toolsDir(), n)).mtimeMs > 86_400_000) fs.rmSync(path.join(toolsDir(), n), { recursive: true, force: true });
+    const work = fs.mkdtempSync(path.join(toolsDir(), '.new-'));
+    try {
+      const out = path.join(work, 'out');
+      const all = path.join(work, 'all');
+      let inner = out;
+      for (const [i, d] of files.entries()) {
+        const name = path.basename(new URL(d.url).pathname);
+        const file = path.join(work, name);
+        await fetchChecked(d, file, log, shortName(tool) + (files.length > 1 ? ` (part ${i + 1} of ${files.length})` : ''), signal);
+        log(`Unpacking ${shortName(tool)}…`);
+        fs.rmSync(out, { recursive: true, force: true });
+        fs.mkdirSync(out);
+        await unpack(file, name, out);
+        fs.rmSync(file, { force: true });
+        if (tool.inside) inner = path.join(out, fs.readdirSync(out)[0]);
+        if (tool.inside !== 'components') continue;
+        for (const part of fs.readdirSync(inner, { withFileTypes: true })) if (part.isDirectory()) await fs.promises.cp(path.join(inner, part.name), all, { recursive: true, verbatimSymlinks: true });
+        inner = all;
+      }
+      if (signal?.aborted) throw new Error('Stopped.');
+      if (!fs.existsSync(path.join(inner, tool.bin))) throw new Error(`${tool.label} didn't unpack correctly. Try again.`);
+      if (!fs.existsSync(bin)) {
+        fs.rmSync(home, { recursive: true, force: true });
+        fs.renameSync(inner, home);
+      }
+      return bin;
+    } finally {
+      fs.rmSync(work, { recursive: true, force: true });
+    }
+  })().finally(() => pending.delete(id));
+  pending.set(id, p);
+  return p;
+}
+
+/** Asked before a tool is downloaded for the first time; throws when the user says no. Set by the app. */
+let gate: ((t: ToolName) => Promise<void>) | null = null;
+export const setToolGate = (fn: typeof gate) => (gate = fn);
+
+const wanted = new Map<ToolName, Promise<string>>();
+/** The full path of a tool, asking and then downloading it first if it isn't here yet. */
 export function ensureTool(t: ToolName, log: Log = () => {}): Promise<string> {
   if (hasTool(t)) return Promise.resolve(binOf(t));
-  const busy = pending.get(t);
+  const busy = wanted.get(t);
   if (busy) return busy;
   const p = (async () => {
     // the Docker image has its own Node and npm
     if (t === 'node' && process.env.CRUZ_IN_DOCKER === '1' && which('npm')) return which('node')!;
-    const tool = TOOLS[t];
-    const d = tool.files[`${process.platform}-${process.arch}`];
-    if (!d) throw new Error(`${tool.label} isn't available for this kind of computer (${process.platform} ${process.arch}).`);
-    fs.mkdirSync(toolsDir(), { recursive: true });
-    const work = fs.mkdtempSync(path.join(toolsDir(), '.new-'));
-    try {
-      const name = path.basename(new URL(d.url).pathname);
-      const file = path.join(work, name);
-      await fetchChecked(d, file, log, tool.label.replace(/ \(.*/, ''));
-      log(`Unpacking ${tool.label.replace(/ \(.*/, '')}…`);
-      const out = path.join(work, 'out');
-      fs.mkdirSync(out);
-      unpack(file, name, out);
-      // Node's archives hold one folder; the others hold the program itself
-      const inner = t === 'node' ? path.join(out, fs.readdirSync(out)[0]) : out;
-      if (!fs.existsSync(path.join(inner, tool.bin))) throw new Error(`${tool.label} didn't unpack correctly. Try again.`);
-      if (!hasTool(t)) {
-        fs.rmSync(homeOf(t), { recursive: true, force: true });
-        fs.renameSync(inner, homeOf(t));
-      }
-      return binOf(t);
-    } finally {
-      fs.rmSync(work, { recursive: true, force: true });
-    }
-  })().finally(() => pending.delete(t));
-  pending.set(t, p);
+    await gate?.(t);
+    const bin = await download(t, TOOLS[t], log);
+    // it must also run here, not just be here
+    const r = await runTool(bin, [t === 'flyctl' ? 'version' : '--version'], { cwd: toolsDir(), timeoutMs: 90_000 });
+    if (r.ok) return bin;
+    fs.rmSync(homeOf(t, TOOLS[t]), { recursive: true, force: true });
+    throw new Error(`${shortName(TOOLS[t])} was downloaded but doesn't run on this computer. It said: ${r.output.slice(-400) || '(nothing)'}`);
+  })().finally(() => wanted.delete(t));
+  wanted.set(t, p);
   return p;
 }
 

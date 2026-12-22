@@ -7,6 +7,7 @@ import { useStore, branchPath } from '../store';
 import { api, reveal, openPath } from '../api';
 import { chatToCode } from '../lib/tocode';
 import { deletedToast, HOLD_NOTE } from '../lib/trash';
+import { BotFace, BotWelcome } from './Bots';
 import { Message } from './Message';
 import { Composer } from './Composer';
 import { Menu, Button, CruzMark, Spinner } from './ui';
@@ -114,7 +115,7 @@ export function ChatView() {
       </div>
       <div className="relative mx-auto w-full max-w-[var(--chat-width,768px)] px-5 pb-4">
         {!atBottom && (
-          <button onClick={() => (setAtBottom(true), scroller.current && (scroller.current.scrollTop = scroller.current.scrollHeight))} className="absolute -top-11 left-1/2 flex h-8 w-8 -translate-x-1/2 items-center justify-center rounded-full border border-line bg-card text-fg-2 shadow-pop hover:text-fg">
+          <button title="Jump to the latest message" aria-label="Jump to the latest message" onClick={() => (setAtBottom(true), scroller.current && (scroller.current.scrollTop = scroller.current.scrollHeight))} className="absolute -top-11 left-1/2 flex h-8 w-8 -translate-x-1/2 items-center justify-center rounded-full border border-line bg-card text-fg-2 shadow-pop hover:text-fg">
             <ArrowDown size={15} />
           </button>
         )}
@@ -139,6 +140,7 @@ function ChatHeader() {
   const setPanel = useStore((s) => s.setPanel);
   const contextPct = useStore((s) => s.contextPct);
   const project = server?.projects.find((p) => p.id === conv.projectId);
+  const bot = conv.mode === 'chat' ? server?.bots?.find((b) => b.id === conv.botId) : undefined;
   const [renaming, setRenaming] = useState(false);
   const [title, setTitle] = useState(conv.title);
   useEffect(() => setTitle(conv.title), [conv.title]);
@@ -162,6 +164,11 @@ function ChatHeader() {
             {project.name} /
           </button>
         )}
+        {bot && (
+          <button onClick={() => useStore.getState().setView({ kind: 'bot', id: bot.id })} title={`Chat with ${bot.name}. Open its page.`} aria-label={`Open ${bot.name}`} className="shrink-0 rounded-lg hover:opacity-80">
+            <BotFace icon={bot.icon} color={bot.color} size={24} />
+          </button>
+        )}
         {renaming ? (
           <input
             autoFocus
@@ -182,7 +189,7 @@ function ChatHeader() {
           </button>
         )}
       </div>
-      {isBuild(conv) ? <BuildHeader /> : <ModeToggle conv={conv} />}
+      {isBuild(conv) ? <BuildHeader /> : !bot && <ModeToggle conv={conv} />}
       {proj && (
         <Menu
           align="right"
@@ -374,29 +381,34 @@ function Welcome() {
   const server = useStore((s) => s.server);
   const draft = useStore((s) => s.draft);
   const project = server?.projects.find((p) => p.id === draft.projectId);
+  const bot = server?.bots?.find((b) => b.id === draft.botId);
   const noConn = server && !server.profiles.length;
   const fill = fillComposer;
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col overflow-y-auto">
       <div className="mx-auto flex w-full max-w-[720px] flex-1 flex-col justify-center px-6 pb-[12vh]">
-        <div className="mb-8 flex items-center justify-center gap-3">
-          <CruzMark size={34} />
-          <h1 className="font-serif text-[34px] font-normal tracking-tight text-fg">{project ? project.name : GREETINGS()}</h1>
-        </div>
+        {bot ? (
+          <BotWelcome bot={bot} onStarter={fill} />
+        ) : (
+          <div className="mb-8 flex items-center justify-center gap-3">
+            <CruzMark size={34} />
+            <h1 className="font-serif text-[34px] font-normal tracking-tight text-fg">{project ? project.name : GREETINGS()}</h1>
+          </div>
+        )}
         {noConn ? (
           <ConnectPrompt />
         ) : (
           <>
             <Composer conv={null} autoFocus />
-            {draft.mode === 'chat' && <IdeaLink />}
-            <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {draft.mode === 'chat' && !bot && <IdeaLink />}
+            {!bot && <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
               {startersFor(draft.mode, draft.build).map((s) => (
                 <button key={s.text} onClick={() => fill(s.text)} className="flex items-start gap-2.5 rounded-xl border border-line px-3.5 py-2.5 text-left text-[13px] text-fg-2 hover:border-line-2 hover:bg-hover hover:text-fg">
                   <s.icon size={15} className="mt-0.5 shrink-0 text-muted" />
                   {s.text}
                 </button>
               ))}
-            </div>
+            </div>}
           </>
         )}
       </div>

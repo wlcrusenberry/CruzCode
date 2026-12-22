@@ -1,5 +1,6 @@
 // Terminal rendering: colors, a spinner, streaming markdown, prompts and diffs. No dependencies.
 import type { Interface as ReadlineInterface } from 'node:readline';
+import type { AskReq } from './blocks.ts';
 
 const out = process.stdout;
 export const isTTY = !!out.isTTY;
@@ -47,7 +48,7 @@ export function visibleWidth(s: string): number {
 // and questions (permissions, choices) are answered from the window instead of readline.
 
 export type DiffLine = { n: number; kind: ' ' | '-' | '+'; text: string };
-export type AskRequest = { kind: 'choose' | 'text' | 'permission'; question: string; options?: string[]; def?: number; tool?: string; detail?: string };
+export type AskRequest = AskReq;
 export type UiEvent =
   | { type: 'text'; text: string; sub?: boolean }
   | { type: 'text_end' }

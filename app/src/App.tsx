@@ -1,4 +1,5 @@
 // The window: sidebar, the main view (chat, projects), the right panel, dialogs, and keyboard shortcuts.
+import { BotsPage, BotPage } from './components/Bots';
 import { useEffect } from 'react';
 import { chatToCode } from './lib/tocode';
 import { PanelLeftOpen, WifiOff, Menu } from 'lucide-react';
@@ -12,14 +13,17 @@ import { Panel } from './components/Panel';
 import { SettingsModal, applyAppearance } from './components/Settings';
 import { ProjectsList, ProjectPage, NewProjectModal } from './components/Projects';
 import { TrashPage } from './components/Trash';
+import { ModelsPage } from './components/Models';
+import { TiinyHost } from './lib/tiiny';
 import { SearchModal, ShortcutsModal, PackageModal, PublishModal, Toasts } from './components/Dialogs';
 import { copyText } from './components/ui';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { Tour, startTour, tourDone } from './components/Tour';
+import { Tour, hasNews, startTour, tourDone } from './components/Tour';
 import { exportDiagnostics } from './lib/diagnostics';
 import { FeedbackModal } from './components/ReportProblem';
 import { FolderPicker } from './components/FolderPicker';
 import { AutoApproveHost } from './lib/autoapprove';
+import { InstallHost } from './components/InstallAsk';
 import { GuideModal } from './components/Guides';
 import { AppDetailsModal, AppIconModal } from './components/AppChecks';
 import { refreshApp } from './lib/appstate';
@@ -60,10 +64,11 @@ export function App() {
 
   // first run: the tour (which ends by opening the connection settings when nothing is connected yet)
   useEffect(() => {
-    if (!server || tourDone() || sessionStorage.getItem('cruz.toured')) return;
+    if (!server || (tourDone() && !hasNews()) || sessionStorage.getItem('cruz.toured')) return;
     sessionStorage.setItem('cruz.toured', '1');
     sessionStorage.setItem('cruz.onboarded', '1');
-    const t = setTimeout(startTour, 700);
+    // after an update: only what's new, and never over a question that is already on screen
+    const t = setTimeout(() => (tourDone() ? !useStore.getState().modal && startTour('new') : startTour()), 700);
     return () => clearTimeout(t);
   }, [!!server]);
 
@@ -106,6 +111,9 @@ export function App() {
             {view.kind === 'projects' && <ProjectsList />}
             {view.kind === 'project' && <ProjectPage id={view.id} />}
             {view.kind === 'trash' && <TrashPage />}
+            {view.kind === 'models' && <ModelsPage />}
+            {view.kind === 'bots' && <BotsPage />}
+            {view.kind === 'bot' && <BotPage key={view.id} id={view.id} draft={view.draft} />}
           </ErrorBoundary>
         </div>
         {panelOpen && view.kind === 'chat' && (
@@ -132,6 +140,8 @@ export function App() {
       {modal?.kind === 'feedback' && <FeedbackModal kind={modal.tab} />}
       {modal?.kind === 'folders' && <FolderPicker prompt={modal.prompt} done={modal.done} />}
       <AutoApproveHost />
+      <TiinyHost />
+      <InstallHost />
       <Toasts />
       <Tour />
     </div>

@@ -2,9 +2,10 @@
 // cards, diffs, to-dos, permission questions), with copy / edit / regenerate and ‹ 1/2 › version switching.
 import { memo, useMemo, useState } from 'react';
 import clsx from 'clsx';
-import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, Pencil, RefreshCw, Brain, Terminal, FileText, FilePen, Search, Globe, ListTodo, Bot, AlertTriangle, FolderTree, Wrench, ShieldQuestion, Code2, FileCode2, Image as ImageIcon, Boxes, Network, Paperclip, CircleStop, Info, Sparkles, ShieldCheck, ShieldAlert, Users, Loader2, X, Circle, TerminalSquare, Trash2 } from 'lucide-react';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, Pencil, RefreshCw, Brain, Terminal, FileText, FilePen, Search, Globe, ListTodo, Bot, AlertTriangle, FolderTree, Wrench, ShieldQuestion, Code2, FileCode2, Image as ImageIcon, Boxes, Network, Paperclip, CircleStop, Info, Sparkles, ShieldCheck, ShieldAlert, Users, Loader2, X, Circle, TerminalSquare, Trash2, Download } from 'lucide-react';
 import { Markdown } from './Markdown';
 import { Button, copyText, Spinner, fmtBytes } from './ui';
+import { InstallButtons, InstallDetails } from './InstallAsk';
 import { api, attachmentUrl } from '../api';
 import { useStore, siblings } from '../store';
 import { restoreItem } from '../lib/trash';
@@ -16,6 +17,7 @@ import { offersCode, chatToCode } from '../lib/tocode';
 import { CheckpointNote } from './Checkpoints';
 import { splitPlan } from '../lib/appstate';
 import { IdeaFallback, PlanCard } from './BuildModes';
+import { LoadModelButton } from './TiinyHint';
 
 const NO_PLAN = { before: '', plan: null, after: '' };
 
@@ -34,13 +36,13 @@ function BranchNav({ conv, node }: { conv: Conversation; node: Node }) {
   const busy = !!useStore.getState().live;
   return (
     <div className="flex items-center text-[12px] text-muted">
-      <button disabled={i <= 0 || busy} onClick={() => go(i - 1)} className="rounded p-0.5 hover:bg-hover hover:text-fg disabled:opacity-30">
+      <button title="Earlier version of this message" aria-label="Earlier version of this message" disabled={i <= 0 || busy} onClick={() => go(i - 1)} className="rounded p-0.5 hover:bg-hover hover:text-fg disabled:opacity-30">
         <ChevronLeft size={14} />
       </button>
       <span className="tabular-nums">
         {i + 1} / {sibs.length}
       </span>
-      <button disabled={i >= sibs.length - 1 || busy} onClick={() => go(i + 1)} className="rounded p-0.5 hover:bg-hover hover:text-fg disabled:opacity-30">
+      <button title="Later version of this message" aria-label="Later version of this message" disabled={i >= sibs.length - 1 || busy} onClick={() => go(i + 1)} className="rounded p-0.5 hover:bg-hover hover:text-fg disabled:opacity-30">
         <ChevronRight size={14} />
       </button>
     </div>
@@ -206,6 +208,7 @@ function AssistantMessage({ node, conv, live, isLast, versionOf }: { node: Node;
                 <div key={i} className="flex items-start gap-2.5 rounded-xl border border-err/40 bg-err/10 px-4 py-3 text-[13.5px]">
                   <AlertTriangle size={16} className="mt-0.5 shrink-0 text-err" />
                   <div className="min-w-0 flex-1 whitespace-pre-wrap break-words">{b.text}</div>
+                  {!streaming && isLast && b.load && <LoadModelButton load={b.load} />}
                   {!streaming && isLast && (
                     <Button size="sm" variant="outline" onClick={regenerate}>
                       <RefreshCw size={13} /> Retry
@@ -392,6 +395,16 @@ function AskCard({ b }: { b: Extract<Block, { t: 'ask' }> }) {
     return (
       <div className="flex items-center gap-2 text-[12.5px] text-muted">
         <ShieldQuestion size={13} /> {r.kind === 'permission' ? `${r.tool ?? 'Action'}:` : r.question} <span className="text-fg-2">{b.answer || '(no answer)'}</span>
+      </div>
+    );
+  if (r.install)
+    return (
+      <div className="space-y-3 rounded-xl border border-accent/50 bg-card p-4 shadow-pop" role="group" aria-label={r.question}>
+        <div className="flex items-center gap-2 text-[13.5px] font-semibold">
+          <Download size={15} className="text-accent" /> {r.question}
+        </div>
+        <InstallDetails req={r} />
+        <InstallButtons id={b.id} req={r} />
       </div>
     );
   return (

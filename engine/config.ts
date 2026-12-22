@@ -117,6 +117,8 @@ export type Config = {
   searxngUrl?: string;
   /** Allow WebFetch at all. Default true. */
   webFetch?: boolean;
+  /** set for bots while they run, never saved: WebFetch opens public web pages only */
+  webPublicOnly?: boolean;
   mcpServers?: Record<string, McpServerConfig>;
   hooks?: Hooks;
   showThinking?: boolean;
@@ -139,6 +141,8 @@ export type Config = {
   learnActivity?: boolean;
   /** The guided tour was finished or skipped. */
   tourDone?: boolean;
+  /** the version whose new things the tour has shown */
+  tourNews?: string;
   /** Run the project's checks after each task and send failures back to the model. Default true. */
   autoValidate?: boolean;
   /** Validation also starts the app (dev/start script) and loads its page. Default true. */

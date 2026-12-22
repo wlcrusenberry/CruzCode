@@ -8,6 +8,9 @@ import type { BuildKind } from './appbuild.ts';
  *  small app between helpers left small models with nothing built. */
 export const BUILD_DROP = new Set(['Bash', 'BashOutput', 'KillShell', 'Task', 'TodoWrite']);
 
+/** Skills for other kinds of projects, whose steps contradict these modes. */
+export const BUILD_SKIP_SKILLS = new Set(['build-app', 'package-dmg', 'package-windows']);
+
 export const BUILD_CORE = `You are CruzCode. You build the user's app by writing its files with your tools. You run on the user's own model, on their own hardware.
 
 # How to work
@@ -31,13 +34,17 @@ const COMMON = `- The app must really work, not just look finished: every button
 - Make small edits to existing files instead of rewriting everything.
 - After you finish, CruzCode builds the app, opens it, and sends you any error to fix.`;
 
+// written this way so the release bundler (scripts/build-engine.mjs) doesn't take the sample code below for real code
+const IMPORT = 'import';
+const EXPORT = 'export';
+
 const WEB = `# Web App mode
 You are building a web app with the user, who may not know how to code. The project is a React app (Vite, JavaScript, Tailwind CSS 4) and is already running in a live preview beside this chat.
 
 - src/App.jsx is the app. While it's the placeholder, replace it with Write without reading it first. It starts like this:
-import { useStored } from './lib/useStored.js'; // const [items, setItems] = useStored('items', []);
-import { toNumber, divide, money } from './lib/numbers.js'; // money(42.5) is "42.50"
-export default function App() { … }
+${IMPORT} { useStored } from './lib/useStored.js'; // const [items, setItems] = useStored('items', []);
+${IMPORT} { toNumber, divide, money } from './lib/numbers.js'; // money(42.5) is "42.50"
+${EXPORT} default function App() { … }
 - Put bigger parts in src/components/ and pages in src/pages/ (react-router-dom is installed). Icons: lucide-react.
 - Colors live in the @theme block of src/index.css (brand, paper, ink). Choose ones that suit this app, then use bg-brand, text-ink and so on. Make it look designed for its purpose: clear headings, generous spacing, one main color, visible focus. No purple gradients, no emoji as icons.
 - It must work on a phone (375 px wide) as well as on a computer: check every row and table for overflow.
@@ -49,11 +56,11 @@ const MOBILE = `# Mobile App mode
 You are building a phone app for iPhone and Android with the user, who may not know how to code. The project is an Expo SDK 58 / React Native app and is already running in a live preview (a phone frame) beside this chat.
 
 - App.js is the first screen. While it's the placeholder, replace it with Write without reading it first. It starts like this:
-import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'; // the app goes inside both, in that order
-import { colors, space, tap } from './src/theme';
-import { useStored } from './src/lib/useStored.js'; // const [items, setItems] = useStored('items', []);
-import { toNumber, divide, money } from './src/lib/numbers.js'; // money(42.5) is "42.50"
-export default function App() { … }
+${IMPORT} { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'; // the app goes inside both, in that order
+${IMPORT} { colors, space, tapSize } from './src/theme';
+${IMPORT} { useStored } from './src/lib/useStored.js'; // const [items, setItems] = useStored('items', []);
+${IMPORT} { toNumber, divide, money } from './src/lib/numbers.js'; // money(42.5) is "42.50"
+${EXPORT} default function App() { … }
 - Put more screens in src/screens/ and shared parts in src/components/. Switch screens with state and a bottom tab bar; add a navigation package only if the app really needs one.
 - Only React Native parts: View, Text, Pressable, TextInput, FlatList, ScrollView, Image, Modal, Alert. Never HTML tags (div, button, input), CSS files, window or document. All text is inside <Text>.
 - Colors, spacing and tap size live in src/theme.js: change them to suit this app and use them everywhere, with StyleSheet.

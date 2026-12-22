@@ -7,6 +7,7 @@ export type UpdateInfo = { version: string; current?: string; notes?: string | n
 export type UpdateCheck = { configured: boolean; update?: UpdateInfo | null; current?: string; error?: string; appOnly?: boolean };
 
 const LATER = 'cruz.updateLater';
+let waiting: (() => void) | null = null;
 
 /** Downloads and installs the update; the app restarts by itself when it's done. Throws on failure. */
 export async function installUpdate(o: { withoutBackup?: boolean } = {}): Promise<void> {
@@ -28,8 +29,20 @@ export function offerUpdate(u: UpdateInfo, o: { asked?: boolean } = {}) {
   }
   if (!o.asked && sessionStorage.getItem(LATER) === u.version) return;
   const show = () => useStore.getState().setModal({ kind: 'update', update: u });
-  if (!o.asked && (st.modal || Object.keys(st.lives ?? {}).length)) {
+  // never over another window, the tour or a reply being written: a small notice now, the question as soon as they're done
+  const busy = () => {
+    const s = useStore.getState();
+    return !!s.modal || !!s.tour || Object.keys(s.lives ?? {}).length > 0;
+  };
+  if (!o.asked && busy()) {
+    if (waiting) return;
     st.toast(`CruzCode ${u.version} is available.`, 'info', { label: "See what's new", run: show });
+    waiting = useStore.subscribe(() => {
+      if (busy()) return;
+      waiting?.();
+      waiting = null;
+      if (sessionStorage.getItem(LATER) !== u.version) setTimeout(() => !busy() && show(), 400);
+    });
     return;
   }
   show();

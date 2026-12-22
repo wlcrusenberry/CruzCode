@@ -34,6 +34,8 @@ export type ChatOptions = {
   maxTokens?: number;
   temperature?: number;
   noTools?: boolean;
+  /** false: answer without a thinking phase this once, where the model can (after its thinking ran in circles) */
+  think?: false;
   /** Sampling for this model family, used only where neither the call nor the connection sets a value. */
   sampling?: { temperature?: number; topP?: number; topK?: number };
 };
@@ -285,7 +287,7 @@ export class Provider {
 
   private body(messages: Msg[], tools: ToolSpec[], opts: ChatOptions) {
     if (this.isOllama) {
-      const th = this.profile.thinking ?? 'default';
+      const th = opts.think === false ? 'off' : (this.profile.thinking ?? 'default');
       const native = this.toolMode === 'native';
       return ollamaBody({
         model: this.model,
@@ -320,7 +322,7 @@ export class Provider {
     }
     if (!this.dropExtras) {
       b.stream_options = { include_usage: true };
-      const th = this.profile.thinking ?? 'default';
+      const th = opts.think === false ? 'off' : (this.profile.thinking ?? 'default');
       if (th !== 'default' && !this.profile.cloud) {
         if (this.thinkingMode === 'always') b.reasoning_effort = th === 'on' ? 'medium' : 'low';
         else b.chat_template_kwargs = { enable_thinking: th === 'on' };
@@ -842,6 +844,8 @@ class TagFilter {
   private static OPEN: Array<{ open: string; close: string; kind: 'think' | 'hide' }> = [
     { open: '<think>', close: '</think>', kind: 'think' },
     { open: '<thinking>', close: '</thinking>', kind: 'think' },
+    { open: '<|channel>', close: '<channel|>', kind: 'think' }, // Gemma
+    { open: '<channel|>', close: '', kind: 'think' }, // its end on its own: nothing to show
     { open: '<tool_call>', close: '</tool_call>', kind: 'hide' },
     { open: '<function=', close: '</function>', kind: 'hide' },
   ];
@@ -850,6 +854,7 @@ class TagFilter {
     this.onReasoning = onReasoning;
   }
   private emit(t: string) {
+    if (!this.visible) t = t.replace(/^[a-z]{0,8}\|>/, ''); // the tail of a cut-off marker
     if (!t) return;
     this.visible += t;
     this.raw += t;

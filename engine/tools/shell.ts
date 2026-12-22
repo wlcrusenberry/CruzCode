@@ -5,6 +5,8 @@ import { obj, ToolError } from './types.ts';
 import type { Tool, BgShell, ToolContext } from './types.ts';
 import { spinner, truncateMiddle } from '../ui.ts';
 import { shellFor, killTree, IS_WIN } from '../platform.ts';
+import { missingSoftware, offerInstall, offerNote } from '../software.ts';
+import type { Software } from '../software.ts';
 
 const MARK = '__CRUZ_CWD__';
 const MAX_OUT = 30000;
@@ -26,6 +28,19 @@ export function clip(s: string, max = MAX_OUT): string {
   const head = Math.floor(max * 0.3);
   const tail = max - head;
   return `${s.slice(0, head)}\n\n… [${s.length - max} characters cut from the middle] …\n\n${s.slice(-tail)}`;
+}
+
+type Result = { text: string; isError?: boolean };
+/** A command failed because a program isn't installed: ask, install, check. Null when that isn't what happened, or
+ *  when nobody is watching this run at all (print mode, the benchmark). */
+async function offerMissing(text: string, command: string, failed: boolean, ctx: ToolContext, seen: Set<string>): Promise<{ note: string; installed: boolean } | null> {
+  if ((ctx.quiet && !ctx.isSub) || ctx.signal.aborted) return null;
+  const s: Software | null = missingSoftware(text, command, failed);
+  if (!s || seen.has(s.id)) return null;
+  seen.add(s.id);
+  const o = await offerInstall(s, { signal: ctx.signal, log: (t) => spinner.start(t) });
+  spinner.stop();
+  return { note: offerNote(s, o), installed: o.result === 'installed' };
 }
 
 export const Bash: Tool = {
@@ -50,89 +65,106 @@ export const Bash: Tool = {
     const command: string = i.command;
     if (!command?.trim()) throw new ToolError('command is empty.');
     if (i.run_in_background) return startBackground(command, ctx);
-
-    const timeout = Math.min(Math.max(Number(i.timeout) || 120000, 1000), 600000);
-    const sh = shellFor(command);
-    // bash and sh report the final directory so `cd` carries over; cmd.exe (Windows without Git Bash) can't
-    const script = sh.kind === 'cmd' ? command : `${command}\n__cruz_ec=$?\nprintf '\\n${MARK}%s\\n' "$PWD"\nexit $__cruz_ec`;
-    const run = shellFor(script);
-    if (!ctx.quiet) spinner.start(`Running ${truncateMiddle(i.description || command, 60)}`);
-    return new Promise((resolve) => {
-      let p: ReturnType<typeof spawn>;
-      try {
-        p = spawn(run.file, run.args, { cwd: ctx.cwd, env: env(), stdio: ['ignore', 'pipe', 'pipe'], detached: !IS_WIN, windowsHide: true });
-      } catch (e: any) {
-        return resolve({ text: `Failed to start shell: ${e?.message ?? e}`, isError: true });
+    const at = ctx.cwd;
+    const seen = new Set<string>();
+    const notes: string[] = [];
+    for (;;) {
+      const r = await runOnce(i, ctx);
+      const m = await offerMissing(r.text, command, !!r.isError, ctx, seen);
+      if (m) notes.push(m.note);
+      if (m?.installed) {
+        ctx.setCwd(at); // a `cd` at its start must work the second time too
+        continue;
       }
-      let out = '';
-      let timedOut = false;
-      let settled = false;
-      let lingering = false;
-      const onData = (d: Buffer) => {
-        out += d.toString();
-        if (out.length > 5_000_000) out = clip(out, 2_000_000);
-      };
-      p.stdout!.on('data', onData);
-      p.stderr!.on('data', onData);
-      // A process the command started (`server &`, a daemon) can keep the output pipes open after the shell itself
-      // has exited or been killed, and then 'close' never comes. Don't wait on it: give the pipes a moment, then let go.
-      let grace: NodeJS.Timeout | undefined;
-      const letGo = (ms: number, code: number | null, sig: NodeJS.Signals | null) => {
-        clearTimeout(grace);
-        grace = setTimeout(() => {
-          lingering = true;
-          p.stdout?.destroy();
-          p.stderr?.destroy();
-          finish(code, sig);
-        }, ms);
-        grace.unref?.();
-      };
-      const timer = setTimeout(() => {
-        timedOut = true;
-        killTree(p);
-        setTimeout(() => killTree(p, 'SIGKILL'), 2000).unref?.();
-        letGo(4000, null, 'SIGTERM');
-      }, timeout);
-      const onAbort = () => {
-        killTree(p);
-        setTimeout(() => killTree(p, 'SIGKILL'), 1000).unref?.();
-        letGo(3000, null, 'SIGTERM');
-      };
-      ctx.signal.addEventListener('abort', onAbort, { once: true });
-      p.on('error', (e) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        clearTimeout(grace);
-        resolve({ text: `Failed to start shell: ${e.message}`, isError: true });
-      });
-      p.on('exit', (code, sig) => letGo(2000, code, sig));
-      p.on('close', (code, sig) => finish(code, sig));
-      function finish(code: number | null, sig: NodeJS.Signals | null) {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        clearTimeout(grace);
-        ctx.signal.removeEventListener('abort', onAbort);
-        const m = out.match(new RegExp(`\\n?${MARK}(.*)\\n?$`));
-        if (m) {
-          const dir = m[1].trim();
-          const d = IS_WIN && /^\/[a-z]\//i.test(dir) ? `${dir[1]}:${dir.slice(2)}` : dir; // Git Bash's /c/Users → C:/Users
-          if (d && d !== ctx.cwd && fs.existsSync(d)) ctx.setCwd(d);
-          out = out.slice(0, m.index);
-        }
-        out = clip(out.replace(/\s+$/, ''));
-        let text = out || '(no output)';
-        if (timedOut) text += `\n[Command timed out after ${timeout} ms and was stopped]`;
-        else if (ctx.signal.aborted) text += '\n[Interrupted by the user]';
-        else if (code !== 0) text += `\n[Exit code ${code ?? sig}]`;
-        if (lingering && !timedOut && !ctx.signal.aborted)
-          text += '\n[A process this command started is still running and holding its output; CruzCode stopped waiting for it. To run something in the background, use run_in_background.]';
-        resolve({ text, isError: timedOut || (code !== 0 && code !== null) || !!sig });
-      }
-    });
+      if (!notes.length) return r;
+      return { ...r, text: `${notes.join('\n')}${m ? '' : '\n[The whole command was run again. Its result:]'}\n${r.text}` };
+    }
   },
 };
+
+async function runOnce(i: any, ctx: ToolContext): Promise<Result> {
+  const command: string = i.command;
+  const timeout = Math.min(Math.max(Number(i.timeout) || 120000, 1000), 600000);
+  const sh = shellFor(command);
+  // bash and sh report the final directory so `cd` carries over; cmd.exe (Windows without Git Bash) can't
+  const script = sh.kind === 'cmd' ? command : `${command}\n__cruz_ec=$?\nprintf '\\n${MARK}%s\\n' "$PWD"\nexit $__cruz_ec`;
+  const run = shellFor(script);
+  if (!ctx.quiet) spinner.start(`Running ${truncateMiddle(i.description || command, 60)}`);
+  return new Promise((resolve) => {
+    let p: ReturnType<typeof spawn>;
+    try {
+      p = spawn(run.file, run.args, { cwd: ctx.cwd, env: env(), stdio: ['ignore', 'pipe', 'pipe'], detached: !IS_WIN, windowsHide: true });
+    } catch (e: any) {
+      return resolve({ text: `Failed to start shell: ${e?.message ?? e}`, isError: true });
+    }
+    let out = '';
+    let timedOut = false;
+    let settled = false;
+    let lingering = false;
+    const onData = (d: Buffer) => {
+      out += d.toString();
+      if (out.length > 5_000_000) out = clip(out, 2_000_000);
+    };
+    p.stdout!.on('data', onData);
+    p.stderr!.on('data', onData);
+    // A process the command started (`server &`, a daemon) can keep the output pipes open after the shell itself
+    // has exited or been killed, and then 'close' never comes. Don't wait on it: give the pipes a moment, then let go.
+    let grace: NodeJS.Timeout | undefined;
+    const letGo = (ms: number, code: number | null, sig: NodeJS.Signals | null) => {
+      clearTimeout(grace);
+      grace = setTimeout(() => {
+        lingering = true;
+        p.stdout?.destroy();
+        p.stderr?.destroy();
+        finish(code, sig);
+      }, ms);
+      grace.unref?.();
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killTree(p);
+      setTimeout(() => killTree(p, 'SIGKILL'), 2000).unref?.();
+      letGo(4000, null, 'SIGTERM');
+    }, timeout);
+    const onAbort = () => {
+      killTree(p);
+      setTimeout(() => killTree(p, 'SIGKILL'), 1000).unref?.();
+      letGo(3000, null, 'SIGTERM');
+    };
+    ctx.signal.addEventListener('abort', onAbort, { once: true });
+    p.on('error', (e) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      clearTimeout(grace);
+      resolve({ text: `Failed to start shell: ${e.message}`, isError: true });
+    });
+    p.on('exit', (code, sig) => letGo(2000, code, sig));
+    p.on('close', (code, sig) => finish(code, sig));
+    function finish(code: number | null, sig: NodeJS.Signals | null) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      clearTimeout(grace);
+      ctx.signal.removeEventListener('abort', onAbort);
+      const m = out.match(new RegExp(`\\n?${MARK}(.*)\\n?$`));
+      if (m) {
+        const dir = m[1].trim();
+        const d = IS_WIN && /^\/[a-z]\//i.test(dir) ? `${dir[1]}:${dir.slice(2)}` : dir; // Git Bash's /c/Users → C:/Users
+        if (d && d !== ctx.cwd && fs.existsSync(d)) ctx.setCwd(d);
+        out = out.slice(0, m.index);
+      }
+      out = clip(out.replace(/\s+$/, ''));
+      let text = out || '(no output)';
+      if (timedOut) text += `\n[Command timed out after ${timeout} ms and was stopped]`;
+      else if (ctx.signal.aborted) text += '\n[Interrupted by the user]';
+      else if (code !== 0) text += `\n[Exit code ${code ?? sig}]`;
+      if (lingering && !timedOut && !ctx.signal.aborted)
+        text += '\n[A process this command started is still running and holding its output; CruzCode stopped waiting for it. To run something in the background, use run_in_background.]';
+      resolve({ text, isError: timedOut || (code !== 0 && code !== null) || !!sig });
+    }
+  });
+}
 
 let shellSeq = 0;
 function startBackground(command: string, ctx: ToolContext): string {
@@ -180,7 +212,10 @@ export const BashOutput: Tool = {
       chunk = chunk.split('\n').filter((l) => re.test(l)).join('\n');
     }
     const status = sh.exitCode === null ? `running (${Math.round((Date.now() - sh.startedAt) / 1000)}s)` : `exited with code ${sh.exitCode}`;
-    return `[${sh.id}: ${status}]\n${clip(chunk.trim()) || '(no new output)'}`;
+    // a background command that ended because a program is missing: install it, then it can be started again
+    const m = sh.exitCode ? await offerMissing(chunk, sh.command, true, ctx, new Set()) : null;
+    const note = m ? `${m.note}${m.installed ? ' Start the command again.' : ''}\n` : '';
+    return `${note}[${sh.id}: ${status}]\n${clip(chunk.trim()) || '(no new output)'}`;
   },
 };
 

@@ -47,4 +47,23 @@ describe('Update window', () => {
     offerUpdate({ ...u, version: '0.0.6' });
     expect((useStore.getState().modal as any)?.update.version).toBe('0.0.6');
   });
+
+  it('waits for an open window or a running reply, then asks', async () => {
+    sessionStorage.clear();
+    useStore.setState({ modal: { kind: 'search' }, lives: {}, tour: false, remote: false } as any);
+    offerUpdate({ ...u, version: '0.0.7' });
+    expect((useStore.getState().modal as any).kind).toBe('search');
+    act(() => useStore.setState({ modal: null, lives: { c: {} } } as any));
+    await act(() => new Promise((r) => setTimeout(r, 450)));
+    expect(useStore.getState().modal).toBe(null);
+    act(() => useStore.setState({ lives: {} } as any));
+    await act(() => new Promise((r) => setTimeout(r, 450)));
+    expect((useStore.getState().modal as any)?.update.version).toBe('0.0.7');
+  });
+
+  it('promises in plain words that nothing is lost', () => {
+    render(<UpdateDialog update={u} />);
+    expect(screen.getByText('Your data stays')).toBeTruthy();
+    expect(screen.getByText(/saves a safety copy first/)).toBeTruthy();
+  });
 });

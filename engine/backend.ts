@@ -366,6 +366,7 @@ export async function dataCheck(root: string): Promise<CheckResult | null> {
     const leaks = await strangerTest(collections);
     return done(!leaks.length, leaks.map((l) => `${l.collection}: ${l.problem}`).join('\n'));
   } catch (e: any) {
+    if (e?.declined) throw e; // PocketBase wasn't installed: nothing the model can fix
     return done(false, String(e?.message ?? e));
   }
 }

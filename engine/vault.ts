@@ -18,6 +18,7 @@ export type VaultKind = 'keychain' | 'dpapi' | 'secret' | 'file';
 export function vaultKind(): VaultKind {
   const forced = process.env.CRUZ_VAULT as VaultKind | undefined;
   if (forced === 'keychain' || forced === 'dpapi' || forced === 'secret' || forced === 'file') return forced;
+  if (process.env.NODE_TEST_CONTEXT) return 'file'; // a test run on its own must never reach the user's real vault
   if (process.platform === 'darwin' && fs.existsSync('/usr/bin/security')) return 'keychain';
   if (process.platform === 'win32') return 'dpapi';
   if (process.platform === 'linux' && hasSecretTool()) return 'secret';

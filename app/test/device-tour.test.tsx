@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { detectDevice, usesDrawer } from '../src/lib/device';
-import { Tour, TOUR_STEPS, startTour, tourDone } from '../src/components/Tour';
+import { Tour, TOUR_NEWS, TOUR_STEPS as ALL, hasNews, startTour, tourDone, tourSteps } from '../src/components/Tour';
 import { QrCode } from '../src/components/Devices';
 import { useStore } from '../src/store';
 
@@ -28,7 +28,30 @@ describe('device detection', () => {
   });
 });
 
+// nothing is connected here, so the step about a Tiiny's models is left out
+const TOUR_STEPS = ALL.filter((s) => s.title !== 'Models on your Tiiny');
+
 describe('tour', () => {
+  it('after an update shows only what is new, once', () => {
+    localStorage.setItem('cruz.tourDone', '1');
+    localStorage.removeItem('cruz.tourNews');
+    expect(hasNews()).toBe(true);
+    const { unmount } = render(<Tour />);
+    act(() => startTour('new'));
+    expect(screen.getByText('What’s new in CruzCode')).toBeTruthy();
+    expect(tourSteps('new').slice(1).every((s) => s.news)).toBe(true);
+    fireEvent.click(screen.getByText('Skip'));
+    expect(localStorage.getItem('cruz.tourNews')).toBe(TOUR_NEWS);
+    expect(hasNews()).toBe(false);
+    unmount();
+  });
+
+  it('mentions a Tiiny’s models only when one is connected', () => {
+    useStore.setState({ server: { profiles: [{ name: 'T', type: 'tiiny' }] } as any });
+    expect(tourSteps(true).some((s) => s.title === 'Models on your Tiiny')).toBe(true);
+    useStore.setState({ server: null });
+  });
+
   it('walks through every step and remembers it was done', async () => {
     localStorage.removeItem('cruz.tourDone');
     document.body.innerHTML = '';

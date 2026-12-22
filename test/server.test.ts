@@ -260,6 +260,17 @@ test('phones and tablets: off by default; pair with a one-time code; each device
     assert.equal((await dev('/api/github/install', { cookie, method: 'POST', header: true, body: '{"tool":"gh"}' })).status, 403, 'a phone cannot start installs on this computer');
     assert.equal((await dev('/api/conversations/x/update', { cookie, method: 'POST' })).status, 403, 'writes need the page header');
     assert.notEqual((await dev('/api/conversations/x/update', { cookie, method: 'POST', header: true })).status, 403);
+    // a phone can pick a model, but not send a saved key to another address, or change where updates come from
+    await call('/api/config', { profiles: { PhoneLab: { type: 'openai', url: 'http://127.0.0.1:9', apiKey: 'sk-lab', model: 'a' } } });
+    const phone = (body: any) => dev('/api/config', { cookie, method: 'POST', header: true, body: JSON.stringify(body) });
+    assert.equal((await phone({ profiles: { PhoneLab: { url: 'http://192.0.2.1' } } })).status, 403);
+    assert.equal((await phone({ profiles: { PhoneLab: null } })).status, 403);
+    assert.equal((await phone({ profiles: { Other: { type: 'openai', url: 'http://192.0.2.1' } } })).status, 403);
+    assert.equal((await phone({ updateFeed: 'http://192.0.2.1/latest.json' })).status, 403);
+    assert.equal((await phone({ profiles: { PhoneLab: { model: 'b' } } })).status, 200);
+    for (const p of ['/api/connect', '/api/open', '/api/export-all', '/api/skills/install-url', '/api/update/install', '/api/backups/restore'])
+      assert.equal((await dev(p, { cookie, method: 'POST', header: true, body: '{}' })).status, 403, p);
+    await call('/api/config', { profiles: { PhoneLab: null } });
     // the key is stored only as a hash
     const listed = (await call('/api/devices')).json.devices;
     assert.equal(listed.length, 1);

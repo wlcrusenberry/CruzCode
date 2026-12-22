@@ -229,6 +229,7 @@ export class Agent {
     let repeats = 0;
     let nudges = 0;
     let declined = 0;
+    let calm = false;
     let system = this.systemPrompt();
     let systemMode = this.mode;
 
@@ -252,6 +253,7 @@ export class Agent {
       const tune = this.tuning();
       const res = await this.o.provider.chat([{ role: 'system', content: declined ? `${system}\n\n${DIRECT_RETRY}` : system }, ...this.messages], specs, {
         signal,
+        ...(calm ? { think: false as const } : {}),
         sampling: tune ? { temperature: tune.temperature, topP: tune.topP, topK: tune.topK } : undefined,
         onText: (t) => {
           if (this.o.quiet || this.o.sub) return;
@@ -296,6 +298,9 @@ export class Agent {
         continue;
       }
 
+      // after a loop: go on without a thinking phase, and don't feed the repeated text back, or it starts again
+      calm = res.finishReason === 'loop';
+      if (calm && !res.toolCalls.length && res.content.length > 600) res.content = `${res.content.slice(0, 600)} …`;
       this.push({ role: 'assistant', content: res.content, ...(res.toolCalls.length ? { tool_calls: res.toolCalls } : {}) });
 
       if (!res.toolCalls.length) {

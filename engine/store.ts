@@ -20,7 +20,7 @@ const dir = (...p: string[]) => {
 };
 export const newId = (prefix = '') => prefix + Date.now().toString(36) + crypto.randomBytes(4).toString('hex');
 
-function writeAtomic(file: string, data: string) {
+export function writeAtomic(file: string, data: string) {
   const tmp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, data);
   fs.renameSync(tmp, file);
@@ -81,12 +81,16 @@ export type Conversation = {
   model?: string;
   permissionMode?: 'default' | 'acceptEdits' | 'plan' | 'yolo';
   webSearch?: boolean;
+  /** the bot this chat is with (bots.ts) */
+  botId?: string | null;
+  /** started by a bot's schedule, or the bot's chat on Telegram: always Chat mode, nobody at the window */
+  via?: 'schedule' | 'telegram';
   nodes: Record<string, Node>;
   /** The leaf of the branch on screen. */
   current: string | null;
 };
 
-export type ConversationMeta = Pick<Conversation, 'id' | 'title' | 'createdAt' | 'updatedAt' | 'starred' | 'projectId' | 'categoryId' | 'mode' | 'build' | 'folder' | 'model' | 'permissionMode'> & { preview: string };
+export type ConversationMeta = Pick<Conversation, 'id' | 'title' | 'createdAt' | 'updatedAt' | 'starred' | 'projectId' | 'categoryId' | 'mode' | 'build' | 'folder' | 'model' | 'permissionMode' | 'botId' | 'via'> & { preview: string };
 
 const convFile = (id: string) => path.join(dir('conversations'), `${id.replace(/[^\w-]/g, '')}.json`);
 const convCache = new Map<string, Conversation>();
@@ -124,7 +128,7 @@ export function normalizeConversation(raw: any, id?: string): Conversation | und
 
 function metaOf(c: Conversation): ConversationMeta {
   const first = Object.values(c.nodes).find((n) => n.role === 'user' && !n.parent);
-  return { id: c.id, title: c.title, createdAt: c.createdAt, updatedAt: c.updatedAt, starred: c.starred, projectId: c.projectId, categoryId: c.categoryId ?? null, mode: c.mode, build: c.build, folder: c.folder, model: c.model, permissionMode: c.permissionMode, preview: (first?.content ?? '').slice(0, 140) };
+  return { id: c.id, title: c.title, createdAt: c.createdAt, updatedAt: c.updatedAt, starred: c.starred, projectId: c.projectId, categoryId: c.categoryId ?? null, mode: c.mode, build: c.build, folder: c.folder, model: c.model, permissionMode: c.permissionMode, botId: c.botId, via: c.via, preview: (first?.content ?? '').slice(0, 140) };
 }
 
 export function listConversations(): ConversationMeta[] {
@@ -169,6 +173,15 @@ export function saveConversation(c: Conversation, touch = true) {
   writeAtomic(convFile(c.id), JSON.stringify(c));
   listConversations();
   metaCache!.set(c.id, metaOf(c));
+}
+
+/** Takes back a chat that was made but never got a message. */
+export function dropEmpty(id: string) {
+  const c = getConversation(id);
+  if (!c || Object.keys(c.nodes).length) return;
+  convCache.delete(id);
+  metaCache?.delete(id);
+  fs.rmSync(convFile(id), { force: true });
 }
 
 /** Moves the chat to Recently Deleted (restorable for 7 days). */
@@ -494,25 +507,38 @@ export function deleteProjectEverything(id: string): TrashItem | undefined {
   return putInTrash('project', p.name, { move, meta: { project: p, convIds: [...ids], everything: true, folders }, detail: `Everything${bits.length ? `: ${bits.join(', ')}` : ''}` });
 }
 
+/** What can have knowledge files: a project, or a bot (bots.ts adds itself). */
+export type KnowledgeOwner = { name: string; kind: 'project' | 'bot'; files: Knowledge[]; save: (files: Knowledge[]) => void };
+const owners: ((id: string) => KnowledgeOwner | undefined)[] = [
+  (id) => {
+    const p = getProject(id);
+    return p && { name: p.name, kind: 'project', files: p.knowledge, save: (files) => ((p.knowledge = files), (p.updatedAt = Date.now()), saveProjects()) };
+  },
+];
+export const addKnowledgeOwner = (find: (id: string) => KnowledgeOwner | undefined) => void owners.push(find);
+export function knowledgeOwner(id?: string | null): KnowledgeOwner | undefined {
+  if (id) for (const find of owners) {
+    const o = find(id);
+    if (o) return o;
+  }
+  return undefined;
+}
+
 export function addKnowledge(projectId: string, name: string, text: string, size: number): Knowledge {
-  const p = getProject(projectId);
-  if (!p) throw new Error('No such project');
+  const o = knowledgeOwner(projectId);
+  if (!o) throw new Error('No such project');
   const k: Knowledge = { id: newId('k'), name, size, chars: text.length, addedAt: Date.now() };
   fs.writeFileSync(path.join(dir('knowledge', projectId), `${k.id}.txt`), text);
-  p.knowledge.push(k);
-  p.updatedAt = Date.now();
-  saveProjects();
+  o.save([...o.files, k]);
   return k;
 }
 /** Moves a knowledge file to Recently Deleted (restorable for 7 days). */
 export function removeKnowledge(projectId: string, kid: string): TrashItem | undefined {
-  const p = getProject(projectId);
-  if (!p) return undefined;
-  const k = p.knowledge.find((x) => x.id === kid);
-  p.knowledge = p.knowledge.filter((x) => x.id !== kid);
-  saveProjects();
-  if (!k) return undefined;
-  return putInTrash('knowledge', k.name, { move: [path.join(DATA_DIR, 'knowledge', projectId, `${kid}.txt`)], meta: { projectId, project: p.name, entry: k }, detail: p.name });
+  const o = knowledgeOwner(projectId);
+  const k = o?.files.find((x) => x.id === kid);
+  if (!o || !k) return undefined;
+  o.save(o.files.filter((x) => x.id !== kid));
+  return putInTrash('knowledge', k.name, { move: [path.join(DATA_DIR, 'knowledge', projectId, `${kid}.txt`)], meta: { projectId, project: o.name, kind: o.kind, entry: k }, detail: o.name });
 }
 export function knowledgeText(projectId: string, kid: string): string {
   try {
@@ -591,14 +617,12 @@ onTrash('project', {
 });
 onTrash('knowledge', {
   check(item) {
-    if (!getProject(item.meta?.projectId)) throw new Error(`Its project “${item.meta?.project ?? ''}” was deleted. Restore the project first.`);
+    if (!knowledgeOwner(item.meta?.projectId)) throw new Error(`“${item.meta?.project ?? ''}”, which this file belonged to, was deleted. Restore ${item.meta?.kind === 'bot' ? 'the bot' : 'the project'} first.`);
   },
   restore(item) {
-    const p = getProject(item.meta?.projectId);
+    const o = knowledgeOwner(item.meta?.projectId);
     const k = item.meta?.entry as Knowledge | undefined;
-    if (!p || !k || p.knowledge.some((x) => x.id === k.id)) return;
-    p.knowledge.push(k);
-    p.updatedAt = Date.now();
-    saveProjects();
+    if (!o || !k || o.files.some((x) => x.id === k.id)) return;
+    o.save([...o.files, k]);
   },
 });

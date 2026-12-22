@@ -9,7 +9,7 @@ export type CheckReport = { kind: 'web' | 'mobile'; version: string; at: number;
 export type Job = { id: number; kind: string; title: string; status: 'running' | 'done' | 'failed'; log: string[]; url?: string; error?: string; note?: string };
 export type AppInfo = {
   root: string;
-  app: { kind: 'web' | 'mobile' | null; phase: 'off' | 'setup' | 'starting' | 'ready' | 'error'; message: string; port: number; phone: { url: string } | null; problem: { kind: 'compile' | 'runtime' | 'blank'; message: string; at: number } | null };
+  app: { kind: 'web' | 'mobile' | null; phase: 'off' | 'setup' | 'starting' | 'ready' | 'error'; message: string; port: number; phone: { url: string } | null; problem: { kind: 'compile' | 'runtime' | 'blank'; message: string; at: number } | null; declined?: boolean };
   report: CheckReport | null;
   job: Job | null;
   data: boolean;

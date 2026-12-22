@@ -1,6 +1,6 @@
 // "A new version is available": what's new (the release notes), then Update or Later.
 import { useState } from 'react';
-import { Download, PartyPopper } from 'lucide-react';
+import { Download, PartyPopper, ShieldCheck } from 'lucide-react';
 import { Button, Modal, Spinner } from './ui';
 import { Markdown } from './Markdown';
 import { useStore } from '../store';
@@ -60,14 +60,15 @@ export function UpdateDialog({ update }: { update: UpdateInfo }) {
     >
       <div className="space-y-3 p-5 text-[13.5px]">
         <p className="text-fg-2">
-          {current ? (
-            <>
-              You have {current}. Updating keeps your chats, projects and settings: CruzCode saves a safety copy of them first (Settings → Data), then restarts by itself when it's done.
-            </>
-          ) : (
-            <>Updating keeps your chats, projects and settings: CruzCode saves a safety copy of them first (Settings → Data), then restarts by itself when it's done.</>
-          )}
+          {current && <>You have {current}. </>}Would you like to update now? CruzCode restarts by itself when it’s done.
         </p>
+        <div className="flex gap-2.5 rounded-xl bg-ok/10 px-3.5 py-3">
+          <ShieldCheck size={17} className="mt-0.5 shrink-0 text-ok" />
+          <div>
+            <div className="font-medium">Your data stays</div>
+            <div className="text-[12.5px] text-fg-2">Chats, projects, bots, files, keys and settings are kept apart from the app, and the update doesn’t touch them. CruzCode also saves a safety copy first; you find it in Settings → Data.</div>
+          </div>
+        </div>
         <div>
           <div className="mb-1.5 text-[12px] font-semibold tracking-wide text-muted uppercase">What's new</div>
           <div className="max-h-[46vh] overflow-y-auto rounded-xl border border-line bg-bg-2 px-4 py-2 text-[13px]">

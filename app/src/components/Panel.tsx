@@ -152,13 +152,13 @@ function ArtifactView() {
         />
         {versions.length > 1 && (
           <div className="flex items-center text-[12px] text-muted">
-            <button disabled={vIndex <= 0} onClick={() => setPanel({ artifactKey: versions[vIndex - 1].key })} className="rounded p-0.5 hover:bg-hover disabled:opacity-30">
+            <button title="Earlier version" aria-label="Earlier version" disabled={vIndex <= 0} onClick={() => setPanel({ artifactKey: versions[vIndex - 1].key })} className="rounded p-0.5 hover:bg-hover disabled:opacity-30">
               <ChevronLeft size={14} />
             </button>
             <span className="tabular-nums">
               v{vIndex + 1} / {versions.length}
             </span>
-            <button disabled={vIndex >= versions.length - 1} onClick={() => setPanel({ artifactKey: versions[vIndex + 1].key })} className="rounded p-0.5 hover:bg-hover disabled:opacity-30">
+            <button title="Later version" aria-label="Later version" disabled={vIndex >= versions.length - 1} onClick={() => setPanel({ artifactKey: versions[vIndex + 1].key })} className="rounded p-0.5 hover:bg-hover disabled:opacity-30">
               <ChevronRight size={14} />
             </button>
           </div>

@@ -44,7 +44,14 @@ function mustHaveRead(file: string, ctx: ToolContext, exactEdit = false) {
   if (exactEdit) return;
   const seen = ctx.state.readFiles.get(file);
   if (seen === undefined && isStarterFile(file)) return;
-  if (seen === undefined) throw new ToolError(`You must Read ${file} before changing it.`);
+  if (seen === undefined) {
+    // hand over a short file right here: it saves small models a turn and a detour
+    const size = fs.statSync(file).size;
+    const text = size <= 6000 ? fs.readFileSync(file, 'utf8') : '';
+    if (!text || text.includes('\0')) throw new ToolError(`You must Read ${file} before changing it.`);
+    markRead(file, ctx);
+    throw new ToolError(`Nothing was written: ${file} already exists and you hadn't read it. This is what it holds now:\n\n${text}\n\nIf it still needs your change, call the tool again; keep what should stay.`);
+  }
   const now = fs.statSync(file).mtimeMs;
   if (now > seen + 1) throw new ToolError(`${file} changed on disk since you read it (by the user or a command). Read it again first.`);
 }

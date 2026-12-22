@@ -218,7 +218,7 @@ export function Toasts() {
               {t.action.label}
             </button>
           )}
-          <button onClick={() => useStore.setState({ toasts: useStore.getState().toasts.filter((x) => x.id !== t.id) })} className="shrink-0 text-muted hover:text-fg">
+          <button title="Dismiss" aria-label="Dismiss" onClick={() => useStore.setState({ toasts: useStore.getState().toasts.filter((x) => x.id !== t.id) })} className="shrink-0 text-muted hover:text-fg">
             <X size={14} />
           </button>
         </div>

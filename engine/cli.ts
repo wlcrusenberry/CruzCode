@@ -22,6 +22,7 @@ import type { McpClient } from './mcp.ts';
 import { runHooks } from './hooks.ts';
 import { expandMentions } from './context.ts';
 import { startGuiServer } from './server.ts';
+import { offerSoftwareOnPath } from './software.ts';
 import { benchMain } from './bench-cli.ts';
 import { runSetup } from './setup.ts';
 import { runCommand, commandNames, addMemory } from './commands.ts';
@@ -158,6 +159,7 @@ async function main() {
     if (args.gui === 'serve') return startGuiServer({ port: Number(process.env.CRUZ_GUI_PORT) || 47317 });
     return startGuiServer({ openBrowser: args.gui === 'browser', app: args.gui === 'app', project: dir ? path.resolve(dir) : args.gui === 'browser' ? root : undefined });
   }
+  offerSoftwareOnPath();
   let cfg: Config = loadConfig(root);
   const interactive = args.print === undefined;
 

@@ -11,7 +11,8 @@ type Item = { id: string; kind: string; label: string; detail?: string; deletedA
 const KINDS: Record<string, { noun: string; icon: any }> = {
   conversation: { noun: 'Chat', icon: MessageSquare },
   project: { noun: 'Project', icon: FolderKanban },
-  knowledge: { noun: 'Project file', icon: FileText },
+  knowledge: { noun: 'Knowledge file', icon: FileText },
+  bot: { noun: 'Bot', icon: Bot },
   skill: { noun: 'Skill', icon: Sparkles },
   background: { noun: 'Background picture', icon: Image },
   files: { noun: 'Discarded changes', icon: FileCode2 },

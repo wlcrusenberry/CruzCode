@@ -20,7 +20,7 @@ import type { CheckResult } from './validate.ts';
 export type BuildKind = 'web' | 'mobile';
 export type AppPhase = 'off' | 'setup' | 'starting' | 'ready' | 'error';
 export type AppProblem = { kind: 'compile' | 'runtime' | 'blank'; message: string; at: number };
-export type AppState = { kind: BuildKind | null; phase: AppPhase; message: string; port: number; phone: { url: string } | null; problem: AppProblem | null };
+export type AppState = { kind: BuildKind | null; phase: AppPhase; message: string; port: number; phone: { url: string } | null; problem: AppProblem | null; declined?: boolean };
 
 type App = {
   root: string;
@@ -35,6 +35,8 @@ type App = {
   output: string;
   lan: string | null;
   problem: AppProblem | null;
+  /** it isn't running because the user said "Not now" to an install */
+  declined?: boolean;
   loadedAt: number;
   used: number;
   /** the port of the project's PocketBase, when it has one running */
@@ -128,12 +130,37 @@ export function needsInstall(root: string): boolean {
   }
 }
 
-const installing = new Map<string, Promise<CheckResult>>();
+/** Why packages weren't installed: in words for the model, and for the user. fixable: the model can put it right. */
+export type PackageAnswer = { forModel: string; forUser: string; fixable?: boolean };
+/** Asked before npm runs. Set by the app; without it (tests, scripts) nothing is asked. */
+let packageGate: ((root: string) => Promise<PackageAnswer | null>) | null = null;
+export const setPackageGate = (fn: typeof packageGate) => (packageGate = fn);
+/** Stop waiting (for an answer in the window, say) when the reply is stopped. */
+export const orStop = <T>(p: Promise<T>, signal?: AbortSignal): Promise<T> =>
+  signal
+    ? new Promise((resolve, reject) => {
+        const stop = () => reject(new Error('Stopped.'));
+        if (signal.aborted) stop();
+        signal.addEventListener('abort', stop, { once: true });
+        p.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
+      })
+    : p;
+/** The packages the project names itself that aren't in node_modules. */
+const absent = (root: string): string[] => {
+  const pkg = readJson(path.join(root, 'package.json')) ?? {};
+  return Object.keys({ ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) }).filter((n) => !fs.existsSync(path.join(root, 'node_modules', n, 'package.json')));
+};
+
+type InstallResult = CheckResult & { answer?: PackageAnswer };
+const installing = new Map<string, Promise<InstallResult>>();
 /** Install the project's packages: exact versions, and never running the packages' own install scripts. */
-export function installApp(root: string, log: (t: string) => void = () => {}, signal?: AbortSignal): Promise<CheckResult> {
+export function installApp(root: string, log: (t: string) => void = () => {}, signal?: AbortSignal): Promise<InstallResult> {
   const busy = installing.get(root);
-  if (busy) return busy;
-  const p = (async (): Promise<CheckResult> => {
+  if (busy) return orStop(busy, signal);
+  const p = (async (): Promise<InstallResult> => {
+    if (packageGate) log('Waiting for your answer…');
+    const answer = await packageGate?.(root);
+    if (answer) return { label: 'packages', ok: false, output: answer.forModel, ms: 0, answer };
     const t0 = Date.now();
     const node = await ensureTool('node', log);
     offerNodeOnPath();
@@ -149,6 +176,9 @@ export function installApp(root: string, log: (t: string) => void = () => {}, si
       const fix = await runTool(node, [expo, 'install', '--fix'], { cwd: root, signal, timeoutMs: 4 * 60_000, env: toolEnv({ CI: '1', npm_config_ignore_scripts: 'true' }) });
       if (!fix.ok) log('Some packages may not match this Expo version.');
     }
+    // npm can say all is well with a package left out: look for each one
+    const gone = r.ok ? absent(root) : [];
+    if (gone.length) return { label: 'packages', ok: false, output: `npm finished, but these packages are not in node_modules: ${gone.join(', ')}`, ms: Date.now() - t0 };
     if (r.ok) fs.writeFileSync(stampFile(root), depsKey(root));
     const offline = /ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ETIMEDOUT/.test(r.output);
     return { label: 'packages', ok: r.ok, output: offline ? 'The packages could not be downloaded: there is no internet connection.' : tail(r.output, 40), ms: Date.now() - t0 };
@@ -349,6 +379,7 @@ export function openApp(root: string, kind: BuildKind): Promise<void> {
   if (a.starting) return a.starting;
   if (a.phase === 'ready' && a.child && !needsInstall(root)) return Promise.resolve();
   a.stopped = false;
+  a.declined = false;
   a.starting = (async () => {
     try {
       // two at a time: phone previews use a lot of memory, and the model needs it more
@@ -358,6 +389,7 @@ export function openApp(root: string, kind: BuildKind): Promise<void> {
         set(a, 'setup', 'Getting ready…');
         stopChild(a);
         const r = await installApp(root, (t) => set(a, 'setup', t));
+        if (r.answer) throw Object.assign(new Error(r.answer.forUser), { declined: !r.answer.fixable });
         if (!r.ok) throw new Error(`The app's packages couldn't be installed.\n${r.output}`);
       }
       if (a.stopped) return;
@@ -377,6 +409,7 @@ export function openApp(root: string, kind: BuildKind): Promise<void> {
       a.problem = null;
       if (!a.stopped) set(a, 'ready');
     } catch (e: any) {
+      a.declined = !!e?.declined;
       if (!a.stopped) set(a, 'error', String(e?.message ?? e));
     } finally {
       a.starting = undefined;
@@ -438,7 +471,7 @@ export function appState(root: string): AppState {
   const a = apps.get(root);
   if (!a) return { kind: kindOf(root), phase: 'off', message: '', port: 0, phone: null, problem: null };
   a.used = Date.now();
-  return { kind: a.kind, phase: a.phase, message: a.message, port: a.port, phone: a.lan && a.phase === 'ready' ? { url: `exp://${a.lan}:${a.port}` } : null, problem: a.problem };
+  return { kind: a.kind, phase: a.phase, message: a.message, port: a.port, phone: a.lan && a.phase === 'ready' ? { url: `exp://${a.lan}:${a.port}` } : null, problem: a.problem, declined: a.phase === 'error' && !!a.declined };
 }
 export const setDataPort = (root: string, port: number) => {
   const a = apps.get(root);

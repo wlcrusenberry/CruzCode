@@ -13,6 +13,8 @@ process.env.CRUZ_HOME = tmp('cruz-bs-home-');
 process.env.CRUZ_DATA = tmp('cruz-bs-data-');
 process.env.CRUZ_PROJECTS_DIR = tmp('cruz-bs-proj-');
 process.env.CRUZ_TOOLS ??= path.join(os.tmpdir(), 'cruz-test-tools');
+fs.writeFileSync(path.join(process.env.CRUZ_DATA, 'software.json'), '{"starter":"yes"}'); // the question itself: software-ask.test.ts
+process.env.CRUZ_SAVE_DRY = tmp('cruz-bs-save-');
 process.env.CRUZ_GUI_TOKEN = 'tok';
 process.env.CRUZ_GUI_PORT = '0';
 

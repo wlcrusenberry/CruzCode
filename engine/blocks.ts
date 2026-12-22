@@ -3,7 +3,10 @@
 
 export type DiffLine = { n: number; kind: ' ' | '-' | '+'; text: string };
 export type Diff = { file: string; added: number; removed: number; lines: DiffLine[]; more: number };
-export type AskReq = { kind: 'choose' | 'text' | 'permission'; question: string; options?: string[]; def?: number; tool?: string; detail?: string };
+/** New software, shown in full before anything is downloaded. */
+export type InstallInfo = { id: string; name: string; why: string; size?: string; from?: string; note?: string; items?: { name: string; about?: string }[] };
+/** install: a question about new software (only this computer may say yes); waitMs: give up on an answer after this. */
+export type AskReq = { kind: 'choose' | 'text' | 'permission'; question: string; options?: string[]; def?: number; tool?: string; detail?: string; install?: InstallInfo; waitMs?: number };
 
 export type Block =
   | { t: 'text'; text: string; open?: boolean }
@@ -18,7 +21,8 @@ export type Block =
   | { t: 'kept'; id: string; label: string; count: number }
   /** The project folder after this reply was saved as a checkpoint (what changed, by count). */
   | { t: 'checkpoint'; id: string; added: number; changed: number; removed: number }
-  | { t: 'error'; text: string }
+  /** `load`: the model isn't loaded on this Tiiny connection, so the message offers to load it. */
+  | { t: 'error'; text: string; load?: { profile: string; model: string } }
   | { t: 'ask'; id: string; req: AskReq; answer?: string }
   /** Team mode: the agents working on parts of the task at the same time. */
   | { t: 'team'; workers: TeamWorker[]; note?: string };
@@ -88,7 +92,7 @@ export function applyEvent(blocks: Block[], e: any): Block[] {
       break;
     case 'error':
       closeAll(blocks);
-      blocks.push({ t: 'error', text: e.text });
+      blocks.push({ t: 'error', text: e.text, ...(e.load ? { load: e.load } : {}) });
       break;
     case 'ask':
       closeAll(blocks);

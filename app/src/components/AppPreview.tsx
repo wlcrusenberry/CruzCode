@@ -72,15 +72,17 @@ export function AppPreview() {
     );
   if (app.phase === 'error')
     return (
-      <Note title="The preview couldn’t start" icon={<AlertTriangle size={26} className="text-warn" />}>
-        <pre className="my-2 max-h-52 max-w-full overflow-auto rounded-lg bg-bg-2 p-3 text-left font-mono text-[11.5px] whitespace-pre-wrap">{app.message}</pre>
+      <Note title={app.declined ? 'Something still needs to be installed' : 'The preview couldn’t start'} icon={<AlertTriangle size={26} className="text-warn" />}>
+        {app.declined ? <p className="my-2">{app.message}</p> : <pre className="my-2 max-h-52 max-w-full overflow-auto rounded-lg bg-bg-2 p-3 text-left font-mono text-[11.5px] whitespace-pre-wrap">{app.message}</pre>}
         <div className="flex justify-center gap-2">
           <Button size="sm" variant="primary" onClick={() => tryCall('restart')}>
             <RotateCw size={13} /> Try again
           </Button>
-          <Button size="sm" disabled={!!live} onClick={() => ask(`The preview of the app can't start. Fix it:\n\n${app.message}`)}>
-            <Wrench size={13} /> Ask CruzCode to fix it
-          </Button>
+          {!app.declined && (
+            <Button size="sm" disabled={!!live} onClick={() => ask(`The preview of the app can't start. Fix it:\n\n${app.message}`)}>
+              <Wrench size={13} /> Ask CruzCode to fix it
+            </Button>
+          )}
         </div>
       </Note>
     );

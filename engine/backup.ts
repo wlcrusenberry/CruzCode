@@ -10,7 +10,7 @@ import { dataDir } from './paths.ts';
 export type Backup = { id: string; at: number; version: string; reason: 'update' | 'manual' | 'before-restore'; bytes: number; files: number };
 
 const KEEP = 5;
-const SKIP_DATA = new Set(['backups', 'checkpoints', 'trash', 'logs']);
+const SKIP_DATA = new Set(['backups', 'checkpoints', 'trash', 'logs', 'tools']);
 const SKIP_HOME = new Set(['tmp', 'backups']);
 
 const homeDir = () => process.env.CRUZ_HOME || path.join(process.env.HOME || process.env.USERPROFILE || '', '.cruzcode');

@@ -17,7 +17,7 @@
     "build:engine": "node scripts/build-engine.mjs",
     "build:cli": "node scripts/build-engine.mjs --cli",
     "icons": "node scripts/icons.mjs",
-    "check": "node scripts/check-no-anthropic.mjs && tsc --noEmit -p app && tsc --noEmit -p engine",
+    "check": "node scripts/check-no-anthropic.mjs && tsc --noEmit -p app && tsc --noEmit -p engine && node scripts/build-engine.mjs --bundle-only",
     "test": "node scripts/test.mjs",
     "tauri": "tauri",
     "build": "node scripts/release.mjs",

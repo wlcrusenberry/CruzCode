@@ -21,6 +21,7 @@ import { deviceAccess } from './devices.ts';
 import { Permissions, realish } from './permissions.ts';
 import { crossChatContext, crossChatTools } from './crosschat.ts';
 import { keepAwake } from './awake.ts';
+import { tiinyApi } from './tiinyapi.ts';
 import { nameMigration } from './migrate.ts';
 import { builtinTools } from './tools/index.ts';
 import { WebFetch, WebSearch } from './tools/web.ts';
@@ -37,15 +38,18 @@ import type { Block } from './blocks.ts';
 import * as store from './store.ts';
 import type { Conversation, Node, Attachment, Project } from './store.ts';
 import { systemPromptFor } from './chat.ts';
-import { classify as classifyTask, route as routeTask, isLocalUrl, paramsB } from './router.ts';
+import { getBot } from './bots.ts';
+import type { Bot } from './bots.ts';
+import { botsApi } from './botsapi.ts';
+import { answerable, classify as classifyTask, route as routeTask, isLocalUrl, paramsB } from './router.ts';
 import { assistOf } from './assist.ts';
 import { teamOf } from './team.ts';
-import { BUILD_DROP } from './buildprompt.ts';
+import { BUILD_DROP, BUILD_SKIP_SKILLS } from './buildprompt.ts';
 import { recordActivity, recommendSkills, learnedSuggestions, dismissSuggestion, forgetActivity, activityCount, newSuggestionToAnnounce, draftFromExamples } from './activity.ts';
 import { SKILL_CATALOG } from './skill-catalog.ts';
 import { runBench, listTasks, listReports, loadReport } from './bench.ts';
 import type { Candidate } from './router.ts';
-import { detectChecks, staticChecks, runCheck, failureReport, artifactProblems, appRunCommand, runApp } from './validate.ts';
+import { detectChecks, missingForChecks, staticChecks, runCheck, failureReport, artifactProblems, appRunCommand, runApp } from './validate.ts';
 import type { CheckResult } from './validate.ts';
 import * as G from './git.ts';
 import { classify, extractText } from './extract.ts';
@@ -60,9 +64,11 @@ import { beforeTurn, afterTurn, needsFirstCopy, sweepGuards } from './guard.ts';
 import { saveCheckpoint, listCheckpoints, planRestore, restoreCheckpoint, DEFAULT_KEEP_DAYS } from './checkpoints.ts';
 import { checkModel } from './modelcheck.ts';
 import { onApp, openApp, scaffoldApp, setAllowOrigin, stopAllApps, stopApp } from './appbuild.ts';
-import { closeAllData, closeData, openData, usesData } from './backend.ts';
+import { closeAllData, closeData } from './backend.ts';
 import { appChecks } from './appchecks.ts';
-import { appAction, isBuild, keysRoute, rememberReport } from './buildapi.ts';
+import { askBeforeInstalls, forgetStarter } from './consent.ts';
+import { helperById, installSoftware, listSoftware, offerInstall, offerSoftwareOnPath, removeSoftware, softwareById, verify } from './software.ts';
+import { appAction, isBuild, previewData, keysRoute, rememberReport } from './buildapi.ts';
 import type { BuildDeps } from './buildapi.ts';
 import { makeBackup, listBackups, restoreBackup } from './backup.ts';
 import { routeStats, recordOutcome, resetRouteStats } from './routestats.ts';
@@ -94,6 +100,8 @@ const CHECKPOINT_MS = Number(process.env.CRUZ_CHECKPOINT_MS) || 3000;
 const AUTO = '@auto';
 /** `${profile}/${model}` that refused a chat message (image, video or speech models): Auto skips them until restart. */
 const noChat = new Set<string>();
+/** The keys the app was started with, taken out of the environment at once (see startGuiServer). */
+const given: { token?: string; preview?: string } = {};
 
 let hostSeq = 0;
 const hostWaiters = new Map<number, (v: any) => void>();
@@ -114,6 +122,7 @@ async function pickFolder(prompt: string): Promise<string | null> {
   return r.status === 0 ? r.stdout.trim().replace(/\/$/, '') : null;
 }
 async function pickSavePath(defaultName: string): Promise<string | null> {
+  if (process.env.CRUZ_SAVE_DRY) return path.join(process.env.CRUZ_SAVE_DRY, defaultName); // tests: no dialog on the screen
   if (viaHost()) return (await hostRequest({ kind: 'saveFile', name: defaultName }))?.path ?? null;
   if (!IS_MAC) return null;
   const r = spawnSync('/usr/bin/osascript', ['-e', `POSIX path of (choose file name with prompt "Save as" default name ${JSON.stringify(defaultName)} default location (path to downloads folder))`], { encoding: 'utf8' });
@@ -180,15 +189,33 @@ function looksLikeImage(b: Buffer, ext: string) {
   return b[0] === 0xff && b[1] === 0xd8;
 }
 
+/** What a paired phone or tablet can't do: reach saved keys, install or replace software, erase for good, or act on the
+ *  computer's own windows and files. Everything else is the point of pairing: chats, projects and coding. */
+const COMPUTER_ONLY = new Set([
+  '/api/trash/purge', '/api/trash/empty', '/api/connect',
+  '/api/github/install', '/api/github/connect', '/api/github/disconnect', '/api/github/repos/delete',
+  '/api/update/install', '/api/backups', '/api/backups/restore', '/api/export-all',
+  '/api/skills/install-url', '/api/skills/install', '/api/skills/update',
+  '/api/open', '/api/pick-folder',
+]);
+
 export async function startGuiServer(opts: { port?: number; openBrowser?: boolean; project?: string; app?: boolean }) {
   startLog(path.join(store.DATA_DIR, 'logs'));
   log('info', `CruzCode ${VERSION} engine starting · ${process.platform} ${os.release()} ${process.arch} · Node ${process.version} · ${opts.app ? 'app' : 'browser'} mode`);
   for (const m of nameMigration) log('info', `renamed from the old name: ${m.from} → ${m.to}${m.linked ? ' (link left at the old name)' : ''}`);
   if (opts.app) adoptLoginPath();
-  const token = process.env.CRUZ_GUI_TOKEN || (IN_DOCKER() ? dockerToken() : crypto.randomBytes(24).toString('hex'));
-  const previewToken = process.env.CRUZ_PREVIEW_TOKEN || crypto.randomBytes(16).toString('hex');
+  offerSoftwareOnPath();
+  askBeforeInstalls();
+  given.token = process.env.CRUZ_GUI_TOKEN || given.token;
+  given.preview = process.env.CRUZ_PREVIEW_TOKEN || given.preview;
+  const token = given.token || (IN_DOCKER() ? dockerToken() : crypto.randomBytes(24).toString('hex'));
+  const previewToken = given.preview || crypto.randomBytes(16).toString('hex');
   const updateToken = crypto.randomBytes(16).toString('hex');
+  // everything started from here on (the model's commands, a project's own programs) must not inherit the key to this app
+  delete process.env.CRUZ_GUI_TOKEN;
+  delete process.env.CRUZ_PREVIEW_TOKEN;
   const clients = new Set<http.ServerResponse>();
+  const phones = new WeakSet<http.ServerResponse>(); // the ones among them on a paired phone
   const pending = new Map<string, { resolve: (v: string | number) => void; req: AskRequest; run?: Run }>();
   const conn = new Map<string, ConnStatus>();
   const providers = new Map<string, Provider>();
@@ -243,28 +270,58 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     if (run && runs.get(run.convId) === run) onRunEvent(run, e);
   });
   let askSeq = 0;
-  setAsker(
-    (req) =>
-      new Promise((resolve) => {
-        const id = `ask${++askSeq}`;
-        const run = turnContext.getStore();
-        pending.set(id, { resolve, req, run });
-        if (run) onRunEvent(run, { type: 'ask', id, req });
-        else emit({ type: 'ask', id, req });
-      }),
-  );
+  const askWindow = (req: AskRequest, run?: Run) =>
+    new Promise<string | number>((resolve) => {
+      const id = `ask${++askSeq}`;
+      pending.set(id, { resolve, req, run });
+      if (req.waitMs) setTimeout(() => answer(id, -2), req.waitMs).unref();
+      if (run) onRunEvent(run, { type: 'ask', id, req });
+      else if (req.install) broadcast({ type: 'install_ask', id, req }); // no reply is running: a dialog
+      else emit({ type: 'ask', id, req });
+    });
+  // Questions about new software: only a window on this computer can say yes, so with none open the answer is "nobody
+  // there" at once. A reply asks about the same thing once, also when several agents need it or it was turned down.
+  // With Auto-approve on the user may be away: the work goes on without an answer after a while.
+  const AWAY_WAIT = Number(process.env.CRUZ_AWAY_WAIT_MS) || 5 * 60_000;
+  const installAsks = new WeakMap<Run, Map<string, Promise<string | number>>>();
+  const askInstallOnce = async (req: AskRequest, run?: Run): Promise<string | number> => {
+    if (![...clients].some((c) => !phones.has(c) && !c.destroyed)) return -2;
+    if (!run) return askWindow({ ...req, waitMs: 10 * 60_000 }); // then the preview says so, with Try again
+    const asked = installAsks.get(run) ?? new Map<string, Promise<string | number>>();
+    installAsks.set(run, asked);
+    const id = req.install!.id;
+    const p = asked.get(id) ?? askWindow(run.agent.mode === 'yolo' ? { ...req, waitMs: AWAY_WAIT } : req, run);
+    asked.set(id, p);
+    const v = await p;
+    if (Number(v) === 0) asked.delete(id);
+    return v;
+  };
+  setAsker((req) => {
+    const run = turnContext.getStore();
+    if (req.install) return askInstallOnce(req, run && runs.get(run.convId) === run ? run : undefined);
+    return askWindow(req, run);
+  });
   const answer = (id: string, value: string | number) => {
     const p = pending.get(id);
     if (!p) return false;
     pending.delete(id);
-    const label = p.req.kind === 'text' ? String(value) : Number(value) < 0 ? 'Stopped' : (p.req.options?.[Number(value)] ?? String(value));
+    const label = p.req.kind === 'text' ? String(value) : Number(value) === -2 ? 'No answer' : Number(value) < 0 ? 'Stopped' : (p.req.options?.[Number(value)] ?? String(value));
     if (p.run && runs.get(p.run.convId) === p.run) onRunEvent(p.run, { type: 'ask_done', id, answer: label });
+    else if (p.req.install) broadcast({ type: 'install_done', id });
     p.resolve(value);
     return true;
   };
   /** Cancel open questions: one turn's, or all. */
   const cancelAsks = (run?: Run) => {
     for (const [id, p] of pending) if (!run || p.run === run) answer(id, p.req.kind === 'text' ? '' : -1);
+  };
+
+  const stopRun = (r?: Run) => {
+    if (!r) return;
+    r.stopped = true;
+    r.abort.abort();
+    r.agent.abort();
+    cancelAsks(r);
   };
 
   // ---------- config and connections ----------
@@ -517,6 +574,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       type: 'state',
       version: VERSION,
       tourDone: !!g.tourDone,
+      tourNews: g.tourNews,
       dataDir: store.DATA_DIR,
       projectsDir: store.PROJECTS_DIR,
       configFile: path.join(HOME, 'config.json'),
@@ -532,6 +590,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       conn: Object.fromEntries(conn),
       conversations: store.listConversations(),
       projects: store.listProjects(),
+      bots: bots.list(),
       categories: store.listCategories(),
       active: firstRun() ? runInfo(firstRun()!) : null,
       running: [...runs.values()].map(runInfo),
@@ -596,7 +655,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       return at > 0 && g.profiles[prof] && model ? providerFor(prof, model) : null;
     }
     const cands: Candidate[] = [];
-    for (const [name, st] of conn) if (st.ok && g.profiles[name] && !g.profiles[name].cloud) for (const m of st.models) cands.push({ profile: name, profileType: g.profiles[name].type, model: m });
+    for (const [name, st] of conn) if (st.ok && g.profiles[name] && !g.profiles[name].cloud) for (const m of answerable(g.profiles[name].type, st.models, (id) => noChat.has(`${name}/${id}`))) cands.push({ profile: name, profileType: g.profiles[name].type, model: m });
     const r = routeTask(cands, { kind: 'reasoning', label: 'planning', needsTools: false });
     if (!r || r.model === worker.model) return null;
     const best = cands.find((c) => c.profile === r.profile && c.model.id === r.model)!.model;
@@ -612,22 +671,25 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     const provider = providerFor(profileName, c.model);
     const folder = c.mode === 'project' ? c.folder : null;
     if (c.mode === 'project' && (!folder || !fs.existsSync(folder))) throw new Error('Choose a folder for this project first: Project mode works in a folder on disk.');
-    const hasKnowledge = !!store.getProject(c.projectId)?.knowledge.length;
+    const bot = botOf(c);
+    const kbId = knowledgeIdOf(c);
+    const hasKnowledge = !!store.knowledgeOwner(kbId)?.files.length;
     const skillKey = discoverSkills(c.mode === "project" ? (folder ?? null) : null).map((s) => s.name).join(',');
-    const shared = g.crossChat === true;
-    const key = `${c.mode}|${c.build ?? ''}|${folder}|${profileName}|${provider.model}|${c.webSearch ? 1 : 0}|${shared ? 1 : 0}|${hasKnowledge ? 1 : 0}|${skillKey}|${JSON.stringify(g.profiles[profileName])}`;
+    const shared = g.crossChat === true && !bot; // a bot knows only what you gave it
+    const key = `${c.mode}|${c.build ?? ''}|${folder}|${profileName}|${provider.model}|${c.webSearch ? 1 : 0}|${shared ? 1 : 0}|${hasKnowledge ? kbId : 0}|${bot ? `${bot.id}:${bot.updatedAt}` : ''}|${skillKey}|${JSON.stringify(g.profiles[profileName])}`;
     const cached = agents.get(c.id);
     if (cached?.key === key) return cached.agent;
 
     const root = folder ?? os.homedir();
-    const cfg = loadConfig(root);
-    const skills = discoverSkills(c.mode === 'project' ? root : null);
+    // a bot reads public web pages only: nothing on this computer or the home network
+    const cfg = bot ? { ...loadConfig(root), webPublicOnly: true } : loadConfig(root);
+    const skills = discoverSkills(c.mode === 'project' ? root : null).filter((s) => (bot ? bot.skills.includes(s.name) : !isBuild(c) || !BUILD_SKIP_SKILLS.has(s.name)));
     let mcp: McpClient[] = cached?.mcp ?? [];
     if (c.mode === 'project' && !cached && Object.keys(cfg.mcpServers ?? {}).length) mcp = await startMcpServers(cfg.mcpServers, root);
     const tools = c.mode === 'project' ? [...builtinTools(cfg, skills).filter((t) => !isBuild(c) || !BUILD_DROP.has(t.name)), ...mcp.flatMap((m) => m.tools)] : [...(c.webSearch ? [WebSearch, WebFetch] : []), ...(skills.length ? [makeSkillTool(skills)] : [])];
-    if (shared) tools.push(...crossChatTools(c.id));
-    if (hasKnowledge && c.projectId) {
-      const pid = c.projectId;
+    if (shared && !bot) tools.push(...crossChatTools(c.id));
+    if (hasKnowledge && kbId) {
+      const pid = kbId;
       tools.push(knowledgeTool(pid, (q) => queryVector(profileName, pid, q)));
     }
     let agent!: Agent;
@@ -660,7 +722,8 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           queryVec,
           local: isLocalUrl(globalCfg().profiles[profileName]?.url ?? ''),
           directMode: globalCfg().directMode !== false,
-          shared: globalCfg().crossChat === true ? crossChatContext(c.id, userText, Math.floor(provider.contextWindow * 3.5 * 0.2)) : undefined,
+          bot,
+          shared: globalCfg().crossChat === true && !bot ? crossChatContext(c.id, userText, Math.floor(provider.contextWindow * 3.5 * 0.2)) : undefined,
         }),
     });
     if (cached && c.mode === 'project' && cached.agent.cwd.startsWith(root)) agent.cwd = cached.agent.cwd;
@@ -733,7 +796,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
   // ---------- Web App and Mobile App projects (appbuild.ts, buildapi.ts) ----------
   const startPreview = (root: string, kind: 'web' | 'mobile') =>
     void openApp(root, kind)
-      .then(() => (usesData(root) ? openData(root) : null))
+      .then(() => previewData(root))
       .catch((e) => log('warn', `preview of ${root}: ${e?.message ?? e}`));
   if (viaHost()) setAllowOrigin((p) => Promise.race([hostRequest({ kind: 'previewOrigin', port: p }), new Promise((r) => setTimeout(r, 2000))]).then(() => {}));
   onApp((root) => broadcast({ type: 'app', root }));
@@ -749,10 +812,23 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
   };
   /** The previews and databases started here end with the app. */
   const stopPreviews = () => {
+    bots.stop();
     stopAllApps();
     closeAllData();
   };
   process.on('exit', stopPreviews);
+  /** The bot a chat is with. In Code mode a chat is the coding agent's, not the bot's. */
+  const botOf = (c: Conversation): Bot | undefined => (c.mode === 'chat' ? getBot(c.botId) : undefined);
+  /** Whose knowledge files a chat searches: its bot's when it has some, else its project's. */
+  const knowledgeIdOf = (c: Conversation): string | null => {
+    const b = botOf(c);
+    return b?.knowledge.length ? b.id : (c.projectId ?? null);
+  };
+  const defaultModel = (profile?: string, model?: string) => {
+    const g = globalCfg();
+    // Auto chooses among your own devices only: with nothing but cloud connections, start on your default model
+    return { profile: profile ?? g.activeProfile, model: model ?? (g.autoRoute !== false && Object.values(g.profiles).some((p) => !p.cloud) ? AUTO : g.profiles[g.activeProfile]?.model) };
+  };
   const newConversation = (b: any) => {
     const g = globalCfg();
     const proj = store.getProject(b.projectId);
@@ -766,15 +842,18 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       b.permissionMode ??= g.permissionMode === 'yolo' ? 'yolo' : 'acceptEdits'; // its own folder, with checkpoints: no asking per file
       startPreview(b.folder, build);
     }
+    const bot = getBot(b.botId);
+    if (bot) {
+      const own = bot.profile && g.profiles[bot.profile] && bot.model ? bot : undefined;
+      return store.createConversation({ mode: 'chat', botId: bot.id, projectId: null, folder: null, ...(b.model ? defaultModel(b.profile, b.model) : defaultModel(own?.profile, own?.model)), webSearch: typeof b.webSearch === 'boolean' ? b.webSearch : bot.webSearch, permissionMode: g.permissionMode ?? 'default' });
+    }
     return store.createConversation({
       ...(build ? { build } : {}),
       ...(b.appName ? { title: String(b.appName).slice(0, 60) } : {}),
       projectId: proj?.id ?? null,
       mode,
       folder: b.folder ?? (mode === 'project' && proj ? projectFolder(proj) : (proj?.folder ?? null)),
-      profile: b.profile ?? g.activeProfile,
-      // Auto chooses among your own devices only: with nothing but cloud connections, start on your default model
-      model: b.model ?? (g.autoRoute !== false && Object.values(g.profiles).some((p) => !p.cloud) ? AUTO : g.profiles[g.activeProfile]?.model),
+      ...defaultModel(b.profile, b.model),
       webSearch: !!b.webSearch,
       permissionMode: ['default', 'acceptEdits', 'plan', 'yolo'].includes(b.permissionMode) ? b.permissionMode : (g.permissionMode ?? 'default'),
     });
@@ -801,7 +880,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
   const anyChatModel = (): Provider | null => {
     const g = globalCfg();
     const cands: Candidate[] = [];
-    for (const [name, st] of conn) if (st.ok && g.profiles[name] && !g.profiles[name].cloud) for (const m of st.models) cands.push({ profile: name, profileType: g.profiles[name].type, model: m });
+    for (const [name, st] of conn) if (st.ok && g.profiles[name] && !g.profiles[name].cloud) for (const m of answerable(g.profiles[name].type, st.models, (id) => noChat.has(`${name}/${id}`))) cands.push({ profile: name, profileType: g.profiles[name].type, model: m });
     const r = routeTask(cands, { kind: 'chat', label: 'skill draft', needsTools: false });
     return r ? providerFor(r.profile, r.model) : null;
   };
@@ -818,13 +897,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     const c = convId ? store.getConversation(convId) : undefined;
     let prov: Provider;
     if (c && c.model && c.model !== AUTO) prov = providerFor(c.profile ?? g.activeProfile, c.model);
-    else {
-      const cands: Candidate[] = [];
-      for (const [name, s] of conn) if (s.ok && g.profiles[name] && !g.profiles[name].cloud) for (const m of s.models) cands.push({ profile: name, profileType: g.profiles[name].type, model: m });
-      const r = routeTask(cands, { kind: 'chat', label: 'commit message', needsTools: false });
-      if (!r) throw new Error('Connect a model first.');
-      prov = providerFor(r.profile, r.model);
-    }
+    else prov = quickModel();
     const res = await prov.chat(
       [
         { role: 'system', content: 'You write git commit messages. Reply with only the message: a summary line under 72 characters in the imperative mood, then (only if useful) a blank line and a few short bullet points. No code fences, no quotes, no preamble.' },
@@ -848,6 +921,12 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       for (let attempt = 1; attempt <= MAX && !run.stopped; attempt++) {
         const root = c.folder!;
         const building = isBuild(c);
+        if (!building && attempt === 1)
+          for (const s of missingForChecks(root, [...run.changed])) {
+            const o = await offerInstall(s, { signal: run.abort.signal, log: (t) => broadcast({ type: 'status', conv: run.convId, node: run.nodeId, text: (run.status = t) }) });
+            if (run.stopped) return final;
+            vlog(run, o.result === 'installed' ? `✓ ${s.label} installed and checked${o.version ? ` (${o.version})` : ''}` : o.result === 'failed' ? `${s.label} is not installed: ${o.error}` : `${s.label} isn't installed, so its checks were left out. You can install it in Settings → Software.`);
+          }
         const checks = building ? [] : detectChecks(root, [...run.changed]);
         const statics = building ? [] : staticChecks(root, [...run.changed]);
         // run the app too, when code changed and the project has a dev/start script
@@ -864,7 +943,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
             broadcast({ type: 'status', conv: run.convId, node: run.nodeId, text: t });
           };
           try {
-            results.push(...(await appChecks(root, c.build as 'web' | 'mobile', { say, reload: () => broadcast({ type: 'app_reload', root }), onReport: (r) => rememberReport(root, r), signal: run.abort.signal })));
+            results.push(...(await appChecks(root, c.build as 'web' | 'mobile', { say, reload: () => broadcast({ type: 'app_reload', root }), onReport: (r) => rememberReport(root, r), onFix: (what) => vlog(run, what), signal: run.abort.signal })));
           } catch (e: any) {
             // not something the model can fix (no internet for a package, a missing tool)
             vlog(run, `Couldn't check the app: ${e?.message ?? e}`);
@@ -982,6 +1061,79 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       starting.delete(key);
     }
   };
+  // ---------- the Tiiny's models: store, downloads, loading (tiinyapi.ts) ----------
+  const tiiny = tiinyApi({
+    dataDir: store.DATA_DIR,
+    profiles: () => globalCfg().profiles,
+    activeProfile: () => globalCfg().activeProfile,
+    models: (n) => conn.get(n)?.models ?? [],
+    inUse: () => [
+      ...[...runs.values()].map((r) => ({ url: r.agent.provider.profile.url, model: r.agent.provider.model })),
+      ...[...modelChecking].map((k) => ({ url: globalCfg().profiles[k.split('/')[0]]?.url ?? '', model: k.split('/').slice(1).join('/') })),
+    ],
+    attachments: (ids) => ids.flatMap((id) => {
+      const a = store.findAttachment(id);
+      return a ? [{ name: a.name, image: a.kind === 'image', chars: a.kind === 'image' ? 0 : (store.attachmentText(a)?.length ?? 0) }] : [];
+    }),
+    refresh: checkSoon,
+    broadcast,
+    log,
+  });
+
+  // ---------- bots ----------
+  /** Told when the reply being written in a chat is finished (a bot's schedule or Telegram waits for it). */
+  const turnDone = new Map<string, (n: Node) => void>();
+  const BOT_RUN_MS = 20 * 60_000;
+  const BOT_RUNS_KEPT = 60;
+  /** A bot answers with nobody at the window: Chat mode always, so it has no commands and no files. */
+  const runBot = async (bot: Bot, text: string, o: { conv?: string; via: 'schedule' | 'telegram' }) => {
+    let c = o.conv ? store.getConversation(o.conv) : undefined;
+    if (c?.mode !== 'chat' || c.botId !== bot.id) c = undefined; // moved to Code mode or deleted meanwhile: a fresh chat
+    if (c && (runs.has(c.id) || starting.has(c.id))) return { conv: c.id, text: '', error: 'I’m still answering in this chat. Try again in a moment.' };
+    if (!c) {
+      c = newConversation({ botId: bot.id });
+      c.via = o.via;
+      c.title = o.via === 'telegram' ? `${bot.name} on Telegram` : `${bot.name}, ${new Date().toLocaleDateString('en', { month: 'short', day: 'numeric' })}`;
+      store.saveConversation(c);
+    }
+    const id = c.id;
+    const ended = new Promise<Node>((r) => turnDone.set(id, r));
+    let late = false;
+    const limit = setTimeout(() => ((late = true), stopRun(runs.get(id))), BOT_RUN_MS);
+    try {
+      await send({ conv: id, text });
+      const n = await ended;
+      const error = n.error ?? (late ? 'It took more than 20 minutes, so it was stopped.' : n.stopped ? 'It was stopped.' : undefined);
+      if (o.via === 'schedule') for (const old of store.listConversations().filter((m) => m.via === 'schedule' && m.botId === bot.id && !m.starred).slice(BOT_RUNS_KEPT)) store.deleteConversation(old.id);
+      return { conv: id, text: n.content, error };
+    } catch (e: any) {
+      const empty = !Object.keys(store.getConversation(id)?.nodes ?? {}).length;
+      if (empty) store.dropEmpty(id);
+      return { conv: empty ? undefined : id, text: '', error: friendly(e) };
+    } finally {
+      clearTimeout(limit);
+      turnDone.delete(id);
+    }
+  };
+  /** A quick helper answer (a commit message, a bot's first draft): your own devices first, else the connection in use. */
+  const quickModel = (): Provider => {
+    const g = globalCfg();
+    const cands: Candidate[] = [];
+    for (const [name, s] of conn) if (s.ok && g.profiles[name] && !g.profiles[name].cloud) for (const m of s.models) cands.push({ profile: name, profileType: g.profiles[name].type, model: m });
+    const r = routeTask(cands, { kind: 'chat', label: 'a short answer', needsTools: false });
+    if (r) return providerFor(r.profile, r.model);
+    if (g.profiles[g.activeProfile]?.model) return providerFor(g.activeProfile);
+    throw new Error('Connect a model first.');
+  };
+  const bots = botsApi({
+    pushState: () => pushState(),
+    broadcast,
+    log: (level, text) => log(level, text),
+    pickSavePath,
+    writeFile: (f, text) => fs.writeFileSync(f, text),
+    run: runBot,
+    ask: async (messages) => (await quickModel().chat(messages, [], { noTools: true, maxTokens: 2500, temperature: 0.4 })).content,
+  });
   const startTurn = async (b: any): Promise<{ conv: string; node: string }> => {
     const c = (b.conv ? store.getConversation(String(b.conv)) : undefined) ?? newConversation(b);
     const g0 = globalCfg();
@@ -996,7 +1148,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       const task = classifyTask({ text, mode: c.mode, hasImages: atts.some((a) => a.kind === 'image'), attachedChars });
       if (![...conn.values()].some((x) => x.ok)) await Promise.all(Object.keys(g0.profiles).map((n) => checkConnection(n)));
       const cands: Candidate[] = [];
-      for (const [name, st] of conn) if (st.ok && g0.profiles[name] && !g0.profiles[name].cloud) for (const m of st.models) cands.push({ profile: name, profileType: g0.profiles[name].type, model: m });
+      for (const [name, st] of conn) if (st.ok && g0.profiles[name] && !g0.profiles[name].cloud) for (const m of answerable(g0.profiles[name].type, st.models, (id) => noChat.has(`${name}/${id}`))) cands.push({ profile: name, profileType: g0.profiles[name].type, model: m });
       routed = routeTask(cands, task, { stats: routeStats(), prefs: g0.routePrefs, skip: noChat, checks: g0.modelChecks });
       if (!routed)
         throw new Error(
@@ -1040,7 +1192,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       if (viaSkill) userNode.skill = viaSkill.name;
       c.nodes[userNode.id] = userNode;
       if (!b.auto && globalCfg().learnActivity !== false) noteActivity(text, c.mode === 'project' ? 'project' : 'chat', c.id);
-      if (!Object.values(c.nodes).some((n) => n.role === 'assistant') && !(c.build && c.title && c.title !== 'New chat')) c.title = titleFrom(text || atts[0]?.name || 'New chat');
+      if (!Object.values(c.nodes).some((n) => n.role === 'assistant') && !((c.build || c.via) && c.title && c.title !== 'New chat')) c.title = titleFrom(text || atts[0]?.name || 'New chat');
     }
     if (b.auto) userNode.auto = true;
     const asst: Node = { id: store.newId('n'), parent: userNode.id, role: 'assistant', createdAt: Date.now(), content: '', blocks: [], model: provider.model, route: routed?.reason, routeKind: routed?.task.kind, routeProfile: routed?.profile, interrupted: true };
@@ -1125,11 +1277,12 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
         comp = agent.compactions;
         let vec: number[] | null = null;
         const kb = Math.floor(provider.contextWindow * 3.5 * 0.35);
-        if (needsSearch(c.projectId, kb)) {
+        const kbId = knowledgeIdOf(c);
+        if (kbId && needsSearch(kbId, kb)) {
           run.status = 'Searching the project files…';
           broadcast({ type: 'status', conv: c.id, node: asst.id, text: run.status });
           const prof = routed?.profile ?? (c.profile && globalCfg().profiles[c.profile] ? c.profile : globalCfg().activeProfile);
-          vec = await queryVector(prof, c.projectId!, userNode.content);
+          vec = await queryVector(prof, kbId, userNode.content);
         }
         agents.get(c.id)?.setUserText(userNode.content, vec);
         let final = await agent.send(userNode.sent ?? userNode.content);
@@ -1151,9 +1304,15 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
         } catch {
           msg = String(e?.message ?? e);
         }
+        // a Tiiny never loads a model by itself: say so, and offer to load it
+        const load = prof?.type === 'tiiny' && e?.status === 404 && /is not loaded/i.test(msg) ? { profile: profName, model: provider.model } : undefined;
+        if (load) {
+          msg = `${provider.model} isn’t loaded on your Tiiny, so it can’t answer. Load it, then try again. (A Tiiny doesn’t load models by itself when a message arrives.)`;
+          checkSoon(profName);
+        }
         asst.error = msg;
-        run.blocks.push({ t: 'error', text: msg });
-        broadcast({ type: 'ev', conv: c.id, node: asst.id, e: { type: 'error', text: msg } });
+        run.blocks.push({ t: 'error', text: msg, load });
+        broadcast({ type: 'ev', conv: c.id, node: asst.id, e: { type: 'error', text: msg, load } });
         if (/reach|refused|unreachable|timed out|unknown host|HTTP 5|API key/i.test(msg)) checkSoon(c.profile ?? globalCfg().activeProfile);
       } finally {
         // always end the turn, even if saving fails: a stuck `active` would block every later message
@@ -1206,6 +1365,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
             fresh.current = asst.id;
             store.saveConversation(fresh);
             broadcast({ type: 'turn_end', conv: c.id, node: asst });
+            turnDone.get(c.id)?.(asst);
           }
           try {
             pushState();
@@ -1234,6 +1394,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           console.error(`[cruz] could not save the reply: ${e?.message ?? e}`);
           broadcast({ type: 'turn_end', conv: c.id, node: { ...asst, error: asst.error ?? `Couldn't save this reply: ${e?.message ?? e}` } });
         }
+        turnDone.get(c.id)?.(asst);
         try {
           pushState();
         } catch {}
@@ -1382,6 +1543,32 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     pipeFile(file, res);
   };
 
+  // ---------- Settings → Software (software.ts): the click in Settings is the yes ----------
+  async function softwareRoute(req: http.IncomingMessage, res: http.ServerResponse, action: string) {
+    if (req.method === 'GET') return json(res, 200, { software: await listSoftware() });
+    const b = await readBody(req);
+    const s = softwareById(String(b.id)) ?? helperById(String(b.id));
+    if (req.method !== 'POST' || !s) return json(res, 404, { error: 'Unknown software' });
+    if (action === 'check') return json(res, 200, await verify(s));
+    if (action === 'install') {
+      // answers at once; the window follows along by events, however long the download takes
+      const tell = (x: any) => broadcast({ type: 'software', id: s.id, ...x });
+      tell({ text: 'Starting…' });
+      void installSoftware(s, (text) => tell({ text })).then((r) => {
+        log(r.ok ? 'info' : 'warn', `software ${s.id}: ${r.ok ? `installed ${r.version ?? ''}` : r.error}`);
+        tell({ done: true, ...r });
+      });
+      return json(res, 200, { started: true });
+    }
+    if (action !== 'remove') return json(res, 404, { error: 'Unknown action' });
+    if (runs.size) return json(res, 409, { error: 'Wait for the running replies to finish (or stop them) first.' });
+    if (s.id === 'node') (stopAllApps(), forgetStarter());
+    if (s.id === 'pocketbase') closeAllData();
+    removeSoftware(s);
+    log('info', `software ${s.id}: removed`);
+    return json(res, 200, { software: await listSoftware() });
+  }
+
   let port = 0;
   const serve = (remote: boolean) => (req: http.IncomingMessage, res: http.ServerResponse) => {
     req.on('error', () => {});
@@ -1424,7 +1611,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     if (!remote && req.headers.host !== `127.0.0.1:${port}` && req.headers.host !== `localhost:${port}` && !(IN_DOCKER() && /^(127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(req.headers.host ?? '')))
       return json(res, 403, { error: 'bad host' });
     const p = url.pathname;
-    if (remote && (p.startsWith('/u/') || p.startsWith('/api/devices') || p === '/api/github/install' || p === '/api/trash/purge' || p === '/api/trash/empty')) return json(res, 403, { error: 'Only the CruzCode app on this computer can do that.' });
+    if (remote && (p.startsWith('/u/') || p.startsWith('/api/devices') || COMPUTER_ONLY.has(p))) return json(res, 403, { error: 'Only the CruzCode app on this computer can do that.' });
 
     // the update manifest for the app's updater: the user's feed, with relative download links made absolute
     if (p === `/u/${updateToken}/latest.json`) {
@@ -1488,9 +1675,37 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
         if (remote && !['state', 'check', 'data'].includes(am[2])) return json(res, 403, { error: 'Only the CruzCode app on this computer can do that.' });
         return json(res, 200, await appAction(c, am[2], req.method === 'POST' ? await readBody(req) : {}, buildDeps));
       }
+      if (p === '/api/software' || p.startsWith('/api/software/')) {
+        if (remote) return json(res, 403, { error: 'Only the CruzCode app on this computer can do that.' });
+        return await softwareRoute(req, res, p.slice('/api/software/'.length));
+      }
+      const tm = p.match(/^\/api\/tiiny\/([\w-]+)$/);
+      if (tm) {
+        const r = await tiiny.handle(req.method ?? 'GET', tm[1], url.searchParams, () => readBody(req, 1_000_000), remote);
+        if (!r.png) return json(res, r.code, r.body);
+        res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'private, max-age=86400', 'x-content-type-options': 'nosniff' });
+        return void res.end(r.png);
+      }
       if (p === '/api/publish-keys') {
         if (remote) return json(res, 403, { error: 'Only the CruzCode app on this computer can do that.' });
         return json(res, 200, await keysRoute(req.method ?? 'GET', req.method === 'POST' ? await readBody(req) : {}));
+      }
+      const bm = p.match(/^\/api\/bots(?:\/([\w-]+))?(?:\/([\w-]+))?$/);
+      if (bm && req.method === 'POST') {
+        // a paired phone can chat with bots; making and changing them, schedules and Telegram stay on the computer
+        if (remote) return json(res, 403, { error: 'Bots are set up in the CruzCode app on the computer. Here you can chat with them.' });
+        const b = await readBody(req);
+        try {
+          if (bm[2] === 'knowledge') return json(res, 200, addKnowledgeFile(bm[1], b));
+          if (bm[2] === 'knowledge-remove') {
+            const t = store.removeKnowledge(bm[1], String(b.id ?? ''));
+            pushState();
+            return json(res, 200, { ok: true, trashed: t?.id });
+          }
+          return json(res, 200, bm[2] ? await bots.action(bm[1], bm[2], b) : await bots.route(bm[1] ?? 'create', b));
+        } catch (e: any) {
+          return json(res, e?.status ?? 400, { error: e?.status || !(e instanceof TypeError) ? friendly(e) : 'Something went wrong.' });
+        }
       }
       const m = p.match(/^\/api\/(conversations|projects)\/([\w-]+)(?:\/([\w-]+))?(?:\/([\w-]+))?$/);
       if (m) return await entityRoute(req, res, m[1], m[2], m[3], m[4], remote);
@@ -1499,7 +1714,10 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
         case 'GET /events': {
           res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
           res.write(`data: ${JSON.stringify({ type: 'hello', state: state(), previewToken, run: firstRun() ? { ...runInfo(firstRun()!), blocks: firstRun()!.blocks } : null, runs: [...runs.values()].map((r) => ({ ...runInfo(r), blocks: r.blocks })) })}\n\n`);
+          if (lastUpdate) res.write(`data: ${JSON.stringify({ type: 'update', update: lastUpdate })}\n\n`); // found before this window was listening
           clients.add(res);
+          if (remote) phones.add(res);
+          for (const [id, q] of pending) if (q.req.install && !q.run) res.write(`data: ${JSON.stringify({ type: 'install_ask', id, req: q.req })}\n\n`);
           const hb = setInterval(() => {
             if (!res.destroyed && !res.writableEnded) res.write(': ping\n\n');
           }, 20000);
@@ -1553,17 +1771,15 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           // stop one conversation's turn, or every turn when no conversation is named
           const b = await readBody(req).catch(() => ({}));
           const targets = b.conv ? [runs.get(String(b.conv))].filter(Boolean) as Run[] : [...runs.values()];
-          for (const r of targets) {
-            r.stopped = true;
-            r.abort.abort();
-            r.agent.abort();
-            cancelAsks(r);
-          }
+          for (const r of targets) stopRun(r);
           if (!b.conv) cancelAsks();
           return json(res, 200, { ok: true, stopped: targets.length });
         }
         case 'POST /api/answer': {
           const b = await readBody(req);
+          // a paired phone can turn new software down, never agree to it
+          const q = pending.get(String(b.id))?.req;
+          if (remote && q?.install && Number(b.value) !== (q.options?.length ?? 0) - 1) return json(res, 403, { error: 'New software can only be installed from the CruzCode app on the computer.' });
           return json(res, 200, { ok: answer(String(b.id), b.value) });
         }
         case 'GET /api/search':
@@ -1701,6 +1917,10 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           const g = globalCfg();
           const changed = new Set<string>();
           const trashed: string[] = [];
+          // a paired phone can pick a connection's model, but not change, add or remove the connection itself: with a new
+          // address, the saved key would be sent there. Where updates and searches come from stays on the computer too.
+          if (remote && (['updateFeed', 'searxngUrl', 'autoUpdate'].some((k) => b[k] !== undefined) || Object.entries((b.profiles ?? {}) as Record<string, any>).some(([n, pr]) => !g.profiles[n] || !pr || Object.keys(pr).some((k) => k !== 'model'))))
+            return json(res, 403, { error: 'Only the CruzCode app on this computer can change connections and where updates come from.' });
           if (b.profiles) {
             for (const [n, pr] of Object.entries(b.profiles as Record<string, any>)) {
               changed.add(n);
@@ -1732,6 +1952,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
               else delete (g as any)[k];
             }
           if (typeof b.webFetch === 'boolean') g.webFetch = b.webFetch;
+          if (typeof b.tourNews === 'string' && /^[\d.]{1,20}$/.test(b.tourNews)) g.tourNews = b.tourNews;
           for (const k of ['autoRoute', 'directMode', 'crossChat', 'autoValidate', 'runCheck', 'learnActivity', 'tourDone'] as const) if (typeof b[k] === 'boolean') g[k] = b[k];
           if (b.routePrefs && typeof b.routePrefs === 'object') {
             const prefs: Record<string, string> = {};
@@ -1782,6 +2003,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           for (const [id, a] of agents) if (!runs.has(id)) a.key = '';
           pushState();
           for (const n of changed) if (g.profiles[n]) checkSoon(n);
+          if (changed.size) tiiny.devicesChanged();
           return json(res, 200, { ok: true, trashed });
         }
         case 'POST /api/connect': {
@@ -2142,6 +2364,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
             log('info', `restored backup ${r.restored.id} (saved ${r.before.id} first)`);
             // read everything again from what was put back; the app also restarts, to be sure nothing old is kept
             store.reloadFromDisk();
+            bots.reload();
             pushState();
             json(res, 200, { restored: r.restored, before: r.before, restarting: viaHost() });
             if (viaHost()) setTimeout(() => void hostRequest({ kind: 'relaunch' }).catch(() => {}), 600);
@@ -2342,6 +2565,17 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     }
   }
 
+  /** A file added to a project's or bot's knowledge. */
+  const addKnowledgeFile = (owner: string, b: any) => {
+    const data = Buffer.from(String(b.data ?? ''), 'base64');
+    const name = String(b.name ?? 'file').slice(0, 200);
+    const text = extractText(name, classify(name, String(b.mime ?? ''), data), data);
+    if (!text) throw new Error(`CruzCode can't read text from ${name}. Add text, code, Markdown, PDF or Word files.`);
+    const k = store.addKnowledge(owner, name, text, data.length);
+    pushState();
+    return { knowledge: k };
+  };
+
   // /api/conversations/:id[/action] and /api/projects/:id[/action[/sub]]
   async function entityRoute(req: http.IncomingMessage, res: http.ServerResponse, kind: string, id: string, action?: string, sub?: string, remote = false) {
     if (kind === 'conversations') {
@@ -2480,14 +2714,11 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     }
     if (req.method === 'POST' && action === 'knowledge' && !sub) {
       const b = await readBody(req);
-      const data = Buffer.from(String(b.data ?? ''), 'base64');
-      const name = String(b.name ?? 'file');
-      const kind = classify(name, String(b.mime ?? ''), data);
-      const text = extractText(name, kind, data);
-      if (!text) return json(res, 400, { error: `CruzCode can't read text from ${name}. Add text, code, Markdown, PDF or Word files.` });
-      const k = store.addKnowledge(id, name, text, data.length);
-      pushState();
-      return json(res, 200, { knowledge: k });
+      try {
+        return json(res, 200, addKnowledgeFile(id, b));
+      } catch (e: any) {
+        return json(res, 400, { error: e?.message ?? String(e) });
+      }
     }
     if (req.method === 'POST' && action === 'knowledge' && sub) {
       const t = store.removeKnowledge(id, sub);
@@ -2561,9 +2792,11 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
 
   // check every saved connection in the background
   for (const n of Object.keys(globalCfg().profiles)) checkSoon(n);
-  // in the app: look for a new version shortly after start, then every 6 hours
+  // bots answer on Telegram and run on schedule once the connections have had time to be checked
+  setTimeout(() => bots.start(), Number(process.env.CRUZ_BOTS_START_MS) || 6_000).unref();
+  // in the app: look for a new version at every start (once a window is there to show it), then every 6 hours
   if (viaHost()) {
-    setTimeout(() => void autoCheck(), 20_000).unref();
+    setTimeout(() => void autoCheck(), 2_500).unref();
     setInterval(() => void autoCheck(), 6 * 3600_000).unref();
   }
   if (opts.project) {
@@ -2576,6 +2809,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     port,
     close: () => {
       stopPreviews();
+      tiiny.close();
       server.close();
       devices.close();
     },

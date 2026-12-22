@@ -82,19 +82,26 @@ export type Conversation = {
   model?: string;
   permissionMode?: PermissionMode;
   webSearch?: boolean;
+  botId?: string | null;
+  via?: 'schedule' | 'telegram';
   nodes: Record<string, Node>;
   current: string | null;
 };
 
-export type ConversationMeta = { id: string; title: string; createdAt: number; updatedAt: number; starred?: boolean; projectId?: string | null; categoryId?: string | null; mode: 'chat' | 'project'; build?: 'web' | 'mobile' | 'idea'; folder?: string | null; model?: string; permissionMode?: PermissionMode; preview: string };
+export type ConversationMeta = { id: string; title: string; createdAt: number; updatedAt: number; starred?: boolean; projectId?: string | null; categoryId?: string | null; mode: 'chat' | 'project'; build?: 'web' | 'mobile' | 'idea'; folder?: string | null; model?: string; permissionMode?: PermissionMode; botId?: string | null; via?: 'schedule' | 'telegram'; preview: string };
 
 export type Knowledge = { id: string; name: string; size: number; chars: number; addedAt: number };
 export type Project = { id: string; name: string; description: string; instructions: string; folder?: string | null; knowledge: Knowledge[]; createdAt: number; updatedAt: number; starred?: boolean; categoryId?: string | null };
+export type BotFields = import('@engine/bots.ts').BotFields;
+export type BotSchedule = import('@engine/bots.ts').Schedule & { running?: boolean };
+export type Bot = Omit<import('@engine/bots.ts').Bot, 'schedules' | 'telegram'> & { schedules: BotSchedule[]; telegram?: { username: string; on: boolean; owner?: { id: number; name: string }; status: { state: 'off' | 'connecting' | 'waiting' | 'on' | 'error'; error?: string; link?: string; claim?: { id: number; name: string } } } };
 export type Category = { id: string; name: string };
 
 export type ServerState = {
   version: string;
   tourDone?: boolean;
+  /** the version whose new things the tour has shown */
+  tourNews?: string;
   dataDir: string;
   projectsDir: string;
   configFile: string;
@@ -109,6 +116,7 @@ export type ServerState = {
   conn: Record<string, ConnStatus>;
   conversations: ConversationMeta[];
   projects: Project[];
+  bots?: Bot[];
   /** sidebar categories, in order */
   categories?: { projects: Category[]; chats: Category[] };
   active: { conv: string; node: string; status: string | null } | null;

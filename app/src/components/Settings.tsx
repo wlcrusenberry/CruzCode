@@ -6,8 +6,10 @@ import { SafetyCopies } from './Backups';
 import { checkForUpdates } from '../lib/updates';
 import { useEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
-import { Plug, ScrollText, Palette, Code2, Database, Keyboard, Info, Plus, Trash2, RefreshCw, Check, Server, Cpu, Laptop, Globe2, ChevronLeft, Search, Loader2, Github, GitBranch, Lock, Gauge, Sparkles, LifeBuoy, Smartphone, Cloud } from 'lucide-react';
+import { Plug, ScrollText, Palette, Code2, Database, Keyboard, Info, Plus, Trash2, RefreshCw, Check, Server, Cpu, Laptop, Globe2, ChevronLeft, Search, Loader2, Github, GitBranch, Lock, Gauge, Sparkles, LifeBuoy, Smartphone, Cloud, Package } from 'lucide-react';
 import { Devices } from './Devices';
+import { SoftwareSettings } from './Software';
+import { TiinyConnect } from './TiinyHint';
 import { Help } from './Help';
 import { Skills } from './Skills';
 import { GitHubRepos } from './GitHubRepos';
@@ -31,6 +33,7 @@ const TABS = [
   { id: 'coding', label: 'Coding', icon: Code2 },
   { id: 'skills', label: 'Skills', icon: Sparkles },
   { id: 'benchmark', label: 'Benchmark', icon: Gauge },
+  { id: 'software', label: 'Software', icon: Package },
   { id: 'github', label: 'GitHub', icon: Github },
   { id: 'data', label: 'Data', icon: Database },
   { id: 'shortcuts', label: 'Shortcuts', icon: Keyboard },
@@ -47,7 +50,7 @@ export function SettingsModal({ tab: initial }: { tab?: string }) {
     <Modal title="Settings" onClose={close} width={920}>
       <div className="flex h-[min(640px,72vh)] [html[data-device=phone]_&]:h-full [html[data-device=phone]_&]:flex-col">
         <div className="w-48 shrink-0 space-y-0.5 border-r border-line p-2 [html[data-device=phone]_&]:flex [html[data-device=phone]_&]:w-full [html[data-device=phone]_&]:gap-1 [html[data-device=phone]_&]:space-y-0 [html[data-device=phone]_&]:overflow-x-auto [html[data-device=phone]_&]:border-r-0 [html[data-device=phone]_&]:border-b">
-          {TABS.filter((t) => !(remote && t.id === 'devices')).map((t) => (
+          {TABS.filter((t) => !(remote && (t.id === 'devices' || t.id === 'software'))).map((t) => (
             <button
               key={t.id}
               onClick={() => setTab(t.id)}
@@ -64,6 +67,7 @@ export function SettingsModal({ tab: initial }: { tab?: string }) {
           {tab === 'coding' && <Coding />}
           {tab === 'skills' && <Skills />}
           {tab === 'benchmark' && <Benchmark />}
+          {tab === 'software' && <SoftwareSettings />}
           {tab === 'github' && <GitHubTab />}
           {tab === 'data' && <DataTab />}
           {tab === 'shortcuts' && <Shortcuts />}
@@ -345,7 +349,7 @@ function ProfileEditor({ name, existing, preset, onDone }: { name: string | null
               p.type === 'ollama'
                 ? `${IS_MAC ? 'This Mac' : 'This PC'}: http://127.0.0.1:11434. Another computer: http://<its IP>:11434. On that computer set OLLAMA_HOST=0.0.0.0 and allow port 11434 in its firewall.`
                 : p.type === 'tiiny'
-                  ? 'On a Mac with TiinyOS: http://openai.api.tiiny. On the network: the Tiiny\'s address, e.g. http://192.168.1.50.'
+                  ? 'The Tiiny\'s IP address, e.g. http://192.168.1.50. On a computer running TiinyOS, http://openai.api.tiiny works for chatting.'
                   : 'The base URL, usually ending in /v1 (LM Studio: http://127.0.0.1:1234/v1).'
             }
           >
@@ -360,6 +364,7 @@ function ProfileEditor({ name, existing, preset, onDone }: { name: string | null
           </div>
         )}
       </div>
+      {p.type === 'tiiny' && <TiinyConnect p={p} name={name} />}
       <div className="mt-4 flex items-center gap-3">
         <Button variant={models ? 'outline' : 'primary'} onClick={connect} disabled={status.busy || !p.url}>
           {status.busy ? <Loader2 size={14} className="spin" /> : <Plug size={14} />} {models ? 'Reconnect' : 'Connect'}

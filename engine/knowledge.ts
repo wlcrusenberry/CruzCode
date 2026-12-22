@@ -8,7 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { getProject, knowledgeText, DATA_DIR } from './store.ts';
+import { knowledgeOwner, knowledgeText, DATA_DIR } from './store.ts';
 import type { Provider, ModelInfo } from './provider.ts';
 import { obj } from './tools/types.ts';
 import type { Tool } from './tools/types.ts';
@@ -48,16 +48,16 @@ export function chunkText(text: string): { text: string; start: number }[] {
 }
 
 function totalChars(projectId: string): number {
-  return (getProject(projectId)?.knowledge ?? []).reduce((n, k) => n + (k.chars ?? 0), 0);
+  return (knowledgeOwner(projectId)?.files ?? []).reduce((n, k) => n + (k.chars ?? 0), 0);
 }
 
 export function knowledgeIndex(projectId: string): Index {
-  const p = getProject(projectId);
-  const sig = (p?.knowledge ?? []).map((k) => k.id).join(',');
+  const p = knowledgeOwner(projectId);
+  const sig = (p?.files ?? []).map((k) => k.id).join(',');
   const hit = cache.get(projectId);
   if (hit && hit.sig === sig) return hit;
   const chunks: Chunk[] = [];
-  for (const k of p?.knowledge ?? []) {
+  for (const k of p?.files ?? []) {
     const text = knowledgeText(projectId, k.id);
     chunkText(text).forEach((c, i) => {
       const toks = tokenize(`${k.name} ${c.text}`);
@@ -134,18 +134,19 @@ export function searchKnowledge(projectId: string, query: string, budgetChars: n
 
 /** The knowledge part of the system prompt: everything when it fits, else the passages relevant to `query`. */
 export function knowledgeForPrompt(projectId: string, query: string, budgetChars: number, queryVec?: number[] | null): string {
-  const p = getProject(projectId);
-  if (!p?.knowledge.length) return '';
+  const p = knowledgeOwner(projectId);
+  if (!p?.files.length) return '';
+  const head = p.kind === 'bot' ? 'Your knowledge files' : 'Project knowledge';
   if (totalChars(projectId) <= budgetChars) {
-    const docs = p.knowledge.map((k) => `<document name="${k.name.replace(/"/g, "'")}">\n${knowledgeText(projectId, k.id)}\n</document>`);
-    return `## Project knowledge\nFiles the user added to this project. Use them when relevant.\n\n${docs.join('\n\n')}`;
+    const docs = p.files.map((k) => `<document name="${k.name.replace(/"/g, "'")}">\n${knowledgeText(projectId, k.id)}\n</document>`);
+    return `## ${head}\nFiles the user added to this ${p.kind}. Use them when relevant.\n\n${docs.join('\n\n')}`;
   }
   const hits = searchKnowledge(projectId, query, budgetChars, queryVec);
-  const list = p.knowledge.map((k) => `- ${k.name} (${Math.round((k.chars ?? 0) / 1000)}k characters)`).join('\n');
+  const list = p.files.map((k) => `- ${k.name} (${Math.round((k.chars ?? 0) / 1000)}k characters)`).join('\n');
   const body = hits.length
     ? hits.map((c) => `<excerpt document="${c.name.replace(/"/g, "'")}" part="${c.i + 1}">\n${c.text}\n</excerpt>`).join('\n\n')
     : '(No passage matched this message. Use KnowledgeSearch with other words if the files may help.)';
-  return `## Project knowledge\nThe project's files are too long to include whole, so these are the passages that best match the user's message. To find more, call the KnowledgeSearch tool with a question or keywords.\n\nFiles:\n${list}\n\nRelevant passages:\n${body}`;
+  return `## ${head}\nThe ${p.kind}'s files are too long to include whole, so these are the passages that best match the user's message. To find more, call the KnowledgeSearch tool with a question or keywords.\n\nFiles:\n${list}\n\nRelevant passages:\n${body}`;
 }
 
 /** Whether the project's knowledge is bigger than what fits (so search is in use). */
@@ -187,7 +188,7 @@ export async function embedKnowledge(projectId: string, provider: Provider, mode
 export function knowledgeTool(projectId: string, getVec: (q: string) => Promise<number[] | null>): Tool {
   return {
     name: 'KnowledgeSearch',
-    description: "Search the project's knowledge files (documents the user added to this project) for passages about a question or keywords. Returns the best-matching passages with their file names.",
+    description: "Search the knowledge files (documents the user added) for passages about a question or keywords. Returns the best-matching passages with their file names.",
     parameters: obj({ query: { type: 'string', description: 'What to look for: a question or keywords' } }, ['query']),
     readOnly: true,
     summarize: (i) => String(i.query ?? ''),
@@ -199,7 +200,7 @@ export function knowledgeTool(projectId: string, getVec: (q: string) => Promise<
         vec = await getVec(q);
       } catch {}
       const hits = searchKnowledge(projectId, q, 12000, vec);
-      if (!hits.length) return `No passage in the project's files matches "${q}". Try other words.`;
+      if (!hits.length) return `No passage in the files matches "${q}". Try other words.`;
       return hits.map((c) => `[${c.name}, part ${c.i + 1}]\n${c.text}`).join('\n\n---\n\n');
     },
   };

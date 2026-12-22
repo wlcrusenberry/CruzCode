@@ -12,6 +12,7 @@ import * as H from './hosting.ts';
 import { KEY_NAMES, deleteKey, getKey, setKey } from './keys.ts';
 import type { KeyName } from './keys.ts';
 import { ensureTool, runTool } from './toolchain.ts';
+import { askAgain } from './consent.ts';
 import { zipFolder } from './platform.ts';
 import type { Conversation } from './store.ts';
 import { storeAction, checkStoreKey } from './storeapi.ts';
@@ -26,6 +27,13 @@ export type BuildDeps = {
 };
 
 export const isBuild = (c: Conversation | undefined): c is Conversation & { build: BuildKind; folder: string } => !!c && c.mode === 'project' && (c.build === 'web' || c.build === 'mobile') && !!c.folder;
+
+/** Once the preview runs: the app's data, with its helper files (missing when the check after the reply couldn't run). */
+export async function previewData(root: string) {
+  if (!B.usesData(root) || A.appState(root).phase !== 'ready') return;
+  B.addData(root);
+  await B.openData(root);
+}
 
 const reports = new Map<string, S.CheckReport>();
 export const rememberReport = (root: string, r: S.CheckReport) => reports.set(root, r);
@@ -197,10 +205,11 @@ export async function appAction(c: Conversation & { build: BuildKind; folder: st
     case 'state':
       return state();
     case 'open':
-      void A.openApp(root, kind).then(() => (B.usesData(root) ? B.openData(root) : null)).catch((e) => d.log('warn', `preview data: ${e?.message ?? e}`));
+      void A.openApp(root, kind).then(() => previewData(root)).catch((e) => d.log('warn', `preview data: ${e?.message ?? e}`));
       return state();
     case 'restart':
-      void A.restartApp(root, kind).then(() => (B.usesData(root) ? B.openData(root) : null)).catch((e) => d.log('warn', `preview data: ${e?.message ?? e}`));
+      askAgain(); // Try again: a "Not now" from before no longer counts
+      void A.restartApp(root, kind).then(() => previewData(root)).catch((e) => d.log('warn', `preview data: ${e?.message ?? e}`));
       return state();
     case 'stop':
       A.stopApp(root);
@@ -218,7 +227,10 @@ export async function appAction(c: Conversation & { build: BuildKind; folder: st
       const r = await S.checkApplication(root, kind);
       if (kind === 'web' || B.usesData(root)) {
         // the full check also builds the app, and tries the data as a stranger
-        if (A.needsInstall(root)) await A.installApp(root);
+        if (A.needsInstall(root)) {
+          const i = await A.installApp(root);
+          if (i.answer) throw new Error(i.answer.forUser);
+        }
         const compiled = await A.compileCheck(root, kind);
         r.checked++;
         if (!compiled.ok) r.findings.unshift({ id: 'build', level: 'block', store: kind === 'web' ? 'Web' : 'Both', who: 'cruz', title: 'The app doesn’t build', detail: compiled.output.slice(0, 1200) });
