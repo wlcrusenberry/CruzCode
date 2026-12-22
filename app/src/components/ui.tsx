@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode, ButtonHTMLAttributes } from 'react';
 import clsx from 'clsx';
 import { X } from 'lucide-react';
+import { useRoom } from '../lib/room';
 
 type BtnProps = ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'primary' | 'ghost' | 'outline' | 'danger' | 'soft'; size?: 'sm' | 'md' | 'icon' | 'iconSm' };
 
@@ -123,13 +124,14 @@ export function Menu({ trigger, items, align = 'left', up = false, className, wi
     };
   }, [open]);
   const list = typeof items === 'function' ? (open ? items() : []) : items;
+  const room = useRoom(ref, open, up, 10 + list.reduce((n, it) => n + (it.divider ? 9 : it.hint && it.hint.length > 12 ? 52 : 33), 0));
   return (
     <div ref={ref} className={clsx('relative', className)}>
       <div onClick={(e) => (e.stopPropagation(), setOpen(!open))}>{trigger(open)}</div>
       {open && (
         <div
-          className={clsx('fade-in absolute z-40 rounded-xl border border-line bg-card p-1 shadow-pop', align === 'right' ? 'right-0' : 'left-0', up ? 'bottom-full mb-1.5' : 'top-full mt-1.5')}
-          style={{ width, maxWidth: "calc(100vw - 1.5rem)" }}
+          className={clsx('fade-in absolute z-40 overflow-y-auto rounded-xl border border-line bg-card p-1 shadow-pop', align === 'right' ? 'right-0' : 'left-0', room.up ? 'bottom-full mb-1.5' : 'top-full mt-1.5')}
+          style={{ width, maxWidth: "calc(100vw - 1.5rem)", maxHeight: room.max }}
         >
           {list.map((it, i) =>
             it.divider ? (

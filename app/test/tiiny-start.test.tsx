@@ -23,7 +23,8 @@ describe('the note at launch', () => {
     expect(note.text).toMatch(/API key/);
     replies['/api/config'] = { profiles: {} };
     replies['/api/connect'] = { ok: false, error: 'needs key' };
-    useStore.setState({ server: s({ status: 'found' }) });
+    const none = s({ status: 'found' });
+    useStore.setState({ server: { ...none, profiles: none.profiles.slice(0, 1) } });
     render(<SettingsModal tab={note.tab} />);
     await act(() => new Promise((r) => setTimeout(r, 40)));
     expect(screen.getByDisplayValue('http://openai.api.tiiny')).toBeTruthy();

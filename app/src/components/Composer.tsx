@@ -17,6 +17,8 @@ import { fmtBytes, fmtCtx, Spinner } from './ui';
 import { setAutoApprove } from '../lib/autoapprove';
 import { codeFitness, type BenchScore } from '../lib/fitness';
 import { TiinyHint } from './TiinyHint';
+import { useRoom } from '../lib/room';
+import { openModels } from '../lib/tiiny';
 
 export type Pending = { key: string; name: string; size: number; uploading: boolean; att?: Attachment; preview?: string; error?: string };
 
@@ -319,6 +321,7 @@ export function ModelPicker({ conv, up = true }: { conv: Conversation | null; up
     window.addEventListener('mousedown', close);
     return () => window.removeEventListener('mousedown', close);
   }, [open]);
+  const room = useRoom(ref, open, up, 420);
   if (!server) return null;
   const profileName = conv?.profile ?? draft.profile ?? server.activeProfile;
   const ac = activeConn(server, profileName);
@@ -349,11 +352,11 @@ export function ModelPicker({ conv, up = true }: { conv: Conversation | null; up
         <ChevronDown size={13} className="shrink-0" />
       </button>
       {open && (
-        <div className={clsx('fade-in absolute right-0 z-40 w-[380px] max-w-[calc(100vw-1.5rem)] rounded-xl border border-line bg-card shadow-pop', up ? 'bottom-full mb-1.5' : 'top-full mt-1.5')}>
-          <div className="border-b border-line p-2">
+        <div className={clsx('fade-in absolute right-0 z-40 flex w-[380px] max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-xl border border-line bg-card shadow-pop', room.up ? 'bottom-full mb-1.5' : 'top-full mt-1.5')} style={{ maxHeight: Math.min(room.max, 560) }}>
+          <div className="shrink-0 border-b border-line p-2">
             <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search models…" className="w-full rounded-lg bg-bg-2 px-3 py-1.5 text-[13px] outline-none placeholder:text-muted" />
           </div>
-          <div className="max-h-[50vh] overflow-y-auto p-1">
+          <div className="min-h-0 flex-1 overflow-y-auto p-1">
             {'auto best model for each task'.includes(q.toLowerCase()) && (
               <ModelRow
                 active={isAuto}
@@ -376,7 +379,12 @@ export function ModelPicker({ conv, up = true }: { conv: Conversation | null; up
                   {c?.error && <div className="px-2.5 pb-1 text-[12px] text-err">{c.error}</div>}
                   {c?.checking && !models.length && <div className="px-2.5 pb-1 text-[12px] text-muted">Connecting…</div>}
                   {p.type === 'tiiny' && 'auto (loaded model)'.includes(q.toLowerCase()) && (
-                    <ModelRow active={profileName === p.name && model === 'auto'} onClick={() => pick(p.name, 'auto')} title="Auto (loaded model)" sub="Whatever chat model the Tiiny has loaded" />
+                    <ModelRow active={profileName === p.name && model === 'auto'} onClick={() => pick(p.name, 'auto')} title="Auto (loaded model)" sub={noChatLoaded(c) ? 'No chat model is loaded on it right now' : 'Whatever chat model the Tiiny has loaded'} />
+                  )}
+                  {p.type === 'tiiny' && noChatLoaded(c) && !q && (
+                    <button onClick={() => (setOpen(false), openModels())} className="mx-2.5 mb-1.5 text-left text-[12px] text-accent hover:underline">
+                      Load one on the Tiiny Models page…
+                    </button>
                   )}
                   {models.map((m) => (
                     <ModelRow
@@ -397,7 +405,7 @@ export function ModelPicker({ conv, up = true }: { conv: Conversation | null; up
               );
             })}
           </div>
-          <button onClick={() => (setOpen(false), useStore.getState().setModal({ kind: 'settings', tab: 'connections' }))} className="flex w-full items-center gap-2 border-t border-line px-4 py-2.5 text-[12.5px] text-fg-2 hover:bg-hover">
+          <button onClick={() => (setOpen(false), useStore.getState().setModal({ kind: 'settings', tab: 'connections' }))} className="flex w-full shrink-0 items-center gap-2 border-t border-line px-4 py-2.5 text-[12.5px] text-fg-2 hover:bg-hover">
             <Settings2 size={13} /> Manage connections…
           </button>
         </div>
@@ -405,6 +413,9 @@ export function ModelPicker({ conv, up = true }: { conv: Conversation | null; up
     </div>
   );
 }
+
+/** A Tiiny lists only what it has loaded, and that can be image or video models alone. */
+export const noChatLoaded = (c?: { ok: boolean; models: ModelInfo[] }) => !!c?.ok && !c.models.some((m) => m.type !== 'embedding' && m.chat !== false);
 
 function ModelRow({ title, sub, active, onClick, badges }: { title: string; sub?: string; active: boolean; onClick: () => void; badges?: any }) {
   return (

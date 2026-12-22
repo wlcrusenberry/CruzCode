@@ -185,7 +185,7 @@ function FindTiiny({ onTiiny, onOther, found, setFound, autoOpen }: { onTiiny: (
 function Connections({ tiiny }: { tiiny?: boolean }) {
   const server = useStore((s) => s.server);
   const { cfg, reload } = useConfig();
-  const [editing, setEditing] = useState<string | null>(tiiny ? `new:${TIINY}` : null); // profile name, "new:<index>", or "cloud"
+  const [editing, setEditing] = useState<string | null>(tiiny ? (server?.profiles.find((p) => p.type === 'tiiny')?.name ?? `new:${TIINY}`) : null); // profile name, "new:<index>", or "cloud"
   const [found, setFound] = useState<Found[] | null>(null);
   const [others, setOthers] = useState(false);
   const [opened, setOpened] = useState(false); // the Tiiny opens by itself once; after Back you choose
@@ -193,7 +193,7 @@ function Connections({ tiiny }: { tiiny?: boolean }) {
   const done = () => (setEditing(null), reload());
   if (editing === 'cloud') return <CloudEditor name={null} onDone={done} />;
   if (editing && !editing.startsWith('new:') && cfg.profiles[editing]?.cloud) return <CloudEditor key={editing} name={editing} existing={cfg.profiles[editing]} onDone={done} />;
-  if (editing) return <ProfileEditor key={editing} name={editing.startsWith('new:') ? null : editing} preset={editing.startsWith('new:') ? inDocker(KINDS[Number(editing.slice(4))], !!server.docker) : undefined} existing={editing.startsWith('new:') ? undefined : cfg.profiles[editing]} onDone={done} />;
+  if (editing && (editing.startsWith('new:') || cfg.profiles[editing])) return <ProfileEditor key={editing} name={editing.startsWith('new:') ? null : editing} preset={editing.startsWith('new:') ? inDocker(KINDS[Number(editing.slice(4))], !!server.docker) : undefined} existing={editing.startsWith('new:') ? undefined : cfg.profiles[editing]} onDone={done} onAnother={() => setEditing(`new:${TIINY}`)} />;
   const fresh = !server.profiles.length;
   return (
     <div>
@@ -249,12 +249,14 @@ function Connections({ tiiny }: { tiiny?: boolean }) {
           <div className="grid grid-cols-2 gap-2.5">
             {KINDS.map((k, i) => {
               const detected = found?.some((f) => f.type === k.type && (k.local ? f.url.includes('127.0.0.1') : k.type === 'tiiny'));
+              // a Tiiny you added keeps its address and key: open it, not an empty form
+              const have = k.type === 'tiiny' ? server.profiles.find((p) => p.type === 'tiiny') : undefined;
               return (
-                <button key={i} onClick={() => setEditing(`new:${i}`)} className={clsx('flex items-start gap-3 rounded-xl border p-3.5 text-left hover:bg-hover', detected ? 'border-ok/60' : 'border-line')}>
+                <button key={i} onClick={() => setEditing(have ? have.name : `new:${i}`)} className={clsx('flex items-start gap-3 rounded-xl border p-3.5 text-left hover:bg-hover', detected ? 'border-ok/60' : 'border-line')}>
                   <k.icon size={18} className="mt-0.5 shrink-0 text-accent" />
                   <span>
                     <span className="flex items-center gap-2 text-[13.5px] font-medium">
-                      {k.title} {detected && <span className="rounded-full bg-ok/20 px-1.5 text-[10.5px] text-ok">found</span>}
+                      {k.title} {have ? <span className="rounded-full bg-ok/20 px-1.5 text-[10.5px] text-ok">saved</span> : detected && <span className="rounded-full bg-ok/20 px-1.5 text-[10.5px] text-ok">found</span>}
                     </span>
                     <span className="block text-[12px] text-muted">{k.desc}</span>
                   </span>
@@ -277,18 +279,41 @@ function Connections({ tiiny }: { tiiny?: boolean }) {
   );
 }
 
-function ProfileEditor({ name, existing, preset, onDone }: { name: string | null; existing?: Profile; preset?: (typeof KINDS)[number]; onDone: () => void }) {
+function ProfileEditor({ name: opened, existing, preset, onDone, onAnother }: { name: string | null; existing?: Profile; preset?: (typeof KINDS)[number]; onDone: () => void; onAnother?: () => void }) {
   const server = useStore((s) => s.server)!;
+  const [name, setName] = useState(opened); // set once Connect has saved a new one
   const [p, setP] = useState<Profile>(existing ?? { type: preset!.type, url: preset!.url, thinking: 'default', toolCallMode: 'auto' });
   const [label, setLabel] = useState(existing?.label ?? name ?? preset?.name ?? '');
   const [models, setModels] = useState<ModelInfo[] | null>(name ? (server.conn[name]?.models ?? null) : null);
+  const [kept, setKept] = useState(false);
   const [status, setStatus] = useState<{ busy: boolean; error: string; baseUrl?: string }>({ busy: false, error: '' });
   const [q, setQ] = useState('');
   const [adv, setAdv] = useState(false);
   const set = (k: keyof Profile, v: any) => setP((x) => ({ ...x, [k]: v }));
 
-  const connect = async () => {
+  /** The name a new connection is saved under. */
+  const newName = () => {
+    const key = (label.trim() || p.type).replace(/[^\w .-]/g, '').trim() || p.type;
+    let k = key;
+    for (let i = 2; server.profiles.some((x) => x.name === k); i++) k = `${key} ${i}`;
+    return k;
+  };
+  /** The address and key are kept as soon as they work, so nobody types them twice. A Tiiny's are kept even when it
+      doesn't answer yet; details that already work are never replaced by ones that don't. */
+  const keep = async (ok: boolean) => {
+    if (!ok && (name || p.type !== 'tiiny' || !p.apiKey)) return false;
+    const key = name ?? newName();
+    const details = { type: p.type, url: p.url, ...(p.apiKey !== undefined ? { apiKey: p.apiKey } : {}) };
+    const body: any = { profiles: { [key]: name ? details : { ...p, model: p.model ?? (p.type === 'tiiny' ? 'auto' : undefined), label: label.trim() || key } } };
+    if (!name && ok && p.type === 'tiiny') body.activeProfile = key;
+    await api('/api/config', body);
+    setName(key);
+    return true;
+  };
+
+  const connect = async (byHand = true) => {
     setStatus({ busy: true, error: '' });
+    setKept(false);
     const r = await api('/api/connect', { type: p.type, url: p.url, apiKey: p.apiKey, name }).catch((e) => ({ ok: false, error: e.message }) as any);
     if (r.ok) {
       setModels(r.models);
@@ -301,18 +326,17 @@ function ProfileEditor({ name, existing, preset, onDone }: { name: string | null
       setModels(null);
       setStatus({ busy: false, error: r.error, baseUrl: r.baseUrl });
     }
+    if (byHand) setKept(await keep(!!r.ok).catch(() => false));
   };
   useEffect(() => {
-    if (!name || preset?.local || preset?.type === 'tiiny') void connect();
+    if (!name || preset?.local || preset?.type === 'tiiny') void connect(false);
   }, []);
 
   const save = async () => {
-    const key = name ?? ((label.trim() || p.type).replace(/[^\w .-]/g, '').trim() || p.type);
-    let finalKey = key;
-    if (!name) for (let i = 2; server.profiles.some((x) => x.name === finalKey); i++) finalKey = `${key} ${i}`;
+    const finalKey = name ?? newName();
     const sel = models?.find((m) => m.id === p.model);
     const body: any = { profiles: { [finalKey]: { ...p, label: label.trim() || finalKey, vision: p.vision ?? sel?.vision } } };
-    if (!name) body.activeProfile = finalKey;
+    if (!opened) body.activeProfile = finalKey;
     try {
       await api('/api/config', body);
     } catch (e: any) {
@@ -335,7 +359,7 @@ function ProfileEditor({ name, existing, preset, onDone }: { name: string | null
       <button onClick={onDone} className="mb-3 flex items-center gap-1 text-[12.5px] text-muted hover:text-fg">
         <ChevronLeft size={14} /> Connections
       </button>
-      <h2 className="text-[17px] font-semibold">{name ? `Edit ${label}` : preset?.title}</h2>
+      <h2 className="text-[17px] font-semibold">{opened ? `Edit ${label}` : preset?.title}</h2>
       <div className="mt-4 grid grid-cols-2 gap-3">
         <Field label="Name">
           <input className={inputCls} value={label} onChange={(e) => setLabel(e.target.value)} />
@@ -358,7 +382,7 @@ function ProfileEditor({ name, existing, preset, onDone }: { name: string | null
                   : 'The base URL, usually ending in /v1 (LM Studio: http://127.0.0.1:1234/v1).'
             }
           >
-            <input className={inputCls + ' font-mono'} value={p.url} onChange={(e) => set('url', e.target.value)} onKeyDown={(e) => e.key === 'Enter' && connect()} />
+            <input className={inputCls + ' font-mono'} value={p.url} onChange={(e) => set('url', e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void connect()} />
           </Field>
         </div>
         {needsKey && (
@@ -371,7 +395,7 @@ function ProfileEditor({ name, existing, preset, onDone }: { name: string | null
       </div>
       {p.type === 'tiiny' && <TiinyConnect p={p} name={name} />}
       <div className="mt-4 flex items-center gap-3">
-        <Button variant={models ? 'outline' : 'primary'} onClick={connect} disabled={status.busy || !p.url}>
+        <Button variant={models ? 'outline' : 'primary'} onClick={() => void connect()} disabled={status.busy || !p.url}>
           {status.busy ? <Loader2 size={14} className="spin" /> : <Plug size={14} />} {models ? 'Reconnect' : 'Connect'}
         </Button>
         {models && !status.error && (
@@ -381,6 +405,16 @@ function ProfileEditor({ name, existing, preset, onDone }: { name: string | null
         )}
         {status.error && <span className="text-[13px] text-err">{status.error}</span>}
       </div>
+      {kept && (
+        <p role="status" className="mt-2 text-[12.5px] text-fg-2">
+          Address and key saved. {models ? 'You won’t need to enter them again unless they change.' : 'CruzCode tries this Tiiny every time it opens.'}
+        </p>
+      )}
+      {opened && p.type === 'tiiny' && onAnother && (
+        <button onClick={onAnother} className="mt-2 text-[12.5px] text-muted hover:text-fg hover:underline">
+          Add a different Tiiny
+        </button>
+      )}
 
       {models && (
         <div className="mt-5">
@@ -458,10 +492,10 @@ function ProfileEditor({ name, existing, preset, onDone }: { name: string | null
         )}
         <div className="flex-1" />
         <Button variant="ghost" onClick={onDone}>
-          Cancel
+          {name && !opened ? 'Close' : 'Cancel'}
         </Button>
         <Button variant="primary" onClick={save} disabled={!p.url || (!models && !name)}>
-          {name ? 'Save' : 'Save and use'}
+          {opened ? 'Save' : 'Save and use'}
         </Button>
       </div>
     </div>
