@@ -146,9 +146,12 @@ export function Menu({ trigger, items, align = 'left', up = false, className, wi
                 className={clsx('flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] hover:bg-hover disabled:opacity-40', it.danger ? 'text-err' : 'text-fg')}
               >
                 {it.icon && <span className="flex w-4 shrink-0 justify-center text-fg-2">{it.icon}</span>}
-                <span className="min-w-0 flex-1 truncate">{it.label}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate">{it.label}</span>
+                  {it.hint && it.hint.length > 12 && <span className="block text-[11px] leading-snug text-muted">{it.hint}</span>}
+                </span>
                 {it.checked && <span className="text-accent">✓</span>}
-                {it.hint && <span className="text-[11px] text-muted">{it.hint}</span>}
+                {it.hint && it.hint.length <= 12 && <span className="text-[11px] text-muted">{it.hint}</span>}
               </button>
             ),
           )}

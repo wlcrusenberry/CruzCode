@@ -140,7 +140,7 @@ test('checks: software is offered before a check would be left out', () => {
   const root = tmp('cruz-sw-go-');
   fs.writeFileSync(path.join(root, 'go.mod'), 'module x\n');
   const PATH = process.env.PATH;
-  process.env.PATH = win ? PATH : '/bin';
+  process.env.PATH = win ? PATH : root; // no programs there
   try {
     assert.deepEqual(missingForChecks(root, []).map((s) => s.id), win && S.hasProgram('go') ? [] : ['go']);
     if (!win) assert.deepEqual(detectChecks(root, []), []);

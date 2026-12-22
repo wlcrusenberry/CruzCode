@@ -13,11 +13,9 @@ const read = (f: string): string | null => {
     throw e;
   }
 };
-const has = (...p: string[]) => fs.existsSync(path.join(...p));
-const looksLikeGit = (d: string) => has(d, 'HEAD') && (has(d, 'commondir') || (has(d, 'objects') && has(d, 'refs')));
 
 // sections whose settings don't matter to commands that read, and the ones where only some settings are harmless
-const HARMLESS = new Set(['branch', 'user', 'author', 'committer', 'pull', 'push', 'fetch', 'merge', 'rebase', 'init', 'color', 'advice', 'gc', 'lfs', 'http', 'commit', 'tag', 'gitflow', 'submodule']);
+const HARMLESS = new Set(['branch', 'user', 'author', 'committer', 'pull', 'push', 'fetch', 'merge', 'rebase', 'init', 'color', 'advice', 'gc', 'lfs', 'http', 'commit', 'tag', 'gitflow', 'submodule', 'credential']);
 const KEYS: Record<string, RegExp> = {
   core: /^(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks|autocrlf|eol|safecrlf|quotepath|abbrev|longpaths|untrackedcache|hookspath)$/,
   remote: /^(url|fetch|pushurl|tagopt|prune|gh-resolved)$/,
@@ -48,28 +46,20 @@ function plainConfig(text: string): string | null {
 }
 
 /** Could reading git commands run a program this repository names (or can't that be ruled out)? They then ask first. */
-export function gitRunsPrograms(root: string): boolean {
+export function gitRunsPrograms(cwd: string): boolean {
+  // git says which folders it would use: its rules for finding them are its own
+  const ask = (...a: string[]) => spawnSync('git', ['-c', 'core.fsmonitor=false', ...a], { cwd, encoding: 'utf8', timeout: 5000, maxBuffer: 200_000_000 });
   try {
-    for (let d = fs.realpathSync(root); ; ) {
-      const g = path.join(d, '.git');
-      if (looksLikeGit(d)) return true; // the folder itself is laid out as a repository
-      if (fs.existsSync(g)) {
-        let dir = g;
-        let common = g;
-        if (!fs.statSync(g).isDirectory()) {
-          // a worktree or a submodule: its settings are in the main repository
-          const m = /^gitdir: (.+?)\s*$/.exec(read(g) ?? '');
-          if (!m) return true;
-          dir = path.resolve(d, m[1]);
-          common = path.resolve(dir, (read(path.join(dir, 'commondir')) ?? '.').trim());
-        } else if (has(g, 'commondir')) return true;
-        if (looksLikeGit(dir)) return !quiet(d, dir, common);
-        if (dir !== g) return true;
-      }
-      const up = path.dirname(d);
-      if (up === d) return false;
-      d = up;
-    }
+    const r = ask('rev-parse', '--absolute-git-dir', '--git-common-dir', '--is-inside-work-tree', '--show-cdup');
+    if ((r.error as any)?.code === 'ENOENT' && fs.existsSync(cwd)) return false; // no git here
+    if (r.error || r.status === null) return true;
+    if (r.status !== 0) return !!r.stdout; // not a repository: nothing to run
+    const [dir, common, inside, up, ...more] = r.stdout.split('\n');
+    if (more.length !== 1 || more[0] || inside !== 'true') return true;
+    if (!quiet(path.resolve(cwd, up || '.'), dir, path.resolve(cwd, common))) return true;
+    // a repository inside this one is looked into too, with settings of its own
+    const files = ask('ls-files', '-s', ':/');
+    return files.status !== 0 || /^160000 /m.test(files.stdout);
   } catch {
     return true;
   }
@@ -83,14 +73,12 @@ function quiet(work: string, dir: string, common: string): boolean {
     if (hooks) hookDirs.push(path.resolve(work, hooks));
   }
   // the one hook that reading commands run (git status may tidy its index)
-  if (hookDirs.some((h) => ['', '.exe'].some((x) => has(h, `post-index-change${x}`)))) return false;
-  // a repository inside this one is looked into too, with settings of its own
-  if (has(common, 'modules') && fs.readdirSync(path.join(common, 'modules')).length) return false;
-  const link = Buffer.from([0, 0, 0xe0, 0]); // how the index marks one
-  return !fs.readdirSync(dir).some((n) => /^(index|sharedindex\..*)$/.test(n) && fs.readFileSync(path.join(dir, n)).includes(link));
+  if (hookDirs.some((h) => ['', '.exe'].some((x) => fs.existsSync(path.join(h, `post-index-change${x}`))))) return false;
+  const modules = path.join(common, 'modules');
+  return !fs.existsSync(modules) || !fs.readdirSync(modules).length;
 }
 
-const READS = new Set(['status', 'diff', 'show', 'log', 'rev-parse', 'ls-files', 'branch', 'remote', 'config']);
+const READS = new Set(['status', 'diff', 'show', 'log', 'rev-parse', 'ls-files', 'branch', 'remote', 'config', 'for-each-ref', 'rev-list', 'cat-file', 'merge-base', 'symbolic-ref']);
 /** For CruzCode's own look at a repository (the Git panel, the model's first message): the arguments and environment
  *  that keep the repository's own programs out of it. Other git commands are returned as they were. */
 export function readingGit(cwd: string, args: string[]): { args: string[]; env: Record<string, string> } {
@@ -104,7 +92,7 @@ export function readingGit(cwd: string, args: string[]): { args: string[]; env: 
       for (const k of (r.stdout ?? '').split('\0')) if (/\.(clean|smudge|process|required)$/i.test(k)) off.push([k, /required$/i.test(k) ? 'false' : '']);
     }
   }
-  const env: Record<string, string> = { GIT_NO_LAZY_FETCH: '1', GIT_OPTIONAL_LOCKS: '0', GIT_CONFIG_COUNT: String(off.length) };
+  const env: Record<string, string> = { GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '', GIT_OPTIONAL_LOCKS: '0', GIT_CONFIG_COUNT: String(off.length) };
   off.forEach(([k, v], i) => ((env[`GIT_CONFIG_KEY_${i}`] = k), (env[`GIT_CONFIG_VALUE_${i}`] = v)));
   const [sub, ...rest] = args;
   return { args: [sub, ...(/^(diff|show|log)$/.test(sub) ? ['--no-ext-diff', '--no-textconv'] : []), ...(looks && !rest.includes('--no-index') ? ['--ignore-submodules=dirty'] : []), ...rest], env };

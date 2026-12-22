@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
-import { templatesDir, writeAtomic } from './paths.ts';
+import { dataDir, templatesDir, writeAtomic } from './paths.ts';
 import { IS_WIN, killTree } from './platform.ts';
 import { ensureTool, npmCli, offerNodeOnPath, runTool, toolEnv } from './toolchain.ts';
 import { tail } from './validate.ts';
@@ -164,34 +164,43 @@ function plainNpmrc(root: string): boolean {
   return mine.split(/\r?\n/).every((l) => /^\s*([#;].*)?$|^\s*(fund|audit|loglevel|legacy-peer-deps|save-exact|engine-strict|progress|update-notifier)\s*=\s*\w+\s*$|^\s*ignore-scripts\s*=\s*true\s*$/.test(l));
 }
 
-/** A lock file that names another source, or another package under a name you know, is dropped (npm writes a new one). */
+const lockPrint = (f: string): string => {
+  try {
+    return crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
+  } catch {
+    return '';
+  }
+};
+/** Lock files npm wrote here for CruzCode, by app folder. Kept in CruzCode's data folder, where the project can't write. */
+const locksFile = () => path.join(dataDir(), 'locks.json');
+const myLocks = (root: string): string[] => {
+  const l = readJson(locksFile());
+  return l && Object.hasOwn(l, root) && Array.isArray(l[root]) ? l[root] : [];
+};
+export function keepLock(root: string) {
+  const print = lockPrint(path.join(root, 'package-lock.json'));
+  const mine = myLocks(root);
+  if (!print || mine.at(-1) === print) return;
+  fs.mkdirSync(dataDir(), { recursive: true });
+  // a few, as going back to a checkpoint brings an older one back
+  writeAtomic(locksFile(), JSON.stringify({ ...readJson(locksFile()), [root]: [...mine.filter((p) => p !== print), print].slice(-50) }), 0o600);
+}
+/** A lock file decides what is really installed, whatever package.json says. One that isn't the starter's or npm's own
+ *  work here is dropped, and npm writes a new one. */
 export function lockFromNpm(root: string) {
   const f = path.join(root, 'package-lock.json');
-  const from = [`${(process.env.npm_config_registry || 'https://registry.npmjs.org').replace(/\/+$/, '')}/`, 'https://registry.npmjs.org/'];
-  const json = (p: string) => JSON.parse(fs.readFileSync(p, 'utf8'));
-  try {
-    const packages: Record<string, any> = json(f).packages;
-    const nameOf = (at: string) => at.slice(at.lastIndexOf('node_modules/') + 13);
-    // names that must be what they say: the starter's and the ones the app asks for itself
-    const known = new Set<string>(Object.keys({ ...packages['']?.dependencies, ...packages['']?.devDependencies }));
-    for (const kind of ['web', 'mobile']) for (const [at, p] of Object.entries(json(path.join(templatesDir(), kind, 'package-lock.json')).packages as Record<string, any>)) if (!p.name) known.add(nameOf(at));
-    const odd = Object.entries(packages).some(([at, p]) => {
-      if (!at) return false;
-      const name = nameOf(at);
-      if (!at.includes('node_modules/') || p?.link || (p?.name && p.name !== name && known.has(name))) return true;
-      return p?.resolved !== undefined && !from.some((u) => String(p.resolved).startsWith(`${u}${p.name ?? name}/-/`));
-    });
-    if (odd) fs.rmSync(f, { force: true });
-  } catch (e: any) {
-    if (e?.code !== 'ENOENT') fs.rmSync(f, { force: true });
-  }
+  const print = lockPrint(f);
+  if (!print || !['web', 'mobile'].some((k) => lockPrint(path.join(templatesDir(), k, 'package-lock.json')) === print) && !myLocks(root).includes(print)) fs.rmSync(f, { force: true });
 }
 /** Ways to bring in packages that nobody would be asked about. */
 export function hiddenPackages(root: string): string {
-  if (fs.existsSync(path.join(root, 'npm-shrinkwrap.json'))) return 'Delete the npm-shrinkwrap.json file: this app’s packages are listed in package.json only.';
+  for (const n of ['npm-shrinkwrap.json', 'yarn.lock']) if (fs.existsSync(path.join(root, n))) return `Delete the ${n} file: this app’s packages are listed in package.json only.`;
   try {
-    if (JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).workspaces !== undefined) return 'Take “workspaces” out of package.json: this is one app, with its packages listed in package.json only.';
-  } catch {}
+    const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+    if (pkg?.workspaces !== undefined) return 'Take “workspaces” out of package.json: this is one app, with its packages listed in package.json only.';
+  } catch (e: any) {
+    if (e?.code !== 'ENOENT') return `package.json isn’t valid JSON (${e.message}). Write it again as plain JSON.`; // npm forgives some things that would hide packages from us
+  }
   return '';
 }
 
@@ -201,13 +210,15 @@ export function installApp(root: string, log: (t: string) => void = () => {}, si
   const busy = installing.get(root);
   if (busy) return orStop(busy, signal);
   const p = (async (): Promise<InstallResult> => {
+    const hidden = hiddenPackages(root);
+    if (hidden) return { label: 'packages', ok: false, output: hidden, ms: 0 };
     if (packageGate) log('Waiting for your answer…');
     const answer = await packageGate?.(root);
     if (answer) return { label: 'packages', ok: false, output: answer.forModel, ms: 0, answer };
     // packages come from npm only: not from an address the project's own files name
     if (!plainNpmrc(root)) return { label: 'packages', ok: false, output: 'Delete the .npmrc file: CruzCode gets packages from npmjs.com and needs no settings for it.', ms: 0 };
-    const hidden = hiddenPackages(root);
-    if (hidden) return { label: 'packages', ok: false, output: hidden, ms: 0 };
+    const hiddenNow = hiddenPackages(root);
+    if (hiddenNow) return { label: 'packages', ok: false, output: hiddenNow, ms: 0 };
     lockFromNpm(root);
     const t0 = Date.now();
     const node = await ensureTool('node', log);
@@ -224,6 +235,7 @@ export function installApp(root: string, log: (t: string) => void = () => {}, si
       const fix = await runTool(node, [expo, 'install', '--fix'], { cwd: root, signal, timeoutMs: 4 * 60_000, env: toolEnv({ CI: '1', npm_config_ignore_scripts: 'true' }) });
       if (!fix.ok) log('Some packages may not match this Expo version.');
     }
+    if (r.ok) keepLock(root);
     // npm can say all is well with a package left out: look for each one
     const gone = r.ok ? absent(root) : [];
     if (gone.length) return { label: 'packages', ok: false, output: `npm finished, but these packages are not in node_modules: ${gone.join(', ')}`, ms: Date.now() - t0 };

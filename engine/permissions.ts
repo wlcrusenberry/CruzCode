@@ -21,7 +21,7 @@ const ANY = /^/;
 const SAFE: Record<string, RegExp> = {
   ls: ANY, pwd: ANY, cat: ANY, head: ANY, tail: ANY, wc: ANY, echo: ANY, which: ANY, whoami: ANY, uname: ANY, stat: ANY, du: ANY, df: ANY, printf: /^[^-]/,
   grep: ANY, egrep: ANY, fgrep: ANY, basename: ANY, dirname: ANY, realpath: ANY, readlink: ANY, cut: ANY, tr: ANY, cmp: ANY,
-  printenv: ANY, true: ANY, false: ANY, test: ANY, type: ANY, jq: ANY, nl: ANY, column: ANY, md5: ANY, md5sum: ANY, shasum: ANY, sha256sum: ANY, id: ANY, uptime: ANY, ps: ANY, lsof: /^-[^D]*$/,
+  printenv: ANY, true: ANY, false: ANY, test: /^-([a-uw-zA-QS-Z]|eq|ne|lt|le|gt|ge|nt|ot|ef)$/, type: ANY, jq: ANY, nl: ANY, column: ANY, md5: ANY, md5sum: ANY, shasum: ANY, sha256sum: ANY, id: ANY, uptime: ANY, ps: ANY, lsof: /^-[^D]*$/,
   diff: ANY,
   file: /^(-[bhiIkLnNprsv]+|--brief|--mime(-type|-encoding)?)$/,
   tree: /^(-[adfghilpqrstuvACDFNS]+|-[LIP])$/,
@@ -47,6 +47,7 @@ function gitSafe(a: string[]): boolean {
 
 /** The line without its harmless redirects: joining stderr to stdout, or throwing output away. Only ones that stand
  *  outside quotes, on the same line as their command, and end there: ">&2.txt" is a file. */
+const REDIRECT = /[ \t]+(?:\d?>&\d|(?:\d|&)?>>?[ \t]*\/dev\/null)(?=[ \t;|&]|$)/y;
 function harmless(s: string): string {
   if (s.includes('\\')) return s;
   let out = '';
@@ -56,7 +57,8 @@ function harmless(s: string): string {
     if (q) q = c === q ? '' : q;
     else if (c === "'" || c === '"') q = c;
     else if (c === ' ' || c === '\t') {
-      const m = /^[ \t]+(?:\d?>&\d|(?:\d|&)?>>?[ \t]*\/dev\/null)(?=[ \t;|&]|$)/.exec(s.slice(i, i + 80));
+      REDIRECT.lastIndex = i;
+      const m = REDIRECT.exec(s);
       if (m) {
         out += ' ';
         i += m[0].length;
@@ -212,8 +214,10 @@ export class Permissions {
       if (deny) return denyParts(cmd).some((p) => bashMatches(r.spec, p));
       // allow: every piece has to be covered, so "npm test && rm -rf ~" or "npm test | sh" doesn't ride on "npm test:*";
       // and a rule never covers command substitution, backgrounding, redirects to files or several lines
+      // it was given for this project: not for a command that first goes elsewhere, or a shell that already has
       const parts = splitCommand(cmd);
-      return !!parts && parts.length > 0 && parts.every((p) => bashMatches(r.spec, p) || (!/^cd\b/.test(p) && this.onlyReads(p)));
+      if (!parts?.length || !this.insideProject('.') || (parts.length > 1 && /(^|[\s;|&])(cd|chdir|pushd|popd)(\s|$)/.test(cmd.replace(/['"\\]/g, '')))) return false;
+      return parts.every((p) => bashMatches(r.spec, p) || this.onlyReads(p));
     }
     if (r.tool === 'Edit' && EDIT_TOOLS.has(name)) {
       if (!r.spec) return true;
@@ -239,6 +243,9 @@ export class Permissions {
 
   /** A command that only reads, here in this project. */
   onlyReads(cmd: string): boolean {
+    // "cd src && git status": the repository is the one there
+    const m = /^cd ([\w./-]+) && ([^]*)$/.exec(cmd.trim());
+    if (m && !m[1].startsWith('-') && /\bgit\b/.test(m[2])) return isSafeBash(m[2]) && !/\bcd\b/.test(m[2]) && !gitRunsPrograms(path.resolve(this.cwd(), m[1]));
     return isSafeBash(cmd) && !(/\bgit\b/.test(cmd) && gitRunsPrograms(this.cwd()));
   }
 

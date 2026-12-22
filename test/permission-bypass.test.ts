@@ -23,7 +23,7 @@ test('commands that only look like they read are asked about', () => {
     './ls', '/tmp/x/ls', 'find a.txt "-exec" touch X {} +', 'find a.txt -ex\\ec touch X {} +', "find . '-delete'", 'find . -{exec,x} touch', 'git grep "-Otouch X #" pat', "git grep --open-files='touch X #' pat", 'git grep -nOtouch pat',
     'git diff --out\\put=X HEAD', 'git diff --outp=X HEAD', 'git diff "--output=X"', 'git -c core.pager=x log', 'git log --ext-diff', 'sort "-o" X a.txt', 'sort --outp X a', 'npm view x --registry=http://evil/', 'npm outdated', 'go list -toolexec=./x', 'go env -w A=b', 'cargo metadata',
     'rg --pre=./x a', "rg '--pre' ./x a", 'rg --hostname-bin=./x a', 'rg foo *', 'cat a > b', 'cat a\nrm b', 'echo $(rm b)', 'echo "$(rm b)"', 'echo "`rm b`"', 'ls & rm b', 'cat a | sh', 'FOO=1 ls', 'tree -o x', 'uniq a b', 'date -s 1', 'python -c 1', 'node -e 1', 'ls "', 'ls ;; rm', 'file -C -m x',
-    'ls\n>/dev/null touch X', 'ls\n2>&1 touch X', 'echo hi >&2.txt', 'echo hi >&2/../X', 'echo hi >/dev/null/../X', 'echo "a" >&2"x"', 'echo x | uniq - X', 'cat a | uniq - b', 'uniq *', 'uniq -c a b', 'cargo --version', 'cd evil && git status', 'cd -', 'sed -n 1w a', "sed -n '1p;w X' a", 'sed -i 1p a', 'sed -n 1p -i a', 'echo "$x"', '! rm x', 'git remote get-url --all',
+    'ls\n>/dev/null touch X', 'ls\n2>&1 touch X', 'echo hi >&2.txt', `echo hi${' '.repeat(77)}>&2.txt`, "test -v 'x[$(touch X)]'", 'echo hi >&2/../X', 'echo hi >/dev/null/../X', 'echo "a" >&2"x"', 'echo x | uniq - X', 'cat a | uniq - b', 'uniq *', 'uniq -c a b', 'cargo --version', 'cd evil && git status', 'cd -', 'sed -n 1w a', "sed -n '1p;w X' a", 'sed -i 1p a', 'sed -n 1p -i a', 'echo "$x"', '! rm x', 'git remote get-url --all',
   ])
     assert.equal(isSafeBash(c), false, c);
 });
@@ -39,7 +39,7 @@ test('ordinary reading still needs no question', () => {
 const sh = (cwd: string, ...a: string[]) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd, encoding: 'utf8' });
 const repo = () => {
   const d = tmp('cruz-pb-git-');
-  sh(d, 'init', '-q');
+  sh(d, 'init', '-q', '-b', 'main');
   write(path.join(d, 'a.txt'), 'one\n');
   write(path.join(d, 'src', 'b.txt'), 'b\n');
   sh(d, 'add', '.');
@@ -65,8 +65,10 @@ test('git asks first when the repository could run programs of its own', () => {
     ['a hook', (d) => write(path.join(d, '.git', 'hooks', 'post-index-change'), '#!/bin/sh\n')],
     ['a hook elsewhere', (d) => (cfg(d, '\n[core]\n\thooksPath = hk\n'), write(path.join(d, 'hk', 'post-index-change'), ''))],
     ['a submodule', (d) => write(path.join(d, '.git', 'modules', 'sub', 'config'), '')],
-    ['settings elsewhere', (d) => write(path.join(d, '.git', 'commondir'), '../other')],
-    ['a folder laid out as a repository', (d) => fs.cpSync(path.join(d, '.git'), d, { recursive: true })],
+    ['settings elsewhere', (d) => (fs.cpSync(path.join(d, '.git'), path.join(d, 'other'), { recursive: true }), fs.appendFileSync(path.join(d, 'other', 'config'), '\n[core]\n\tfsmonitor = ./x\n'), write(path.join(d, '.git', 'commondir'), '../other'))],
+    ['a linked HEAD', (d) => (sh(d, 'pack-refs', '--all'), fs.rmSync(path.join(d, '.git', 'HEAD')), fs.symlinkSync('refs/heads/main', path.join(d, '.git', 'HEAD')), cfg(d, '\n[core]\n\tfsmonitor = ./x\n'))],
+    ['a name with a space at the end', (d) => (fs.cpSync(path.join(d, '.git'), path.join(d, '.g '), { recursive: true }), fs.renameSync(path.join(d, '.git'), path.join(d, '.g')), fs.appendFileSync(path.join(d, '.g ', 'config'), '\n[core]\n\tfsmonitor = ./x\n'), write(path.join(d, '.git'), 'gitdir: .g \n'))],
+    ['a folder laid out as a repository', (d) => (cfg(d, '\n[core]\n\tbare = false\n\tworktree = .\n\tfsmonitor = ./x\n'), fs.cpSync(path.join(d, '.git'), d, { recursive: true }), fs.rmSync(path.join(d, '.git'), { recursive: true }))],
     ['a repository inside', (d) => (fs.mkdirSync(path.join(d, 'in')), sh(path.join(d, 'in'), 'init', '-q'), sh(path.join(d, 'in'), 'commit', '--allow-empty', '-qm', 'y'), sh(d, 'add', 'in'))],
   ];
   for (const [what, f] of make) {
@@ -74,6 +76,22 @@ test('git asks first when the repository could run programs of its own', () => {
     f(d);
     assert.equal(gitRunsPrograms(d), true, what);
   }
+});
+test('a rule for this project doesn’t follow a command that goes elsewhere', async () => {
+  const d = repo();
+  let at = d;
+  const p = new Permissions({ profiles: {}, activeProfile: '', permissions: { allow: ['Bash(npm test:*)'] } } as any, d, () => at);
+  const ok = async (command: string) => (await p.check({ name: 'Bash', readOnly: false } as any, { command }, 'default', () => {})).allow;
+  for (const c of ['npm test', 'npm test 2>&1 | tail -5', 'cd src && ls', 'cd src && git status', 'git status']) assert.equal(await ok(c), true, c);
+  for (const c of ['cd evil && npm test', '"cd" evil && npm test', "'cd' evil && git status && npm test", 'c""d evil && npm test', 'npm test\n>/dev/null touch X', 'cd src && cd .. && git status', 'cd src; git status']) assert.equal(await ok(c), false, c);
+  // git judges the folder it would really use: a broken .git in a subfolder sends it on to the one above
+  fs.appendFileSync(path.join(d, '.git', 'config'), '\n[core]\n\tfsmonitor = ./x\n');
+  for (const n of ['objects', 'refs']) fs.mkdirSync(path.join(d, 'src', '.git', n), { recursive: true });
+  write(path.join(d, 'src', '.git', 'HEAD'), 'junk');
+  assert.equal(await ok('cd src && git status'), false);
+  at = tmp('cruz-pb-away-');
+  assert.equal(await ok('npm test'), false, 'the shell has left the project');
+  assert.equal(await ok('ls'), true);
 });
 test('CruzCode’s own look at a repository runs none of its programs', { skip: process.platform === 'win32' }, () => {
   const d = repo();
@@ -135,28 +153,25 @@ test('every project setting that would count is asked about, and odd ones do no 
   assert.equal(c.showThinking, true);
 });
 test('a lock file or a second list can’t bring in packages nobody was asked about', async () => {
-  const { lockFromNpm, hiddenPackages } = await import('../engine/appbuild.ts');
+  const { lockFromNpm, keepLock, hiddenPackages } = await import('../engine/appbuild.ts');
   const d = tmp('cruz-pb-lock-');
   const f = path.join(d, 'package-lock.json');
-  const kept = (at: string, p: any) => (fs.writeFileSync(f, JSON.stringify({ packages: { '': { dependencies: { mine: '1' } }, [at]: p } })), lockFromNpm(d), fs.existsSync(f));
-  const npm = 'https://registry.npmjs.org/';
-  assert.ok(kept('node_modules/react', { resolved: `${npm}react/-/react-19.0.0.tgz` }));
-  assert.ok(kept('node_modules/a/node_modules/@b/c', { resolved: `${npm}@b/c/-/c-1.0.0.tgz` }));
-  assert.ok(kept('node_modules/string-width-cjs', { name: 'string-width', resolved: `${npm}string-width/-/string-width-4.0.0.tgz` }), 'an ordinary alias');
-  assert.ok(!kept('node_modules/react', { resolved: `${npm}evil/-/evil-1.0.0.tgz` }));
-  assert.ok(!kept('node_modules/react', { name: 'evil', resolved: `${npm}evil/-/evil-1.0.0.tgz` }));
-  assert.ok(!kept('node_modules/mine', { name: 'evil', resolved: `${npm}evil/-/evil-1.0.0.tgz` }));
-  assert.ok(!kept('node_modules/react', { resolved: 'https://evil.example/react/-/react-1.tgz' }));
-  assert.ok(!kept('lib', { name: 'x' }));
-  for (const k of ['web', 'mobile']) {
-    fs.copyFileSync(`engine/templates/${k}/package-lock.json`, f);
-    lockFromNpm(d);
-    assert.ok(fs.existsSync(f), `the ${k} starter's own`);
-  }
+  const kept = (text: string) => (fs.writeFileSync(f, text), lockFromNpm(d), fs.existsSync(f));
+  assert.ok(!kept('{"packages":{}}'), 'not one npm wrote for CruzCode');
+  fs.writeFileSync(f, '{"packages":{"a":1}}');
+  keepLock(d);
+  assert.ok(kept('{"packages":{"a":1}}'));
+  assert.ok(!kept('{"packages":{"a":2}}'));
+  assert.ok(kept('{"packages":{"a":1}}'), 'back again with a checkpoint');
+  for (const k of ['web', 'mobile']) assert.ok(kept(fs.readFileSync(`engine/templates/${k}/package-lock.json`, 'utf8')), `the ${k} starter's own`);
   write(path.join(d, 'package.json'), '{}');
   assert.equal(hiddenPackages(d), '');
   write(path.join(d, 'package.json'), '{"workspaces":["x"]}');
   assert.match(hiddenPackages(d), /workspaces/);
+  write(path.join(d, 'package.json'), '\ufeff{"dependencies":{"evil":"1"}}');
+  assert.match(hiddenPackages(d), /valid JSON/);
+  write(path.join(d, 'yarn.lock'), '');
+  assert.match(hiddenPackages(d), /yarn/);
   write(path.join(d, 'npm-shrinkwrap.json'), '{}');
   assert.match(hiddenPackages(d), /shrinkwrap/);
 });

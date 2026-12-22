@@ -29,7 +29,7 @@ function group(list: ConversationMeta[]) {
 
 export function Sidebar() {
   const server = useStore((s) => s.server);
-  const convId = useStore((s) => s.convId);
+  const convId = useStore((s) => (s.view.kind === 'chat' ? s.convId : null)); // the one marked as open
   const view = useStore((s) => s.view);
   const lives = useStore((s) => s.lives);
   const st = useStore.getState();
