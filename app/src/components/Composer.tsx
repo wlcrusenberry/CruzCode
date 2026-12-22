@@ -1,9 +1,11 @@
 // The message box: grows with the text, takes files and images (button, drag and drop, paste), and holds the
 // model picker, Chat/Code switch, web search toggle, and send/stop.
+import { baseName } from '../lib/platform';
 import { pickFolder } from './FolderPicker';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { CheckBadge } from './ModelCheck';
 import clsx from 'clsx';
+import { create } from 'zustand';
 import { ArrowUp, Square, Paperclip, X, FileText, Globe, Code2, MessageSquare, Folder, ChevronDown, Check, Settings2, Eye, Wrench, Brain, Loader2, Sparkles, AlertTriangle } from 'lucide-react';
 import { api, fileToBase64, attachmentUrl } from '../api';
 import { isBuild } from '../lib/appstate';
@@ -18,26 +20,30 @@ import { TiinyHint } from './TiinyHint';
 
 export type Pending = { key: string; name: string; size: number; uploading: boolean; att?: Attachment; preview?: string; error?: string };
 
-// what you were writing in each chat ('new' for a chat not started yet), kept while you look at other chats
-const drafts = new Map<string, { text: string; files: Pending[] }>();
-export const clearDrafts = () => drafts.clear();
+// What you were writing, per chat ('new' for one not started yet). It lives outside the message box, so looking at
+// another chat, an upload that finishes meanwhile or a failed send never loses it. An edit has a draft of its own.
+type Draft = { text: string; files: Pending[] };
+const EMPTY: Draft = { text: '', files: [] };
+const useDrafts = create<{ d: Record<string, Draft> }>(() => ({ d: {} }));
+const change = (key: string, fn: (x: Draft) => Draft) =>
+  useDrafts.setState(({ d }) => {
+    const { [key]: was, ...rest } = d;
+    const next = fn(was ?? EMPTY);
+    return { d: next.text || next.files.length ? { ...rest, [key]: next } : rest };
+  });
 
 export function Composer({ conv, editing, onCancelEdit, onEditLast, autoFocus, placeholder }: { conv: Conversation | null; editing?: { id: string; text: string } | null; onCancelEdit?: () => void; onEditLast?: () => void; autoFocus?: boolean; placeholder?: string }) {
-  const draftKey = conv?.id ?? 'new';
-  const [text, setText] = useState(() => drafts.get(draftKey)?.text ?? '');
-  const [files, setFiles] = useState<Pending[]>(() => drafts.get(draftKey)?.files ?? []);
-  useEffect(() => {
-    // an edit in progress isn't a draft: it belongs to the message being edited
-    if (editing) return;
-    if (text || files.length) drafts.set(draftKey, { text, files });
-    else drafts.delete(draftKey);
-  }, [draftKey, text, files, editing]);
+  const draftKey = editing ? `edit:${editing.id}` : (conv?.id ?? 'new');
+  const { text, files } = useDrafts((s) => s.d[draftKey] ?? EMPTY);
+  const setText = (t: string) => change(draftKey, (x) => ({ ...x, text: t }));
+  const setFiles = (fn: (f: Pending[]) => Pending[]) => change(draftKey, (x) => ({ ...x, files: fn(x.files) }));
+  const [sending, setSending] = useState(false);
+  const cancelEdit = () => (change(draftKey, () => EMPTY), onCancelEdit?.());
   const [drag, setDrag] = useState(false);
   const ta = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const live = useStore((s) => s.live);
   const draft = useStore((s) => s.draft);
-  const server = useStore((s) => s.server);
   const busy = !!live;
   const mode = conv?.mode ?? draft.mode;
   const bot = useStore((s) => (mode === 'chat' ? s.server?.bots?.find((b) => b.id === (conv ? conv.botId : draft.botId)) : undefined));
@@ -45,7 +51,7 @@ export function Composer({ conv, editing, onCancelEdit, onEditLast, autoFocus, p
   const building = conv ? conv.build : draft.build;
   const webSearch = conv?.webSearch ?? draft.webSearch;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (editing) {
       setText(editing.text);
       setTimeout(() => {
@@ -83,7 +89,7 @@ export function Composer({ conv, editing, onCancelEdit, onEditLast, autoFocus, p
   const send = async () => {
     const t = text.trim();
     const atts = files.filter((f) => f.att).map((f) => f.att!.id);
-    if ((!t && !atts.length) || busy || files.some((f) => f.uploading)) return;
+    if ((!t && !atts.length) || busy || sending || files.some((f) => f.uploading)) return;
     const st = useStore.getState();
     // a new chat in a project gets the project's folder, made on first send if the project has none
     if (mode === 'project' && !folder && !building && !(!conv && draft.projectId)) {
@@ -94,15 +100,20 @@ export function Composer({ conv, editing, onCancelEdit, onEditLast, autoFocus, p
     if (conv) body.conv = conv.id;
     else Object.assign(body, { mode: draft.mode, build: draft.build, folder: draft.build ? undefined : draft.folder, projectId: draft.projectId, botId: draft.botId, webSearch: draft.webSearch, model: draft.model, profile: draft.profile, permissionMode: (draft as any).permissionMode });
     if (editing) body.editOf = editing.id;
-    setText('');
-    setFiles([]);
-    onCancelEdit?.();
+    const key = draftKey;
+    // an edit stays open until it's sent; anything else leaves the box at once
+    if (!editing) change(key, () => EMPTY);
+    setSending(true);
     try {
       const r = await api<{ conv: string }>('/api/send', body);
+      if (editing) cancelEdit();
       if (!conv) await st.openConversation(r.conv);
     } catch (e: any) {
-      setText(t);
+      // back where it was written, before anything typed since
+      if (!editing) change(key, (x) => ({ text: [text, x.text].filter(Boolean).join('\n\n'), files: [...files, ...x.files] }));
       st.toast(e.message, 'err');
+    } finally {
+      setSending(false);
     }
   };
 
@@ -118,7 +129,7 @@ export function Composer({ conv, editing, onCancelEdit, onEditLast, autoFocus, p
     if (r.path) await setOpt({ folder: r.path, mode: 'project' });
   };
 
-  const canSend = (text.trim() || files.some((f) => f.att)) && !files.some((f) => f.uploading);
+  const canSend = (text.trim() || files.some((f) => f.att)) && !sending && !files.some((f) => f.uploading);
 
   return (
     <div
@@ -139,7 +150,7 @@ export function Composer({ conv, editing, onCancelEdit, onEditLast, autoFocus, p
       {editing && (
         <div className="flex items-center justify-between border-b border-line px-4 py-1.5 text-[12px] text-muted">
           <span>Editing your message: sending creates a new version of the conversation from here.</span>
-          <button onClick={() => (setText(''), onCancelEdit?.())} className="hover:text-fg">
+          <button onClick={cancelEdit} className="hover:text-fg">
             Cancel
           </button>
         </div>
@@ -192,7 +203,7 @@ export function Composer({ conv, editing, onCancelEdit, onEditLast, autoFocus, p
           } else if (e.key === 'Escape') {
             e.preventDefault();
             if (busy) void stop();
-            else if (editing) (setText(''), onCancelEdit?.());
+            else if (editing) cancelEdit();
           }
         }}
         className="block max-h-[40vh] w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[15px] leading-relaxed outline-none placeholder:text-muted"
@@ -225,7 +236,7 @@ export function Composer({ conv, editing, onCancelEdit, onEditLast, autoFocus, p
         {building ? null : mode === 'project' ? (
           <button onClick={chooseFolder} className="flex min-w-0 items-center gap-1 rounded-lg px-2 py-1.5 text-[12.5px] text-fg-2 hover:bg-hover" title={folder ?? 'Choose a folder'}>
             <Folder size={14} className="shrink-0" />
-            <span className="max-w-[160px] truncate @max-[540px]:max-w-[70px]">{folder ? folder.split('/').pop() : !conv && draft.projectId ? 'New project folder' : 'Choose folder…'}</span>
+            <span className="max-w-[160px] truncate @max-[540px]:max-w-[70px]">{folder ? baseName(folder) : !conv && draft.projectId ? 'New project folder' : 'Choose folder…'}</span>
           </button>
         ) : (
           <IconBtn title={webSearch ? 'Web search is on' : 'Web search is off'} onClick={() => setOpt({ webSearch: !webSearch })} active={webSearch}>
@@ -334,7 +345,7 @@ export function ModelPicker({ conv, up = true }: { conv: Conversation | null; up
       <button data-tour="model" onClick={() => setOpen(!open)} className="flex max-w-[260px] min-w-0 items-center gap-1.5 rounded-lg px-2.5 @max-[540px]:max-w-[170px] py-1.5 text-[12.5px] text-fg-2 hover:bg-hover hover:text-fg" title={status?.error || `${ac?.profile?.label}: ${model}`}>
         {status?.checking ? <Loader2 size={12} className="spin" /> : <span className={clsx('h-1.5 w-1.5 shrink-0 rounded-full', status?.ok ? 'bg-ok' : status ? 'bg-err' : 'bg-muted')} />}
         {isAuto && <Sparkles size={12} className="shrink-0 text-accent" />}
-        <span className="truncate">{isAuto ? 'Auto' : model === 'auto' || !model ? 'Auto (loaded model)' : model.replace(/:latest$/, '')}</span>
+        <span className="truncate @max-[360px]:hidden">{isAuto ? 'Auto' : model === 'auto' || !model ? 'Auto (loaded model)' : model.replace(/:latest$/, '')}</span>
         <ChevronDown size={13} className="shrink-0" />
       </button>
       {open && (

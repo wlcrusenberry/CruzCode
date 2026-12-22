@@ -124,7 +124,8 @@ html.has-bg .bg-sidebar {
   animation: slide-in-left 0.18s ease-out;
 }
 /* controls that appear on hover elsewhere are always there on a touch screen */
-html.touch .group-hover\:opacity-100 {
+html.touch .group-hover\:opacity-100,
+html.touch [class*='group-hover/'][class*=':opacity-100'] {
   opacity: 1 !important;
 }
 html.touch .group-hover\:flex {

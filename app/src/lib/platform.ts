@@ -22,3 +22,6 @@ export const PACKAGE = IS_WIN
 /** "this Mac" / "this PC"; "Finder" / "Explorer". */
 export const THIS_COMPUTER = IS_MAC ? 'this Mac' : 'this PC';
 export const FILE_MANAGER = IS_MAC ? 'Finder' : IS_WIN ? 'Explorer' : 'Files';
+
+/** The last part of a folder or file path, on any system. */
+export const baseName = (p: string) => p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;

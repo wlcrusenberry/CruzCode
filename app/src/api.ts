@@ -72,10 +72,39 @@ export async function fileToBase64(f: Blob): Promise<string> {
 
 export const textToBase64 = (t: string) => fileToBase64(new Blob([t]));
 
+// a phone or tablet (or Docker's browser) opens links and keeps files itself: the computer's desktop isn't in front of it
+const here = () => typeof location !== 'undefined' && !['127.0.0.1', 'localhost', ''].includes(location.hostname);
 let linksHere = false;
 /** In Docker there's no desktop to open links on: the browser showing CruzCode opens them in a new tab. */
 export const openLinksInBrowser = (v: boolean) => void (linksHere = v);
-/** Open a web link in the default browser (the app window never navigates away). */
-export const openUrl = (url: string) => (linksHere ? Promise.resolve(void window.open(url, '_blank', 'noopener,noreferrer')) : api('/api/open', { kind: 'url', target: url }).catch(() => {}));
-export const reveal = (target: string) => api('/api/open', { kind: 'reveal', target }).catch(() => {});
-export const openPath = (target: string, kind: 'open' | 'terminal' | 'vscode' = 'open') => api('/api/open', { kind, target }).catch(() => {});
+let say = (_text: string, _kind: 'ok' | 'err') => {};
+/** Where the results of these are shown (the store's toasts). */
+export const onSay = (fn: typeof say) => void (say = fn);
+const open = (body: { kind: string; target: string }) =>
+  api('/api/open', body).then(
+    () => true,
+    (e) => (say(e.message, 'err'), false),
+  );
+/** Open a web link in the default browser (the app window never navigates away). False if that didn't work. */
+export async function openUrl(url: string): Promise<boolean> {
+  if (!linksHere && !here()) return open({ kind: 'url', target: url });
+  window.open(url, '_blank', 'noopener,noreferrer');
+  return true;
+}
+export const reveal = (target: string) => open({ kind: 'reveal', target });
+export const openPath = (target: string, kind: 'open' | 'terminal' | 'vscode' = 'open') => open({ kind, target });
+/** Save something made here as a file: a Save dialog on the computer, a download on a phone. */
+export async function saveFile(name: string, base64: string) {
+  if (here()) {
+    const url = URL.createObjectURL(await (await fetch(`data:application/octet-stream;base64,${base64}`)).blob());
+    Object.assign(document.createElement('a'), { href: url, download: name }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    return;
+  }
+  try {
+    const r = await api('/api/save-file', { name, base64 });
+    if (r.path) say(`Saved ${r.path}`, 'ok');
+  } catch (e: any) {
+    say(e.message, 'err');
+  }
+}

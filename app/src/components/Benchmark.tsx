@@ -8,7 +8,6 @@ import { Button, Field, inputCls, Spinner } from './ui';
 
 type Summary = { id: string; label: string; model: string; profile: string; startedAt: string; version: string; passed: number; total: number; passRate: number; seconds: number; toolErrors: number; repairs?: number };
 type Result = { task: string; ok: boolean; detail: string; seconds: number; steps: number; toolErrors: Record<string, number>; repairs?: Record<string, number>; error?: string };
-type Running = { profile: string; model: string; planner: string | null; index: number; of: number; task: string; results: Result[] };
 type Task = { id: string; title: string; skill: string };
 
 export function Benchmark() {

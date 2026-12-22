@@ -1,5 +1,6 @@
 // Cloud AI services (Claude, ChatGPT, Grok, Gemini…) with your own API key. Nothing is sent to a service until you
 // agree that its own rules apply: CruzCode's no-refusal promise covers only models you run yourself.
+import { sure } from './Ask';
 import { useEffect, useState } from 'react';
 import clsx from 'clsx';
 import { Check, ChevronLeft, Cloud, ExternalLink, Loader2, Plug, Search, ShieldAlert, Trash2 } from 'lucide-react';
@@ -85,7 +86,7 @@ export function CloudEditor({ name, existing, onDone }: { name: string | null; e
 
   const connect = async () => {
     setStatus({ busy: true, error: '' });
-    const r = await api('/api/connect', { cloud: svc.id, apiKey: key, agreed, name });
+    const r = await api('/api/connect', { cloud: svc.id, apiKey: key, agreed, name }).catch((e) => ({ ok: false, error: e.message }) as any);
     if (r.ok) {
       setModels(r.models);
       setStatus({ busy: false, error: '' });
@@ -111,7 +112,7 @@ export function CloudEditor({ name, existing, onDone }: { name: string | null; e
     }
   };
   const remove = async () => {
-    if (!name || !confirm(`Remove the connection “${label}”? ${HOLD_NOTE}`)) return;
+    if (!name || !(await sure(`Remove the connection “${label}”? ${HOLD_NOTE}`, 'Remove'))) return;
     const r = await api('/api/config', { profiles: { [name]: null } });
     onDone();
     deletedToast(`The connection “${label}”`, r.trashed?.[0]);

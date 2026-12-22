@@ -1,4 +1,5 @@
 // Recently Deleted: everything deleted in the last 7 days, with Restore and Delete now. The engine erases items after 7 days.
+import { sure } from './Ask';
 import { useEffect, useState } from 'react';
 import { MessageSquare, Code2, FolderKanban, FileText, Sparkles, Image, FileCode2, GitBranch, Plug, RotateCcw, Trash2, Bot } from 'lucide-react';
 import { useStore } from '../store';
@@ -60,7 +61,7 @@ export function TrashPage() {
     void load();
   };
   const erase = async (it: Item) => {
-    if (!confirm(`Delete “${it.label}” for good now? This can’t be undone.`)) return;
+    if (!(await sure(`Delete “${it.label}” for good now? This can’t be undone.`, 'Delete for good'))) return;
     setBusy(it.id);
     try {
       await api('/api/trash/purge', { id: it.id });
@@ -71,7 +72,7 @@ export function TrashPage() {
     void load();
   };
   const emptyAll = async () => {
-    if (!items?.length || !confirm(`Delete all ${items.length} item${items.length > 1 ? 's' : ''} in Recently Deleted for good? This can’t be undone.`)) return;
+    if (!items?.length || !(await sure(`Delete all ${items.length} item${items.length > 1 ? 's' : ''} in Recently Deleted for good? This can’t be undone.`, 'Delete for good'))) return;
     setBusy('all');
     try {
       const r = await api<{ erased: number }>('/api/trash/empty', {});

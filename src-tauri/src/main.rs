@@ -6,17 +6,22 @@
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
-use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 use tauri_plugin_updater::UpdaterExt;
 
 struct Engine {
     child: Mutex<Option<Child>>,
     stdin: Arc<Mutex<Option<ChildStdin>>>,
 }
+
+/// Set once the app is closing, so the engine ending then isn't reported as a failure.
+#[derive(Default)]
+struct Quitting(AtomicBool);
 
 /// A lock that survives a panic in another thread (the data is still usable; never take the app down over it).
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -44,18 +49,6 @@ fn quiet(c: &mut Command) -> &mut Command {
 
 fn home_dir() -> PathBuf {
     std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_default()
-}
-
-fn open_external(url: &str) {
-    #[cfg(target_os = "macos")]
-    let r = Command::new("/usr/bin/open").arg(url).spawn();
-    #[cfg(windows)]
-    let r = quiet(&mut Command::new("rundll32.exe")).args(["url.dll,FileProtocolHandler", url]).spawn();
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let r = Command::new("xdg-open").arg(url).spawn();
-    if let Err(e) = r {
-        eprintln!("[cruz] couldn't open {url}: {e}");
-    }
 }
 
 fn engine_command(app: &AppHandle) -> Result<Command, String> {
@@ -219,13 +212,22 @@ fn start_engine(app: &AppHandle) -> Result<(), String> {
         // The engine ended. If it never came up, say so; otherwise the app has nothing left to show.
         let app3 = app2.clone();
         let _ = app2.run_on_main_thread(move || {
+            if app3.state::<Quitting>().0.load(Ordering::SeqCst) {
+                return;
+            }
+            let app4 = app3.clone();
             if !opened {
                 app3.dialog()
                     .message("The CruzCode engine stopped before it started. Reinstall CruzCode, or run it from Terminal to see the error.")
                     .title("CruzCode couldn't start")
-                    .blocking_show();
+                    .show(move |_| app4.exit(1));
+                return;
             }
-            app3.exit(1);
+            app3.dialog()
+                .message("CruzCode's engine stopped unexpectedly. Your chats are saved. Restart to carry on; if it keeps happening, use Help → Report a Problem.")
+                .title("CruzCode stopped")
+                .buttons(MessageDialogButtons::OkCancelCustom("Restart".into(), "Quit".into()))
+                .show(move |yes| if yes { app4.restart() } else { app4.exit(1) });
         });
     });
     Ok(())
@@ -314,7 +316,7 @@ fn open_window(app: &AppHandle, url: &str) {
         .min_inner_size(760.0, 520.0)
         .disable_drag_drop_handler() // let the page take dropped files
         .on_navigation(move |u| {
-            // stay on the engine's page; anything else opens in the default browser
+            // stay on the engine's page
             // compared as parsed parts, so an address like http://127.0.0.1:47317@elsewhere/ can't pass for the engine's
             let s = u.as_str();
             if same_origin(u, &engine) || is_preview(u, &lock(&previews.0)) || s.starts_with("about:blank") || u.scheme() == "blob" {
@@ -325,9 +327,7 @@ fn open_window(app: &AppHandle, url: &str) {
             if s.starts_with("about:srcdoc") || (!lock(&previews.0).is_empty() && is_embed(u)) {
                 return true;
             }
-            if s.starts_with("http://") || s.starts_with("https://") || s.starts_with("mailto:") {
-                open_external(s);
-            }
+            // links open in the default browser through the engine, once the user clicks one: a page can't do it by itself
             false
         })
         .build();
@@ -454,6 +454,7 @@ fn main() {
             }
         }))
         .manage(Previews::default())
+        .manage(Quitting::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_window_state::Builder::default().build())
@@ -477,6 +478,7 @@ fn main() {
 
     app.run(|app, event| match event {
         RunEvent::Exit => {
+            app.state::<Quitting>().0.store(true, Ordering::SeqCst);
             if let Some(engine) = app.try_state::<Engine>() {
                 lock(&engine.stdin).take(); // closing stdin tells the engine to exit
                 if let Some(mut child) = lock(&engine.child).take() {

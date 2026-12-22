@@ -1,5 +1,6 @@
 // Bots: a gallery of saved assistants, ready-made ones to add, and each bot's own page: what it does, its files and
 // skills, a schedule, and Telegram.
+import { sure } from './Ask';
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import clsx from 'clsx';
@@ -7,7 +8,7 @@ import { Bot as BotGlyph, PenLine, Lightbulb, FileText, Mail, ClipboardList, Sea
 import { BOT_STARTERS, BOT_ICONS, BOT_COLORS } from '@engine/bot-starters.ts';
 import type { BotIcon, BotColor } from '@engine/bot-starters.ts';
 import { useStore } from '../store';
-import { api, fileToBase64 } from '../api';
+import { api, fileToBase64, openUrl } from '../api';
 import { deletedToast, HOLD_NOTE } from '../lib/trash';
 import { Button, Field, Menu, Modal, Spinner, Toggle, inputCls, fmtBytes } from './ui';
 import type { Bot, BotFields, BotSchedule } from '../types';
@@ -32,6 +33,14 @@ const open = (id: string, draft?: Draft) => useStore.getState().setView({ kind: 
 export const chatWithBot = (b: Pick<Bot, 'id' | 'webSearch' | 'profile' | 'model'>) => useStore.getState().newChat({ botId: b.id, webSearch: b.webSearch, model: b.model, profile: b.profile });
 const oops = (e: any) => useStore.getState().toast(e.message, 'err');
 
+/** Show a drafted bot, unless the user has gone elsewhere meanwhile: then say it's ready. */
+const showDraft = (d: Draft) => {
+  if (useStore.getState().view.kind === 'bots') open('new', d);
+  else useStore.getState().toast('Your new bot is ready to look over.', 'ok', { label: 'Open', run: () => open('new', d) });
+};
+// changes to a bot not saved yet, kept when the page is left some other way than its Back link
+const unsaved = new Map<string, BotFields>();
+
 export function BotsPage() {
   const server = useStore((s) => s.server);
   const remote = useStore((s) => s.remote);
@@ -44,7 +53,7 @@ export function BotsPage() {
     if (!text.trim() || busy) return;
     setBusy('draft');
     try {
-      open('new', (await api<{ draft: Draft }>('/api/bots/draft', { text })).draft);
+      showDraft((await api<{ draft: Draft }>('/api/bots/draft', { text })).draft);
     } catch (e: any) {
       oops(e);
     } finally {
@@ -55,7 +64,7 @@ export function BotsPage() {
     if (!f) return;
     setBusy('import');
     try {
-      open('new', (await api<{ draft: Draft }>('/api/bots/import', { name: f.name, data: await fileToBase64(f) })).draft);
+      showDraft((await api<{ draft: Draft }>('/api/bots/import', { name: f.name, data: await fileToBase64(f) })).draft);
     } catch (e: any) {
       oops(e);
     } finally {
@@ -168,13 +177,17 @@ export function BotPage({ id, draft }: { id: string; draft?: Draft }) {
   const server = useStore((s) => s.server);
   const saved = server?.bots?.find((b) => b.id === id);
   const isNew = id === 'new';
-  const [f, setF] = useState<BotFields>(() => pick(draft?.bot ?? saved ?? EMPTY));
+  const [f, setF] = useState<BotFields>(() => pick(draft?.bot ?? unsaved.get(id) ?? saved ?? EMPTY));
   const [more, setMore] = useState(false);
   const [skills, setSkills] = useState<{ name: string; description: string }[]>([]);
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(0);
   const knowledge = useRef<HTMLInputElement>(null);
-  const loaded = useRef(!!saved || isNew);
+  const loaded = useRef(!!saved || isNew || unsaved.has(id));
+  useEffect(() => {
+    if (isNew ? f.name || f.instructions : saved && JSON.stringify(pick(saved)) !== JSON.stringify(f)) unsaved.set(id, f);
+    else if (saved || isNew) unsaved.delete(id);
+  }, [f, saved]);
   useEffect(() => {
     if (saved && !loaded.current) ((loaded.current = true), setF(pick(saved)));
   }, [saved]);
@@ -190,6 +203,7 @@ export function BotPage({ id, draft }: { id: string; draft?: Draft }) {
     try {
       const r = await api<{ bot: Bot }>(isNew ? '/api/bots' : `/api/bots/${id}/update`, { ...f, profile: f.profile ?? '', model: f.model ?? '' });
       setF(pick(r.bot));
+      unsaved.delete(id);
       if (isNew) open(r.bot.id);
       else useStore.getState().toast('Saved', 'ok');
       return r.bot;
@@ -216,8 +230,9 @@ export function BotPage({ id, draft }: { id: string; draft?: Draft }) {
       }
     }
   };
-  const back = () => {
-    if (dirty && (f.name || f.instructions) && !confirm(isNew ? 'Leave without saving this bot?' : 'Leave without saving your changes?')) return;
+  const back = async () => {
+    if (dirty && (f.name || f.instructions) && !(await sure(isNew ? 'Leave without saving this bot?' : 'Leave without saving your changes?', 'Leave'))) return;
+    unsaved.delete(id);
     useStore.getState().setView({ kind: 'bots' });
   };
   const models = Object.entries(server.conn).flatMap(([p, c]) => (c.ok ? c.models.filter((m) => m.chat !== false).map((m) => ({ key: `${p}\n${m.id}`, profile: p, id: m.id, label: server.profiles.find((x) => x.name === p)?.label ?? p, cloud: server.profiles.find((x) => x.name === p)?.cloud })) : []));
@@ -227,7 +242,7 @@ export function BotPage({ id, draft }: { id: string; draft?: Draft }) {
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto max-w-[760px] px-8 py-8 [html[data-device=phone]_&]:px-4">
-        <button onClick={back} className="flex items-center gap-1 text-[13px] text-muted hover:text-fg">
+        <button onClick={() => void back()} className="flex items-center gap-1 text-[13px] text-muted hover:text-fg">
           <ChevronLeft size={15} /> Bots
         </button>
         <div className="mt-3 flex items-center gap-3">
@@ -258,8 +273,9 @@ export function BotPage({ id, draft }: { id: string; draft?: Draft }) {
                   label: 'Delete bot',
                   icon: <Trash2 size={14} />,
                   danger: true,
-                  onClick: () => {
-                    if (!confirm(`Delete “${saved.name}”? Your chats with it stay. ${HOLD_NOTE}`)) return;
+                  onClick: async () => {
+                    if (!(await sure(`Delete “${saved.name}”? Your chats with it stay. ${HOLD_NOTE}`, 'Delete'))) return;
+                    unsaved.delete(id);
                     void api<{ trashed?: string }>(`/api/bots/${id}/delete`, {}).then((r) => (useStore.getState().setView({ kind: 'bots' }), deletedToast(`“${saved.name}”`, r.trashed))).catch(oops);
                   },
                 },
@@ -431,13 +447,14 @@ function Schedules({ bot, cloud }: { bot: Bot; cloud: boolean }) {
 }
 function ScheduleModal({ bot, s, cloud, onClose, call }: { bot: Bot; s: Partial<BotSchedule>; cloud: boolean; onClose: () => void; call: (a: string, b: any) => Promise<any> }) {
   const [v, setV] = useState({ prompt: s.prompt ?? '', every: s.when!.every, time: s.when!.time, day: s.when!.day ?? 1, telegram: !!s.telegram });
-  const save = () => void call('schedule', { id: s.id, prompt: v.prompt, when: { every: v.every, time: v.time, day: v.day }, telegram: v.telegram, on: s.id ? s.on : true }).then(onClose).catch(oops);
+  const [busy, setBusy] = useState(false);
+  const save = () => (setBusy(true), void call('schedule', { id: s.id, prompt: v.prompt, when: { every: v.every, time: v.time, day: v.day }, telegram: v.telegram, on: s.id ? s.on : true }).then(onClose).catch((e) => (setBusy(false), oops(e))));
   return (
     <Modal title={s.id ? 'Change schedule' : 'New schedule'} onClose={onClose} width={480} footer={
       <>
         {s.id && <Button variant="ghost" className="mr-auto" onClick={() => void call('schedule-remove', { id: s.id }).then(onClose).catch(oops)}><Trash2 size={14} /> Remove</Button>}
         <Button onClick={onClose}>Cancel</Button>
-        <Button variant="primary" onClick={save} disabled={!v.prompt.trim()}>Save</Button>
+        <Button variant="primary" onClick={save} disabled={busy || !v.prompt.trim()}>Save</Button>
       </>
     }>
       <div className="space-y-4 p-5">
@@ -469,7 +486,7 @@ function ScheduleModal({ bot, s, cloud, onClose, call }: { bot: Bot; s: Partial<
   );
 }
 
-const Out = ({ href, children }: { href: string; children: ReactNode }) => <a href={href} target="_blank" rel="noreferrer" className="text-accent underline underline-offset-2">{children}</a>;
+const Out = ({ href, children }: { href: string; children: ReactNode }) => <a href={href} onClick={(e) => (e.preventDefault(), void openUrl(href))} className="text-accent underline underline-offset-2">{children}</a>;
 
 function Telegram({ bot }: { bot: Bot }) {
   const t = bot.telegram;
@@ -486,7 +503,7 @@ function Telegram({ bot }: { bot: Bot }) {
               <div className="font-medium">@{t.username}</div>
               <div className="text-[12.5px] text-muted">{!t.on ? 'Off' : t.owner ? `Answers only ${t.owner.name}` : 'One step left: tell it who you are'}</div>
             </div>
-            <Button size="sm" variant="ghost" onClick={() => confirm(`Disconnect @${t.username}? CruzCode forgets its token. The bot stays in Telegram until you delete it there.`) && void call('telegram-disconnect').catch(oops)}>Disconnect</Button>
+            <Button size="sm" variant="ghost" onClick={async () => (await sure(`Disconnect @${t.username}? CruzCode forgets its token. The bot stays in Telegram until you delete it there.`, 'Disconnect')) && void call('telegram-disconnect').catch(oops)}>Disconnect</Button>
             <Toggle on={t.on} label="Answer on Telegram" onChange={(on) => void call('telegram-switch', { on }).catch(oops)} />
           </div>
           {t.on && st?.error && <div className="mt-2 text-err">{st.error}</div>}

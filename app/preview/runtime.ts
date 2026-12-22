@@ -11,6 +11,7 @@ import * as Recharts from 'recharts';
 import { transform } from 'sucrase';
 import '@tailwindcss/browser';
 import * as UI from './shadcn';
+import { LINKS } from '../src/lib/links';
 
 const MODULES: Record<string, any> = {
   react: React,
@@ -22,6 +23,7 @@ const MODULES: Record<string, any> = {
   recharts: Recharts,
 };
 
+new Function(LINKS)();
 const errBox = document.getElementById('cruz-error')!;
 let root: ReactDOMClient.Root | null = null;
 

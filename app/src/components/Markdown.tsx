@@ -1,6 +1,7 @@
 // Rich Markdown: GitHub tables and task lists, LaTeX (KaTeX), highlighted code blocks with copy/preview buttons.
-import { memo, useEffect, useState } from 'react';
+import { createContext, memo, useContext, useEffect, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
+import type { Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
@@ -8,7 +9,7 @@ import { Check, Copy, Play, WrapText, Download } from 'lucide-react';
 import clsx from 'clsx';
 import { highlight, escapeHtml, normLang } from '../lib/highlight';
 import { copyText } from './ui';
-import { openUrl, api, textToBase64 } from '../api';
+import { openUrl, saveFile, textToBase64 } from '../api';
 import { useStore } from '../store';
 import { EXT, slugify } from '../lib/artifacts';
 
@@ -18,44 +19,73 @@ const fixMath = (s: string) =>
     .replace(/\\\[([\s\S]+?)\\\]/g, (_, m) => `\n$$\n${m.trim()}\n$$\n`)
     .replace(/\\\((.+?)\\\)/g, (_, m) => `$${m}$`);
 
+const Streaming = createContext(false);
+// one object for good: a new one on every token would rebuild every code block each time
+const COMPONENTS: Components = {
+  a: ({ href, children }) => (
+    <a
+      href={href}
+      onClick={(e) => {
+        e.preventDefault();
+        if (href) void openUrl(href);
+      }}
+      title={href}
+    >
+      {children}
+    </a>
+  ),
+  pre: ({ children }) => <>{children}</>,
+  code: function Code({ className, children, node }) {
+    const streaming = useContext(Streaming);
+    const raw = String(children ?? '');
+    const lang = /language-([\w+#.-]+)/.exec(className ?? '')?.[1];
+    const block = !!lang || raw.includes('\n') || (node as any)?.position?.start?.line !== (node as any)?.position?.end?.line;
+    if (!block) return <code>{children}</code>;
+    return <CodeBlock code={raw.replace(/\n$/, '')} lang={lang} streaming={streaming} />;
+  },
+};
+const REMARK: any = [remarkGfm, [remarkMath, { singleDollarTextMath: true }]];
+const REHYPE: any = [[rehypeKatex, { throwOnError: false, strict: false }]];
+
+const Part = memo(function Part({ text }: { text: string }) {
+  return (
+    <ReactMarkdown remarkPlugins={REMARK} rehypePlugins={REHYPE} components={COMPONENTS}>
+      {fixMath(text)}
+    </ReactMarkdown>
+  );
+});
+
+/** A reply being written, cut where nothing can reach across (after a code block, before a heading), so the finished
+ *  parts aren't worked out again for every word. The finished reply is shown whole. */
+export function parts(text: string): string[] {
+  const out: string[] = [];
+  let cur: string[] = [];
+  let fence = '';
+  let math = false;
+  for (const line of text.split('\n')) {
+    const f = /^(`{3,}|~{3,})(.*)$/.exec(line);
+    if (!fence && !math && /^#{1,6} /.test(line) && cur.length) (out.push(cur.join('\n')), (cur = []));
+    cur.push(line);
+    if (fence) {
+      if (f && f[1][0] === fence[0] && f[1].length >= fence.length && !f[2].trim()) ((fence = ''), out.push(cur.join('\n')), (cur = []));
+    } else if (f) fence = f[1];
+    else if (/^\s*(\$\$|\\\[|\\\])\s*$/.test(line)) math = !math;
+  }
+  if (cur.length) out.push(cur.join('\n'));
+  return out;
+}
+
 export const Markdown = memo(function Markdown({ text, streaming }: { text: string; streaming?: boolean }) {
   return (
     <div className={clsx('md', streaming && 'streaming')}>
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm, [remarkMath, { singleDollarTextMath: true }]]}
-        rehypePlugins={[[rehypeKatex, { throwOnError: false, strict: false }]]}
-        components={{
-          a: ({ href, children }) => (
-            <a
-              href={href}
-              onClick={(e) => {
-                e.preventDefault();
-                if (href) void openUrl(href);
-              }}
-              title={href}
-            >
-              {children}
-            </a>
-          ),
-          pre: ({ children }) => <>{children}</>,
-          code: ({ className, children, node }) => {
-            const raw = String(children ?? '');
-            const lang = /language-([\w+#.-]+)/.exec(className ?? '')?.[1];
-            const block = !!lang || raw.includes('\n') || (node as any)?.position?.start?.line !== (node as any)?.position?.end?.line;
-            if (!block) return <code>{children}</code>;
-            return <CodeBlock code={raw.replace(/\n$/, '')} lang={lang} streaming={streaming} />;
-          },
-        }}
-      >
-        {fixMath(text)}
-      </ReactMarkdown>
+      <Streaming.Provider value={!!streaming}>{streaming ? parts(text).map((t, i) => <Part key={i} text={t} />) : <Part text={text} />}</Streaming.Provider>
     </div>
   );
 });
 
 const PREVIEWABLE = new Set(['html', 'svg', 'jsx', 'tsx', 'mermaid', 'xml']);
 
-export function CodeBlock({ code, lang, streaming, lines, maxHeight }: { code: string; lang?: string; streaming?: boolean; lines?: boolean; maxHeight?: number }) {
+export const CodeBlock = memo(function CodeBlock({ code, lang, streaming, lines, maxHeight }: { code: string; lang?: string; streaming?: boolean; lines?: boolean; maxHeight?: number }) {
   const [html, setHtml] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [wrap, setWrap] = useState(false);
@@ -83,8 +113,7 @@ export function CodeBlock({ code, lang, streaming, lines, maxHeight }: { code: s
   };
   const save = async () => {
     const name = `${slugify(code.split('\n')[0]).slice(0, 24) || 'snippet'}.${EXT[l] ?? (l || 'txt')}`;
-    const r = await api('/api/save-file', { name, base64: await textToBase64(code) });
-    if (r.path) useStore.getState().toast(`Saved ${r.path}`, 'ok');
+    await saveFile(name, await textToBase64(code));
   };
 
   return (
@@ -120,4 +149,4 @@ export function CodeBlock({ code, lang, streaming, lines, maxHeight }: { code: s
       </div>
     </div>
   );
-}
+});

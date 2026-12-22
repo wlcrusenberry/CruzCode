@@ -1,9 +1,10 @@
 // Bots: saved assistants, each with its own instructions, model, knowledge files and skills. A bot chats like any other
 // chat and has no commands or file access. It can also run on a schedule (botjobs.ts) and answer its owner on
 // Telegram (telegram.ts). Stored in <data>/bots.json; a Telegram token is kept with the other secrets, never here.
+import { writeAtomic } from './paths.ts';
 import fs from 'node:fs';
 import path from 'node:path';
-import { DATA_DIR, newId, writeAtomic, addKnowledgeOwner } from './store.ts';
+import { DATA_DIR, newId, addKnowledgeOwner } from './store.ts';
 import type { Knowledge } from './store.ts';
 import { putInTrash, onTrash } from './trash.ts';
 import type { TrashItem } from './trash.ts';

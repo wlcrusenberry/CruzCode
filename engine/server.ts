@@ -64,7 +64,7 @@ import type { TrashItem } from './trash.ts';
 import { beforeTurn, afterTurn, needsFirstCopy, sweepGuards } from './guard.ts';
 import { saveCheckpoint, listCheckpoints, planRestore, restoreCheckpoint, DEFAULT_KEEP_DAYS } from './checkpoints.ts';
 import { checkModel } from './modelcheck.ts';
-import { onApp, openApp, scaffoldApp, setAllowOrigin, stopAllApps, stopApp } from './appbuild.ts';
+import { onApp, openApp, scaffoldApp, setAllowOrigin, stopAllApps, stopApp, LINKS } from './appbuild.ts';
 import { closeAllData, closeData } from './backend.ts';
 import { appChecks } from './appchecks.ts';
 import { askBeforeInstalls, forgetStarter } from './consent.ts';
@@ -1551,14 +1551,15 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
   ].join('; ');
 
   /** Send a file; a read error ends the response instead of crashing the engine. */
-  const pipeFile = (file: string, res: http.ServerResponse) => {
+  const pipeFile = (file: string, res: http.ServerResponse, after = '') => {
     const st = fs.createReadStream(file);
     st.on('error', (e) => {
       console.error(`[cruz] read ${file}: ${e.message}`);
       res.destroy();
     });
     res.on('close', () => st.destroy());
-    st.pipe(res);
+    if (after) st.on('end', () => res.end(after));
+    st.pipe(res, { end: !after });
   };
   const decode = (s: string) => {
     try {
@@ -1688,7 +1689,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           'x-content-type-options': 'nosniff',
           'content-security-policy': 'sandbox allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-pointer-lock',
         });
-        return pipeFile(file, res);
+        return pipeFile(file, res, /^text\/html/.test(mimeOf(file)) ? `<script>${LINKS}</script>` : '');
       } catch (e: any) {
         return json(res, 404, { error: e.message });
       }

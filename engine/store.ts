@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import type { Msg, ContentPart } from './provider.ts';
-import { dataDir } from './paths.ts';
+import { dataDir, writeAtomic } from './paths.ts';
 import { putInTrash, onTrash } from './trash.ts';
 import type { TrashItem } from './trash.ts';
 import type { Block } from './blocks.ts';
@@ -19,12 +19,6 @@ const dir = (...p: string[]) => {
   return d;
 };
 export const newId = (prefix = '') => prefix + Date.now().toString(36) + crypto.randomBytes(4).toString('hex');
-
-export function writeAtomic(file: string, data: string) {
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, data);
-  fs.renameSync(tmp, file);
-}
 
 // ---------- conversations ----------
 

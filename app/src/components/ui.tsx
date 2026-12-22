@@ -1,5 +1,5 @@
 // Small building blocks: buttons, modal, menu, tooltip-ish titles, toggles.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode, ButtonHTMLAttributes } from 'react';
 import clsx from 'clsx';
 import { X } from 'lucide-react';
@@ -34,10 +34,23 @@ let openMenus = 0; // a menu open inside a dialog takes Escape first
 export function Modal({ title, onClose, children, width = 560, footer, bare }: { title?: ReactNode; onClose: () => void; children: ReactNode; width?: number; footer?: ReactNode; bare?: boolean }) {
   const close = useRef(onClose);
   close.current = onClose;
+  const box = useRef<HTMLDivElement>(null);
+  const before = useRef(document.activeElement as HTMLElement | null);
+  const label = useId();
+  const wrote = useRef(false);
   useEffect(() => {
     const id = Symbol('modal');
     modalStack.push(id);
+    if (!box.current?.contains(document.activeElement)) box.current?.focus();
     const k = (e: KeyboardEvent) => {
+      if (e.key === 'Tab' && !openMenus && modalStack[modalStack.length - 1] === id) {
+        // Tab stays inside the dialog
+        const all = [...(box.current?.querySelectorAll<HTMLElement>('a[href],button,input,textarea,select,summary,iframe,[tabindex="0"]') ?? [])].filter((x) => !(x as any).disabled && x.offsetParent !== null);
+        const at = document.activeElement as HTMLElement;
+        const edge = e.shiftKey ? all[0] : all.at(-1);
+        if (all.length && (at === edge || at === box.current || !box.current?.contains(at))) (e.preventDefault(), (e.shiftKey ? all.at(-1) : all[0])!.focus());
+        return;
+      }
       if (e.key !== 'Escape' || openMenus > 0 || modalStack[modalStack.length - 1] !== id) return;
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -47,20 +60,31 @@ export function Modal({ title, onClose, children, width = 560, footer, bare }: {
     return () => {
       window.removeEventListener('keydown', k, true);
       modalStack.splice(modalStack.indexOf(id), 1);
+      // back to where the user was, unless something else has taken over (not on touch: it would open the keyboard)
+      if (!document.documentElement.classList.contains('touch') && (document.activeElement === document.body || box.current?.contains(document.activeElement)) && before.current?.isConnected) before.current.focus();
     };
   }, []);
   return (
     <div
       className="fixed inset-0 z-50 flex items-start justify-center bg-black/45 px-4 pt-[8vh] backdrop-blur-[1px] [html[data-device=phone]_&]:p-0"
-      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+      onMouseDown={(e) => {
+        // a click beside the dialog closes it, but not with something written in it
+        if (e.target === e.currentTarget && !wrote.current) onClose();
+      }}
     >
       <div
-        className="fade-in flex max-h-[84vh] w-full flex-col overflow-hidden rounded-2xl border border-line bg-panel shadow-pop [html[data-device=phone]_&]:h-full [html[data-device=phone]_&]:max-h-none [html[data-device=phone]_&]:!max-w-none [html[data-device=phone]_&]:rounded-none [html[data-device=phone]_&]:border-0 [html[data-device=phone]_&]:pt-[env(safe-area-inset-top)] [html[data-device=phone]_&]:pb-[env(safe-area-inset-bottom)]"
+        ref={box}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={title ? label : undefined}
+        tabIndex={-1}
+        onInput={(e) => e.target instanceof HTMLTextAreaElement && (wrote.current = !!e.target.value.trim())}
+        className="fade-in flex max-h-[84vh] w-full outline-none flex-col overflow-hidden rounded-2xl border border-line bg-panel shadow-pop [html[data-device=phone]_&]:h-full [html[data-device=phone]_&]:max-h-none [html[data-device=phone]_&]:!max-w-none [html[data-device=phone]_&]:rounded-none [html[data-device=phone]_&]:border-0 [html[data-device=phone]_&]:pt-[env(safe-area-inset-top)] [html[data-device=phone]_&]:pb-[env(safe-area-inset-bottom)]"
         style={{ maxWidth: width }}
       >
         {!bare && (
           <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
-            <div className="text-[15px] font-semibold">{title}</div>
+            <div id={label} className="min-w-0 text-[15px] font-semibold break-words">{title}</div>
             <Button variant="ghost" size="iconSm" onClick={onClose} aria-label="Close">
               <X size={16} />
             </Button>

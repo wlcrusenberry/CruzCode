@@ -92,7 +92,7 @@ export function TiinyHost() {
           </>
         }
       >
-        <div role="dialog" aria-label={`Make room for ${a.name}`} className="space-y-2 p-5 text-[13.5px] text-fg-2">
+        <div className="space-y-2 p-5 text-[13.5px] text-fg-2">
           <p>
             To load <b className="font-medium text-fg">{a.name}</b>, the Tiiny {a.unloaded ? 'also ' : ''}has to unload <b className="font-medium text-fg">{names(a.unload)}</b>.
           </p>
@@ -132,7 +132,7 @@ export function TiinyHost() {
           </>
         }
       >
-        <div role="dialog" aria-label={`${kind === 'delete' ? 'Delete' : 'Update'} ${m.name}`} className="space-y-2 p-5 text-[13.5px] text-fg-2">
+        <div className="space-y-2 p-5 text-[13.5px] text-fg-2">
           {kind === 'delete' ? (
             <>
               <p>

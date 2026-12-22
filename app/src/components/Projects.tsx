@@ -1,5 +1,6 @@
 // Projects, like Claude's: a name, instructions, knowledge files, its conversations, and optionally a folder on
 // disk so chats in it can switch to Project (coding) mode.
+import { baseName } from '../lib/platform';
 import { pickFolder } from './FolderPicker';
 import { useEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
@@ -36,7 +37,7 @@ export function ProjectsList() {
               </div>
               <div className="mt-1.5 line-clamp-2 min-h-[2.6em] text-[13px] text-fg-2">{p.description || p.instructions || 'No description'}</div>
               <div className="mt-3 text-[12px] text-muted">
-                {counts.get(p.id) ?? 0} chats · {p.knowledge.length} files{p.folder ? ` · ${p.folder.split('/').pop()}/` : ''} · updated {new Date(p.updatedAt).toLocaleDateString()}
+                {counts.get(p.id) ?? 0} chats · {p.knowledge.length} files{p.folder ? ` · ${baseName(p.folder)}/` : ''} · updated {new Date(p.updatedAt).toLocaleDateString()}
               </div>
             </button>
           ))}
@@ -72,6 +73,16 @@ export function ProjectPage({ id }: { id: string }) {
   useEffect(() => {
     if (p) useStore.setState({ draft: { ...useStore.getState().draft, folder: p.folder ?? null } });
   }, [p?.folder]);
+  // instructions are saved when you leave the box, or the page
+  const typed = useRef<string | null>(null);
+  typed.current = instr !== null && p && instr !== p.instructions ? instr : null;
+  const saveInstr = () => {
+    const t = typed.current;
+    if (t === null) return;
+    typed.current = null;
+    void api(`/api/projects/${id}/update`, { instructions: t }).then(() => setInstr((x) => (x === t ? null : x))).catch((e) => useStore.getState().toast(`The instructions weren’t saved: ${e.message}`, 'err'));
+  };
+  useEffect(() => saveInstr, []);
   if (!server) return null;
   if (!p) return <div className="p-10 text-muted">This project no longer exists.</div>;
   const chats = server.conversations.filter((c) => c.projectId === p.id);
@@ -94,9 +105,9 @@ export function ProjectPage({ id }: { id: string }) {
   };
   const totalChars = p.knowledge.reduce((s, k) => s + k.chars, 0);
   return (
-    <div className="flex h-full overflow-hidden">
-      <div className="min-w-0 flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-[760px] px-8 py-8">
+    <div className="flex h-full overflow-hidden [html[data-device=phone]_&]:block [html[data-device=phone]_&]:overflow-y-auto">
+      <div className="min-w-0 flex-1 overflow-y-auto [html[data-device=phone]_&]:overflow-visible">
+        <div className="mx-auto max-w-[760px] px-8 py-8 [html[data-device=phone]_&]:px-4">
           <button onClick={() => useStore.getState().setView({ kind: 'projects' })} className="mb-4 flex items-center gap-1 text-[12.5px] text-muted hover:text-fg">
             <ChevronLeft size={14} /> All projects
           </button>
@@ -151,7 +162,7 @@ export function ProjectPage({ id }: { id: string }) {
           </div>
         </div>
       </div>
-      <div className="w-[330px] shrink-0 overflow-y-auto border-l border-line bg-panel p-5">
+      <div className="w-[330px] shrink-0 overflow-y-auto border-l border-line bg-panel p-5 [html[data-device=phone]_&]:w-full [html[data-device=phone]_&]:border-t [html[data-device=phone]_&]:border-l-0">
         <div className="mb-1 text-[13px] font-semibold">Instructions</div>
         <p className="mb-2 text-[12px] text-muted">Every chat in this project follows these.</p>
         <textarea
@@ -159,7 +170,7 @@ export function ProjectPage({ id }: { id: string }) {
           value={instr ?? p.instructions}
           placeholder="e.g. Use TypeScript and Tailwind. Explain changes briefly."
           onChange={(e) => setInstr(e.target.value)}
-          onBlur={() => instr !== null && instr !== p.instructions && update({ instructions: instr }).then(() => setInstr(null))}
+          onBlur={saveInstr}
         />
         <div className="mt-6 mb-1 flex items-center justify-between">
           <div className="text-[13px] font-semibold">Knowledge</div>
@@ -325,10 +336,18 @@ export function NewProjectModal() {
   const [desc, setDesc] = useState('');
   const [folder, setFolder] = useState<string | null>(null);
   const close = () => useStore.getState().setModal(null);
+  const [busy, setBusy] = useState(false);
   const create = async () => {
-    const r = await api('/api/projects', { name: name.trim(), description: desc.trim(), folder });
-    close();
-    useStore.getState().setView({ kind: 'project', id: r.project.id });
+    if (busy) return;
+    setBusy(true);
+    try {
+      const r = await api('/api/projects', { name: name.trim(), description: desc.trim(), folder });
+      close();
+      useStore.getState().setView({ kind: 'project', id: r.project.id });
+    } catch (e: any) {
+      setBusy(false);
+      useStore.getState().toast(e.message, 'err');
+    }
   };
   return (
     <Modal
@@ -340,7 +359,7 @@ export function NewProjectModal() {
           <Button variant="ghost" onClick={close}>
             Cancel
           </Button>
-          <Button variant="primary" disabled={!name.trim()} onClick={create}>
+          <Button variant="primary" disabled={busy || !name.trim()} onClick={create}>
             Create project
           </Button>
         </>

@@ -1,5 +1,6 @@
 // The sidebar: Projects and Chats sections, + adds a category, items go in by menu or by dragging, project chats
 // sit under their project, and a category's ⋯ can delete it (keeping what's inside).
+import { AskHost } from '../src/components/Ask';
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { Sidebar } from '../src/components/Sidebar';
@@ -75,17 +76,17 @@ describe('Sidebar categories', () => {
 
   it('a project menu files it; deleting a category asks and keeps its projects', async () => {
     setServer();
-    render(<Sidebar />);
+    render(<><Sidebar /><AskHost /></>);
     fireEvent.click(screen.getByLabelText('Garden options'));
     fireEvent.click(screen.getByText('In “Work”'));
     await tick();
     expect(calls.find((c) => c.path === '/api/projects/p2/update')?.body).toEqual({ categoryId: 'pc1' });
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
     fireEvent.click(screen.getByLabelText('Work options'));
     fireEvent.click(screen.getByText('Delete category'));
     await tick();
-    expect(confirm.mock.calls[0][0]).toMatch(/Its 1 project stays/);
+    expect(screen.getByRole('dialog').textContent).toMatch(/Its 1 project stays/);
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await tick();
     expect(calls.find((c) => c.path === '/api/categories')?.body).toEqual({ kind: 'projects', id: 'pc1', remove: true });
-    confirm.mockRestore();
   });
 });

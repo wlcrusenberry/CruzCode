@@ -109,7 +109,7 @@ function UserMessage({ node, conv, onEdit }: { node: Node; conv: Conversation; o
           )}
         </div>
       )}
-      <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover/msg:opacity-100">
+      <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover/msg:opacity-100 focus-within:opacity-100">
         <BranchNav conv={conv} node={node} />
         <CopyBtn text={node.content} />
         {onEdit && (
@@ -250,7 +250,7 @@ function AssistantMessage({ node, conv, live, isLast, versionOf }: { node: Node;
         {!streaming && isLast && conv.mode === 'chat' && conv.build !== 'idea' && !node.error && offersCode(conv.nodes[node.parent ?? '']?.content ?? '', text) && <DoInCode conv={conv} />}
       </div>
       {!streaming && (
-        <div className={clsx('mt-2 flex items-center gap-0.5 transition-opacity', isLast ? 'opacity-100' : 'opacity-0 group-hover/msg:opacity-100')}>
+        <div className={clsx('mt-2 flex items-center gap-0.5 transition-opacity', isLast ? 'opacity-100' : 'opacity-0 group-hover/msg:opacity-100 focus-within:opacity-100')}>
           <CopyBtn text={text} />
           <button title={`Regenerate (${kbd('⌘R')})`} onClick={regenerate} className="rounded-md p-1.5 text-muted hover:bg-hover hover:text-fg">
             <RefreshCw size={14} />

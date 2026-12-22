@@ -1,14 +1,15 @@
 // Left sidebar: new chat, search, then two sections: Projects (with their chats) and Chats (starred, your categories,
 // then recent by date). Both have categories of your own: + adds one; drag a project or chat onto one, or use its ⋯
 // menu. Deleting a category never deletes what's in it. Connection status at the bottom.
+import { sure } from './Ask';
 import { pickFolder } from './FolderPicker';
 import { useMemo, useState } from 'react';
 import clsx from 'clsx';
-import { Plus, Search, FolderKanban, Star, MoreHorizontal, Pencil, Trash2, PanelLeftClose, Settings, Code2, Globe, Smartphone, FolderInput, MessageSquare, ChevronRight, Folder, Tag, Bot, Cpu } from 'lucide-react';
+import { Plus, Search, FolderKanban, Star, MoreHorizontal, Pencil, Trash2, PanelLeftClose, Settings, Code2, Globe, Smartphone, FolderInput, ChevronRight, Folder, Tag, Bot, Cpu } from 'lucide-react';
 import { useStore, activeConn } from '../store';
 import { api } from '../api';
 import { deletedToast, HOLD_NOTE } from '../lib/trash';
-import { CruzMark, Menu, Dot, Kbd } from './ui';
+import { CruzMark, Menu, Dot } from './ui';
 import type { Category, ConversationMeta, Project } from '../types';
 import { kbd } from '../lib/platform';
 
@@ -243,7 +244,7 @@ function CategoryGroup({ kind, cat, count, open, onToggle, children }: { kind: K
                 danger: true,
                 onClick: async () => {
                   const what = kind === 'projects' ? (count === 1 ? 'project stays; it just won’t be' : 'projects stay; they just won’t be') : count === 1 ? 'chat stays; it just won’t be' : 'chats stay; they just won’t be';
-                  if (count && !confirm(`Delete the category “${cat.name}”? Its ${count} ${what} in a category.`)) return;
+                  if (count && !(await sure(`Delete the category “${cat.name}”? Its ${count} ${what} in a category.`, 'Delete'))) return;
                   await catApi({ kind, id: cat.id, remove: true });
                 },
               },
@@ -456,7 +457,7 @@ function ConvRow({ c, active, live }: { c: ConversationMeta; active: boolean; li
               icon: <Trash2 size={14} />,
               danger: true,
               onClick: async () => {
-                if (!confirm(`Delete “${c.title}”? ${HOLD_NOTE}`)) return;
+                if (!(await sure(`Delete “${c.title}”? ${HOLD_NOTE}`, 'Delete'))) return;
                 const open = useStore.getState().convId === c.id;
                 const r = await api(`/api/conversations/${c.id}/delete`, {});
                 if (open) st.newChat();
@@ -469,5 +470,3 @@ function ConvRow({ c, active, live }: { c: ConversationMeta; active: boolean; li
     </div>
   );
 }
-
-export { MessageSquare, Kbd };

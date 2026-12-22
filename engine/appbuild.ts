@@ -217,8 +217,10 @@ export function installApp(root: string, log: (t: string) => void = () => {}, si
 
 // ---------- the preview ----------
 
+/** A clicked link to another site goes to the CruzCode window, which asks before opening it (same as app/src/lib/links.ts). */
+export const LINKS = `addEventListener('click',function(e){var a=e.isTrusted&&!e.defaultPrevented&&parent!==window&&e.target.closest&&e.target.closest('a[href]');if(a&&/^(https?|mailto):/.test(a.href)&&a.protocol+a.host!==location.protocol+location.host){e.preventDefault();parent.postMessage({cruzOpen:a.href},'*')}});`;
 /** Runs in every previewed page before the app: tells the CruzCode window what loaded and what went wrong. */
-export const REPORTER = `(()=>{if(parent===window)return;const send=(kind,data)=>parent.postMessage({cruzPreview:true,kind,data:String(data).slice(0,4000)},'*');
+export const REPORTER = `${LINKS}(()=>{if(parent===window)return;const send=(kind,data)=>parent.postMessage({cruzPreview:true,kind,data:String(data).slice(0,4000)},'*');
 let n=0;const bad=(k,m)=>{if(m&&n++<20)send(k,m)};
 addEventListener('error',e=>{if(e.message&&!/ResizeObserver loop/.test(e.message))bad('runtime',e.message+(e.error&&e.error.stack?'\\n'+String(e.error.stack).split('\\n').slice(0,6).join('\\n'):''))});
 addEventListener('unhandledrejection',e=>bad('runtime',e.reason&&(e.reason.stack||e.reason.message)||e.reason));

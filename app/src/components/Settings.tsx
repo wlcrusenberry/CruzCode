@@ -1,5 +1,6 @@
 // Settings: Connections (Ollama, Tiiny, any OpenAI-compatible server: connect, see every model, pick one),
 // Instructions, Appearance, Coding, Data, Shortcuts, About.
+import { sure } from './Ask';
 import { exportDiagnostics } from '../lib/diagnostics';
 import { CheckLine } from './ModelCheck';
 import { SafetyCopies } from './Backups';
@@ -24,7 +25,7 @@ import type { ModelInfo, Profile, ProfileType } from '../types';
 import { confirmAutoApprove } from '../lib/autoapprove';
 import { AboutPage } from './About';
 import { CloudEditor } from './CloudConnect';
-import { kbd, THIS_COMPUTER, IS_MAC } from '../lib/platform';
+import { kbd, THIS_COMPUTER, IS_MAC, FILE_MANAGER, baseName } from '../lib/platform';
 
 const TABS = [
   { id: 'connections', label: 'Connections', icon: Plug },
@@ -288,7 +289,7 @@ function ProfileEditor({ name, existing, preset, onDone }: { name: string | null
 
   const connect = async () => {
     setStatus({ busy: true, error: '' });
-    const r = await api('/api/connect', { type: p.type, url: p.url, apiKey: p.apiKey, name });
+    const r = await api('/api/connect', { type: p.type, url: p.url, apiKey: p.apiKey, name }).catch((e) => ({ ok: false, error: e.message }) as any);
     if (r.ok) {
       setModels(r.models);
       setStatus({ busy: false, error: '', baseUrl: r.baseUrl });
@@ -311,13 +312,17 @@ function ProfileEditor({ name, existing, preset, onDone }: { name: string | null
     if (!name) for (let i = 2; server.profiles.some((x) => x.name === finalKey); i++) finalKey = `${key} ${i}`;
     const sel = models?.find((m) => m.id === p.model);
     const body: any = { profiles: { [finalKey]: { ...p, label: label.trim() || finalKey, vision: p.vision ?? sel?.vision } } };
-    if (!name && (!server.profiles.length || true)) body.activeProfile = finalKey;
-    await api('/api/config', body);
+    if (!name) body.activeProfile = finalKey;
+    try {
+      await api('/api/config', body);
+    } catch (e: any) {
+      return setStatus({ busy: false, error: e.message });
+    }
     useStore.getState().toast(`Connected to ${label || finalKey}${p.model ? ` · ${p.model}` : ''}`, 'ok');
     onDone();
   };
   const remove = async () => {
-    if (!name || !confirm(`Remove the connection “${label}”? ${HOLD_NOTE}`)) return;
+    if (!name || !(await sure(`Remove the connection “${label}”? ${HOLD_NOTE}`, 'Remove'))) return;
     const r = await api('/api/config', { profiles: { [name]: null } });
     onDone();
     deletedToast(`The connection “${label}”`, r.trashed?.[0]);
@@ -909,7 +914,7 @@ function DataTab() {
   return (
     <div className="space-y-5">
       <h2 className="text-[17px] font-semibold">Data</h2>
-      <p className="text-[13px] text-fg-2">Everything stays on this computer.{server.secretStore ? ` API keys and your GitHub token are kept in ${server.secretStore}.` : ''}</p>
+      <p className="text-[13px] text-fg-2">Your chats, projects and settings are kept on this computer.{server.secretStore ? ` API keys and your GitHub token are kept in ${server.secretStore}.` : ''}</p>
       <Row label="Conversations, projects, attachments" value={server.dataDir} onOpen={() => reveal(server.dataDir)} />
       <Row label="Generated projects" value={server.projectsDir} onOpen={() => reveal(server.projectsDir)} />
       <Row label="Settings and connections" value={server.configFile} onOpen={() => reveal(server.configFile)} />
@@ -939,7 +944,6 @@ function DataTab() {
 }
 
 function Row({ label, value, onOpen }: { label: string; value: string; onOpen: () => void }) {
-  const server = useStore((s) => s.server);
   return (
     <div className="flex items-center gap-3 rounded-xl border border-line p-3">
       <div className="min-w-0 flex-1">
@@ -947,7 +951,7 @@ function Row({ label, value, onOpen }: { label: string; value: string; onOpen: (
         <div className="truncate font-mono text-[12px] text-muted">{value}</div>
       </div>
       <Button size="sm" onClick={onOpen}>
-        {server?.platform === 'win32' ? 'Show in Explorer' : 'Show in Finder'}
+        Show in {FILE_MANAGER}
       </Button>
     </div>
   );
@@ -1084,7 +1088,7 @@ function GitHubTab() {
       toast(`Cloned into ${r.folder}`, 'ok');
       const st = useStore.getState();
       st.setModal(null);
-      const c = await api<{ conv: { id: string } }>('/api/conversations', { mode: 'project', folder: r.folder, title: r.folder.split('/').pop() });
+      const c = await api<{ conv: { id: string } }>('/api/conversations', { mode: 'project', folder: r.folder, title: baseName(r.folder) });
       await st.openConversation(c.conv.id);
       useStore.getState().setPanel({ open: true, tab: 'git' });
     } catch (e: any) {

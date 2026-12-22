@@ -1,5 +1,7 @@
 // Git for the project folder: changes and diffs, stage/unstage/discard, commit (with a suggested message),
 // branches (switch, create, merge, delete), push/pull/fetch, and GitHub (connect, publish, clone).
+import { baseName } from '../lib/platform';
+import { askText, sure } from './Ask';
 import { useCallback, useEffect, useState } from 'react';
 import clsx from 'clsx';
 import {
@@ -270,7 +272,7 @@ export function GitPanel() {
                 count={changes.length}
                 actions={
                   <>
-                    <IconBtn title="Discard all changes" onClick={async () => { if (!confirm(`Discard ALL uncommitted changes, including new files? ${HOLD_NOTE}`)) return; const r = await run('d', 'discard', { all: true }); deletedToast('The discarded changes', r?.trashed, { after: refresh }); }}><Undo2 size={13} /></IconBtn>
+                    <IconBtn title="Discard all changes" onClick={async () => { if (!(await sure(`Discard ALL uncommitted changes, including new files? ${HOLD_NOTE}`, 'Discard all'))) return; const r = await run('d', 'discard', { all: true }); deletedToast('The discarded changes', r?.trashed, { after: refresh }); }}><Undo2 size={13} /></IconBtn>
                     <IconBtn title="Stage all" onClick={() => run('s', 'stage', { all: true })}><Plus size={13} /></IconBtn>
                   </>
                 }
@@ -284,7 +286,7 @@ export function GitPanel() {
                     onSelect={setSel}
                     actions={
                       <>
-                        <IconBtn title="Discard changes" onClick={async () => { if (!confirm(`Discard changes to ${f.path}? ${HOLD_NOTE}`)) return; const r = await run('d', 'discard', { paths: [f.path] }); deletedToast(`Your changes to ${f.path}`, r?.trashed, { after: refresh }); }}><Undo2 size={13} /></IconBtn>
+                        <IconBtn title="Discard changes" onClick={async () => { if (!(await sure(`Discard changes to ${f.path}? ${HOLD_NOTE}`, 'Discard'))) return; const r = await run('d', 'discard', { paths: [f.path] }); deletedToast(`Your changes to ${f.path}`, r?.trashed, { after: refresh }); }}><Undo2 size={13} /></IconBtn>
                         <IconBtn title="Stage" onClick={() => run('s', 'stage', { paths: [f.path] })}><Plus size={13} /></IconBtn>
                       </>
                     }
@@ -319,9 +321,9 @@ function BranchMenu({ st, call, run }: { st: Status; call: (a: string, b?: any) 
     {
       label: 'New branch…',
       icon: <Plus size={14} />,
-      onClick: () => {
-        const n = prompt(`New branch from ${st.branch ?? 'HEAD'}:`);
-        if (n) void run('checkout', 'checkout', { branch: n.trim(), create: true }, `Switched to new branch ${n.trim()}`);
+      onClick: async () => {
+        const n = await askText(`New branch from ${st.branch ?? 'HEAD'}`, 'Create');
+        if (n) void run('checkout', 'checkout', { branch: n, create: true }, `Switched to new branch ${n}`);
       },
     },
     { divider: true, label: '' },
@@ -351,13 +353,13 @@ function BranchMenu({ st, call, run }: { st: Status; call: (a: string, b?: any) 
         icon: <Trash2 size={14} />,
         danger: true,
         onClick: async () => {
-          if (!confirm(`Delete branch ${b.name}? ${HOLD_NOTE}`)) return;
+          if (!(await sure(`Delete branch ${b.name}? ${HOLD_NOTE}`, 'Delete branch'))) return;
           let r = await run('del', 'delete-branch', { branch: b.name });
-          if (!r && confirm(`${b.name} has commits that aren't merged. Delete it anyway? ${HOLD_NOTE}`)) r = await run('del', 'delete-branch', { branch: b.name, force: true });
+          if (!r && (await sure(`Delete ${b.name} anyway? It has commits that aren’t merged. ${HOLD_NOTE}`, 'Delete anyway'))) r = await run('del', 'delete-branch', { branch: b.name, force: true });
           deletedToast(`The branch ${b.name}`, r?.trashed);
         },
       })),
-    ...(st.branch ? [{ label: `Rename ${st.branch}…`, onClick: () => { const n = prompt('New name:', st.branch); if (n && n !== st.branch) void run('rename', 'rename-branch', { from: st.branch, to: n.trim() }); } } as MenuItem] : []),
+    ...(st.branch ? [{ label: `Rename ${st.branch}…`, onClick: async () => { const n = await askText(`Rename ${st.branch}`, 'Rename', st.branch); if (n && n !== st.branch) void run('rename', 'rename-branch', { from: st.branch, to: n }); } } as MenuItem] : []),
   ];
   return (
     <Menu
@@ -377,7 +379,7 @@ function BranchMenu({ st, call, run }: { st: Status; call: (a: string, b?: any) 
 function PublishForm({ conv, gh, onDone }: { conv: string; gh: GH; onDone: () => void }) {
   const folder = useStore((s) => s.conv?.folder ?? '');
   const toast = useStore((s) => s.toast);
-  const [name, setName] = useState(folder.split('/').pop()?.replace(/\s+/g, '-') ?? '');
+  const [name, setName] = useState(baseName(folder).replace(/\s+/g, '-'));
   const [priv, setPriv] = useState(true);
   const [url, setUrl] = useState('');
   const [busy, setBusy] = useState(false);
@@ -432,7 +434,7 @@ function Section({ title, count, actions, children }: { title: string; count: nu
         <button onClick={() => setOpen(!open)} className="flex flex-1 items-center gap-1 text-left">
           {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />} {title} <span className="font-normal">{count}</span>
         </button>
-        <span className="flex opacity-0 group-hover/sec:opacity-100">{actions}</span>
+        <span className="flex opacity-0 group-hover/sec:opacity-100 focus-within:opacity-100">{actions}</span>
       </div>
       {open && children}
     </div>
@@ -450,7 +452,7 @@ function FileRow({ f, staged, sel, onSelect, actions }: { f: FileStatus; staged:
       <span className="min-w-0 flex-1 truncate">
         <span className={clsx(code === 'D' && 'line-through')}>{name}</span> {dir && <span className="text-[11.5px] text-muted">{dir}</span>}
       </span>
-      <span className="flex opacity-0 group-hover/row:opacity-100" onClick={(e) => e.stopPropagation()}>{actions}</span>
+      <span className="flex opacity-0 group-hover/row:opacity-100 focus-within:opacity-100" onClick={(e) => e.stopPropagation()}>{actions}</span>
       <span className={clsx('w-3 text-center font-mono text-[11.5px] font-semibold', l.c)} title={f.conflicted ? 'conflict' : undefined}>{l.t}</span>
     </div>
   );

@@ -9,7 +9,7 @@
     "noEmit": true,
     "skipLibCheck": true,
     "allowImportingTsExtensions": true,
-    "noUnusedLocals": false,
+    "noUnusedLocals": true,
     "baseUrl": ".",
     "paths": { "@engine/*": ["../engine/*"] }
   },

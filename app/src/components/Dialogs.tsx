@@ -1,7 +1,8 @@
 // Search (⌘K / Ctrl+K), keyboard shortcuts, Package as App (DMG on macOS, setup.exe on Windows), and toasts.
+import { baseName } from '../lib/platform';
 import { useEffect, useState } from 'react';
 import clsx from 'clsx';
-import { Search, Package, Check, AlertTriangle, X, Code2, MessageSquare, Github, Upload, Lock, ExternalLink } from 'lucide-react';
+import { Search, Package, Check, AlertTriangle, X, Code2, MessageSquare, Github, Upload } from 'lucide-react';
 import { useStore } from '../store';
 import { api } from '../api';
 import { Modal, Button, Field, inputCls, Spinner, Toggle } from './ui';
@@ -209,7 +210,7 @@ export function Toasts() {
   return (
     <div className="pointer-events-none fixed right-4 bottom-4 z-[60] flex max-w-sm flex-col gap-2">
       {toasts.map((t) => (
-        <div key={t.id} className={clsx('fade-in pointer-events-auto flex items-start gap-2.5 rounded-xl border bg-card px-4 py-3 text-[13px] shadow-pop', t.kind === 'err' ? 'border-err/50' : t.kind === 'ok' ? 'border-ok/40' : 'border-line')}>
+        <div key={t.id} role={t.kind === 'err' ? 'alert' : 'status'} className={clsx('fade-in pointer-events-auto flex items-start gap-2.5 rounded-xl border bg-card px-4 py-3 text-[13px] shadow-pop', t.kind === 'err' ? 'border-err/50' : t.kind === 'ok' ? 'border-ok/40' : 'border-line')}>
           {t.kind === 'err' ? <AlertTriangle size={15} className="mt-0.5 shrink-0 text-err" /> : t.kind === 'ok' ? <Check size={15} className="mt-0.5 shrink-0 text-ok" /> : null}
           <div className="min-w-0 flex-1 break-words">{t.text}</div>
           {t.action && (
@@ -251,7 +252,7 @@ export function PublishModal() {
       if (conv?.mode === 'project' && conv.folder) {
         const r = await api<{ status: GitStatus }>('/api/git/status', { conv: conv.id });
         setSt(r.status);
-        if (!name) setName((conv.folder.split('/').pop() ?? 'project').replace(/\s+/g, '-'));
+        if (!name) setName(baseName(conv.folder).replace(/\s+/g, '-'));
       }
     } catch (e: any) {
       toast(e.message, 'err');

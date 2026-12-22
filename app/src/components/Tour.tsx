@@ -1,5 +1,6 @@
 // The guided tour: a spotlight on each part of the app with a tooltip that explains it. It runs on first launch
 // and any time from Help (Settings → Help, or the Help menu). Esc or Skip ends it; ← → move between steps.
+import { kbd } from '../lib/platform';
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import { useStore } from '../store';
@@ -22,14 +23,14 @@ const visible = (e: Element | null) => {
 export const TOUR_STEPS: Step[] = [
   {
     title: 'Welcome to CruzCode',
-    body: 'CruzCode is an AI chat and coding app that runs on your own models: Ollama, a Tiiny Pocket or any compatible server. Nothing you type leaves your machines unless you choose to add a cloud AI service. This short tour shows you around; you can replay it any time from Help.',
+    body: 'CruzCode is an AI chat and coding app that runs on your own models: Ollama, a Tiiny Pocket or any compatible server. What you type goes to your own model, and nowhere else unless you turn on something that needs it: web search, a cloud AI service, GitHub, Telegram or publishing. This short tour shows you around; you can replay it any time from Help.',
   },
   {
     title: 'Connect your model',
     body: 'Your connection lives here. Click it to connect Ollama, a Tiiny or another server, and pick from the models it offers. The dot turns green when it’s connected.',
     target: () => document.querySelector('[data-tour="connection"]') ?? byText('button', /No model connected|Click to connect|models ·/)(),
   },
-  { title: 'Start a chat', body: 'A new conversation, any time (⌘N). Every chat is saved on this computer.', target: byText('button', /^New chat/) },
+  { title: 'Start a chat', body: `A new conversation, any time (${kbd('⌘N')}). Every chat is saved on this computer.`, target: byText('button', /^New chat/) },
   {
     title: 'Ask anything',
     body: 'Type here and press Enter. Attach files and images with the paperclip, by dragging them in or by pasting. Start a message with /skill-name to run one of your skills.',
@@ -57,7 +58,7 @@ export const TOUR_STEPS: Step[] = [
     body: 'Group chats with shared instructions and knowledge files, or start a coding project in a folder. The + adds a category, here and under Chats; drag projects and chats into them.',
     target: () => document.querySelector('[data-tour="projects"]') ?? byText('button', /^Projects/)(),
   },
-  { title: 'Find anything', body: 'Search every conversation (⌘K).', target: byText('button', /^Search/) },
+  { title: 'Find anything', body: `Search every conversation (${kbd('⌘K')}).`, target: byText('button', /^Search/) },
   {
     title: 'Bots',
     body: 'An assistant you set up once and use again: describe it in your own words, or start from a ready-made one. Give it files to answer from, have it work every morning on a schedule, or message it from your phone on Telegram.',
@@ -142,6 +143,7 @@ export function Tour() {
     if (!open) return;
     const k = (e: KeyboardEvent) => {
       if (e.key === 'Escape') (e.preventDefault(), e.stopPropagation(), close());
+      else if (e.key === 'Enter' && document.activeElement?.closest('[data-tourbox] button')) return; // that button's own
       else if (e.key === 'ArrowRight' || e.key === 'Enter') (e.preventDefault(), e.stopPropagation(), last ? close() : go(1));
       else if (e.key === 'ArrowLeft') (e.preventDefault(), e.stopPropagation(), go(-1));
     };
@@ -173,7 +175,7 @@ export function Tour() {
       )}
       {/* clicks outside the tooltip don't reach the app while the tour runs */}
       <div className="fixed inset-0" onClick={(e) => e.stopPropagation()} />
-      <div className="fixed rounded-xl border border-line-2 bg-card p-4 shadow-2xl" style={{ ...pos, width: W }}>
+      <div data-tourbox className="fixed rounded-xl border border-line-2 bg-card p-4 shadow-2xl" style={{ ...pos, width: W }}>
         <div className="flex items-start gap-2">
           <div className="flex-1 text-[14.5px] font-semibold">{step.title}</div>
           <button onClick={close} className="-mt-1 -mr-1 rounded p-1 text-muted hover:text-fg" aria-label="End the tour" title="End the tour">

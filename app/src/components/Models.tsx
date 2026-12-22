@@ -670,7 +670,7 @@ function Details({ m, tools, onClose }: { m: Row; tools: Tools; onClose: () => v
         </>
       }
     >
-      <div role="dialog" aria-label={m.name} className="p-5">
+      <div className="p-5">
         <div className="flex items-center gap-3">
           <ModelIcon m={m} profile={tools.profile} size={44} />
           <div className="min-w-0">

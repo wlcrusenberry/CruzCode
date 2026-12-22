@@ -60,7 +60,7 @@ describe('Models page', () => {
   it('deletes only after a confirmation that names the model and the space', async () => {
     await open(state([{ id: 'q/chat-30b', status: 'downloaded', size: 18 * GB }]));
     fireEvent.click(screen.getByRole('button', { name: 'Delete Chat 30B' }));
-    const box = screen.getByRole('dialog', { name: 'Delete Chat 30B' });
+    const box = screen.getByRole('dialog', { name: /^Delete Chat 30B/ });
     expect(box.textContent).toMatch(/Chat 30B from the Tiiny and frees 18\.0 GB/);
     expect(sent('delete')).toEqual([]);
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));

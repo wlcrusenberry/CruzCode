@@ -1,4 +1,5 @@
 // Recently Deleted page and the Undo toast after a delete.
+import { AskHost } from '../src/components/Ask';
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { TrashPage, erasedIn, ago } from '../src/components/Trash';
@@ -36,19 +37,23 @@ describe('Recently Deleted', () => {
   it('deletes one for good only after confirming, and can empty everything', async () => {
     replies['/api/trash'] = { holdDays: 7, items: [{ id: 'tabc1234', kind: 'skill', label: 'pdf-tools', deletedAt: now, purgeAt: now + 7 * DAY, size: 10, count: 1 }] };
     replies['/api/trash/empty'] = { ok: true, erased: 1 };
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true);
-    render(<TrashPage />);
+    render(<><TrashPage /><AskHost /></>);
+    const answer = async (name: string) => (fireEvent.click(screen.getByRole('dialog').querySelectorAll('button')[name === 'Cancel' ? 1 : 2]), await tick());
     await tick();
     fireEvent.click(screen.getByRole('button', { name: 'Delete pdf-tools for good' }));
     await tick();
+    expect(screen.getByRole('dialog').textContent).toMatch(/Delete “pdf-tools” for good now\?.*can’t be undone/);
+    expect(calls.some((c) => c.path === '/api/trash/purge')).toBe(false); // nothing before an answer
+    await answer('Cancel');
     expect(calls.some((c) => c.path === '/api/trash/purge')).toBe(false); // said no
     fireEvent.click(screen.getByRole('button', { name: 'Delete pdf-tools for good' }));
     await tick();
+    await answer('Delete for good');
     expect(calls.find((c) => c.path === '/api/trash/purge')?.body).toEqual({ id: 'tabc1234' });
     fireEvent.click(screen.getByRole('button', { name: /Empty now/ }));
     await tick();
+    await answer('Delete for good');
     expect(calls.some((c) => c.path === '/api/trash/empty')).toBe(true);
-    confirm.mockRestore();
   });
 
   it('shows an empty state', async () => {

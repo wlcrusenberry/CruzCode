@@ -1,6 +1,6 @@
 // App state: what the engine reports, the open conversation, the turn streaming in, and window layout.
 import { create } from 'zustand';
-import { api, connectEvents, openLinksInBrowser } from './api';
+import { api, connectEvents, openLinksInBrowser, onSay } from './api';
 import { applyEvent } from '@engine/blocks.ts';
 import type { Block, Conversation, ServerState, Node } from './types';
 import type { Artifact } from './lib/artifacts';
@@ -47,7 +47,7 @@ type S = {
   bench: any;
   // actions
   init(): void;
-  openConversation(id: string | null): Promise<void>;
+  openConversation(id: string | null, quiet?: boolean): Promise<void>;
   newChat(opts?: Partial<S['draft']>): void;
   refreshConv(): Promise<void>;
   setView(v: View): void;
@@ -90,10 +90,10 @@ export const useStore = create<S>((set, get) => ({
       (ok) => set({ connected: ok }),
     );
     const last = localStorage.getItem('cruz.lastConv');
-    if (last) void get().openConversation(last).catch(() => {});
+    if (last) void get().openConversation(last, true).catch(() => {});
   },
 
-  async openConversation(id) {
+  async openConversation(id, quiet) {
     if (!id) {
       set({ conv: null, convId: null, contextPct: 0, live: null });
       return;
@@ -107,9 +107,11 @@ export const useStore = create<S>((set, get) => ({
       if (late && r.conv.nodes[late.id]?.interrupted) r.conv.nodes[late.id] = late;
       const p = get().panel;
       set({ conv: r.conv, contextPct: r.contextPct, panel: { ...p, artifactKey: null, adhoc: null, file: null, open: isBuild(r.conv) ? get().device !== 'phone' : r.conv.mode === 'project' ? p.open : false, tab: isBuild(r.conv) ? 'app' : r.conv.mode === 'project' ? 'files' : 'artifact' } });
-    } catch {
+    } catch (e: any) {
+      if (get().convId !== id) return; // another chat was opened meanwhile
       localStorage.removeItem('cruz.lastConv');
       set({ conv: null, convId: null });
+      if (!quiet) get().toast(`That chat couldn’t be opened: ${e.message}`, 'err');
     }
   },
 
@@ -285,3 +287,5 @@ export const activeConn = (s: ServerState | null, profile?: string) => {
   const name = profile && s.profiles.some((p) => p.name === profile) ? profile : s.activeProfile;
   return { name, profile: s.profiles.find((p) => p.name === name), conn: s.conn[name] };
 };
+
+onSay((text, kind) => useStore.getState().toast(text, kind));

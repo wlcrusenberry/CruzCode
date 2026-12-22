@@ -62,7 +62,7 @@ export function FeedbackModal({ kind: start = 'problem' }: { kind?: FeedbackKind
           <Button variant="outline" disabled={!first.trim()} onClick={async () => (await copyText(`${title}\n\n${body}`), toast('Copied. Paste it into an email or message.', 'ok'))}>
             <Copy size={14} /> Copy
           </Button>
-          <Button disabled={!first.trim() || (K.withSystem && summary === null)} title={first.trim() ? '' : 'Write something first'} onClick={() => (void openUrl(feedbackUrl(kind, title, body)), close())}>
+          <Button disabled={!first.trim() || (K.withSystem && summary === null)} title={first.trim() ? '' : 'Write something first'} onClick={async () => (await openUrl(feedbackUrl(kind, title, body))) && close()}>
             <ExternalLink size={14} /> Continue on GitHub
           </Button>
         </>

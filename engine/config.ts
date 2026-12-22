@@ -257,8 +257,6 @@ export function loadGlobalConfig(): Config | undefined {
   }
 }
 
-export { writeAtomic };
-
 export function saveGlobalConfig(cfg: Config) {
   fs.mkdirSync(HOME, { recursive: true, mode: 0o700 });
   // keep project-merged fields out of the global file

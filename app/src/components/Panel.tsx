@@ -1,5 +1,6 @@
 // The right-hand panel: Artifacts (live preview / code, versions, copy, download, save as a project), and in
 // Project mode the folder's Files and a live Preview of its web pages.
+import { LINKS } from '../lib/links';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import clsx from 'clsx';
 import {
@@ -8,7 +9,7 @@ import {
 } from 'lucide-react';
 import JSZip from 'jszip';
 import { useStore } from '../store';
-import { api, openPath, reveal, textToBase64, fileToBase64 } from '../api';
+import { api, openPath, reveal, textToBase64, fileToBase64, saveFile } from '../api';
 import { useArtifacts } from './ChatView';
 import { GitPanel } from './GitPanel';
 import { CheckpointsPanel } from './Checkpoints';
@@ -20,7 +21,7 @@ import { isBuild, useApp } from '../lib/appstate';
 import { AppPreview } from './AppPreview';
 import { CheckPanel } from './AppChecks';
 import { DataPanel, PublishPanel } from './AppPublish';
-import { PACKAGE, IS_WIN, FILE_MANAGER } from '../lib/platform';
+import { PACKAGE, IS_WIN, FILE_MANAGER, baseName } from '../lib/platform';
 
 export function Panel() {
   const device = useStore((s) => s.device);
@@ -193,11 +194,9 @@ function ArtifactView() {
 
 function ArtifactActions({ a }: { a: Artifact }) {
   const [copied, setCopied] = useState(false);
-  const toast = useStore((s) => s.toast);
   const download = async () => {
     if (a.type === 'project') return downloadZip(a);
-    const r = await api('/api/save-file', { name: fileNameFor(a), base64: await textToBase64(a.content) });
-    if (r.path) toast(`Saved ${r.path}`, 'ok');
+    await saveFile(fileNameFor(a), await textToBase64(a.content));
   };
   const openInBrowser = async () => {
     const st = useStore.getState();
@@ -238,8 +237,7 @@ async function downloadZip(a: Artifact) {
   const root = zip.folder(slugify(a.title))!;
   for (const f of a.files ?? []) root.file(f.path, f.content, { unixPermissions: f.path.endsWith('.sh') || f.content.startsWith('#!') ? 0o755 : 0o644 });
   const blob = await zip.generateAsync({ type: 'blob', platform: 'UNIX' });
-  const r = await api('/api/save-file', { name: `${slugify(a.title)}.zip`, base64: await fileToBase64(blob) });
-  if (r.path) useStore.getState().toast(`Saved ${r.path}`, 'ok');
+  await saveFile(`${slugify(a.title)}.zip`, await fileToBase64(blob));
 }
 
 /** Write a project artifact to disk; optionally switch this chat to Project mode there. */
@@ -288,7 +286,7 @@ export function ArtifactPreview({ a }: { a: Artifact }) {
 const SANDBOX = 'allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-pointer-lock';
 
 // Reports runtime errors from an HTML preview to the app, so CruzCode can validate and fix it.
-const ERROR_REPORTER = `<script>(function(){var s=0;function r(m){if(s++<3)parent.postMessage({type:'cruz-html-error',message:String(m)},'*')}window.addEventListener('error',function(e){r((e.message||'Error')+(e.lineno?' (line '+e.lineno+')':''))});window.addEventListener('unhandledrejection',function(e){r('Unhandled promise rejection: '+(e.reason&&e.reason.message||e.reason))})})()</script>`;
+const ERROR_REPORTER = `<script>${LINKS}(function(){var s=0;function r(m){if(s++<3)parent.postMessage({type:'cruz-html-error',message:String(m)},'*')}window.addEventListener('error',function(e){r((e.message||'Error')+(e.lineno?' (line '+e.lineno+')':''))});window.addEventListener('unhandledrejection',function(e){r('Unhandled promise rejection: '+(e.reason&&e.reason.message||e.reason))})})()</script>`;
 
 const autoFixes = new Map<string, number>();
 /** "Always validate": when the newest version of an artifact fails in the preview, send the error to CruzCode to fix (twice at most). */
@@ -638,7 +636,7 @@ function FilesView() {
     <div className="flex h-full">
       <div className="w-56 shrink-0 overflow-y-auto border-r border-line py-2">
         <div className="mb-1 flex items-center justify-between px-3 text-[11px] font-semibold tracking-wide text-muted uppercase">
-          <span className="truncate" title={tree.root}>{tree.root.split('/').pop()}</span>
+          <span className="truncate" title={tree.root}>{baseName(tree.root)}</span>
           <button onClick={() => reveal(tree.root)} title={`Show in ${FILE_MANAGER}`} className="rounded p-0.5 hover:bg-hover hover:text-fg">
             <ExternalLink size={12} />
           </button>

@@ -47,8 +47,8 @@ const FEATURES: { icon: any; title: string; text: string }[] = [
 
 const PROMISES: { title: string; text: string }[] = [
   { title: 'Your models, your rules.', text: 'CruzCode adds no filters and no refusals of its own. What your model answers is what you get.' },
-  { title: 'Nothing leaves unless you say so.', text: 'No accounts, no telemetry. It talks to models you run, to sites you ask it to visit, and to a cloud AI only if you add one with your own key.' },
-  { title: 'Nothing is gone for 7 days.', text: 'Every delete is a pause, not an ending.' },
+  { title: 'Nothing leaves unless you say so.', text: 'No accounts, no telemetry. It talks to models you run, to sites and services you ask it to use, and to a cloud AI only if you add one with your own key. It also asks GitHub whether there is a newer version, which you can turn off.' },
+  { title: 'Nothing is gone for 7 days.', text: 'What you delete in CruzCode waits in Recently Deleted first. Only “Delete for good” and things kept elsewhere, such as a repository on GitHub, go at once.' },
   { title: 'Every version is kept.', text: 'Each installer is numbered and never overwrites the last one.' },
 ];
 

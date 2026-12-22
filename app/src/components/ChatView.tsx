@@ -1,4 +1,5 @@
 // The conversation: header, messages on the current branch, the turn streaming in, and the message box.
+import { sure } from './Ask';
 import { ErrorBoundary } from './ErrorBoundary';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import clsx from 'clsx';
@@ -42,7 +43,6 @@ export function ChatView() {
   const conv = useStore((s) => s.conv);
   const convId = useStore((s) => s.convId);
   const live = useStore((s) => s.live);
-  const panel = useStore((s) => s.panel);
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const [atBottom, setAtBottom] = useState(true);
@@ -152,7 +152,7 @@ function ChatHeader() {
     if (r.path) useStore.getState().toast(`Exported to ${r.path}`, 'ok');
   };
   const del = async () => {
-    if (!confirm(`Delete “${conv.title}”? ${HOLD_NOTE}`)) return;
+    if (!(await sure(`Delete “${conv.title}”? ${HOLD_NOTE}`, 'Delete'))) return;
     const r = await api(`/api/conversations/${conv.id}/delete`, {});
     useStore.getState().newChat();
     deletedToast(`“${conv.title}”`, r.trashed, { reopen: true });

@@ -1,4 +1,5 @@
 // The window: sidebar, the main view (chat, projects), the right panel, dialogs, and keyboard shortcuts.
+import { AskHost, PreviewLinks } from './components/Ask';
 import { BotsPage, BotPage } from './components/Bots';
 import { useEffect } from 'react';
 import { chatToCode } from './lib/tocode';
@@ -109,7 +110,7 @@ export function App() {
           <ErrorBoundary label="This view" full resetKey={view.kind + ((view as any).id ?? '')}>
             {view.kind === 'chat' && <ChatView />}
             {view.kind === 'projects' && <ProjectsList />}
-            {view.kind === 'project' && <ProjectPage id={view.id} />}
+            {view.kind === 'project' && <ProjectPage key={view.id} id={view.id} />}
             {view.kind === 'trash' && <TrashPage />}
             {view.kind === 'models' && <ModelsPage />}
             {view.kind === 'bots' && <BotsPage />}
@@ -142,6 +143,8 @@ export function App() {
       <AutoApproveHost />
       <TiinyHost />
       <InstallHost />
+      <AskHost />
+      <PreviewLinks />
       <Toasts />
       <Tour />
     </div>
