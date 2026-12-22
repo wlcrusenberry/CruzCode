@@ -68,6 +68,7 @@ export function vaultSet(name: string, secret: string): boolean {
       fs.writeFileSync(dpapiFile(name), enc, { mode: 0o600 });
     }
     cache.set(name, secret);
+    unread.delete(name);
     return true;
   } catch {
     return false;

@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { HOME } from './config.ts';
 import { skillsDir } from './paths.ts';
+import { skillFileIn } from './trust.ts';
 import { readZip } from './docread.ts';
 import { putInTrash } from './trash.ts';
 import { splitFrontmatter, skillMeta, renderSkillBody, skillMessage } from './skillformat.ts';
@@ -71,15 +72,6 @@ function countFiles(dir: string): number {
 }
 
 /** The SKILL.md in a folder, whatever its case (claude.ai's guide writes skill.md). */
-function skillFileIn(dir: string): string | null {
-  try {
-    const f = fs.readdirSync(dir).find((n) => n.toLowerCase() === 'skill.md');
-    return f ? path.join(dir, f) : null;
-  } catch {
-    return null;
-  }
-}
-
 function entryFrom(file: string, dir: string, fallback: string, source: SkillSource, disabled: string[]): SkillEntry | null {
   let text: string;
   try {

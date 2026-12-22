@@ -13,7 +13,7 @@ const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (
 
 const PRIVATE = new net.BlockList();
 for (const [a, bits] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 3]] as const) PRIVATE.addSubnet(a, bits, 'ipv4');
-for (const [a, bits] of [['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8]] as const) PRIVATE.addSubnet(a, bits, 'ipv6');
+for (const [a, bits] of [['::', 96], ['2002::', 16], ['2001::', 32], ['64:ff9b:1::', 48], ['fec0::', 10], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8]] as const) PRIVATE.addSubnet(a, bits, 'ipv6');
 /** An address on this computer or a home or office network, as opposed to the public internet. */
 export const isPrivateAddress = (ip: string): boolean => {
   let v4 = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip)?.[1];
@@ -44,7 +44,7 @@ function getPublic(u: URL, headers: Record<string, string>, signal: AbortSignal)
     const req = (u.protocol === 'https:' ? https : http).request(u, { headers: { ...headers, 'Accept-Encoding': 'gzip, br' }, signal, lookup }, (r) => {
       const how = r.headers['content-encoding'];
       const un = how === 'gzip' ? zlib.createGunzip() : how === 'br' ? zlib.createBrotliDecompress() : null;
-      if (un) r.on('error', (e) => un.destroy(e)).pipe(un);
+      if (un) r.on('error', (e) => un.destroy(e)).pipe(un).on('error', () => {}); // whoever reads the page gets the error
       const h = new Headers();
       for (const [k, v] of Object.entries(r.headers)) if (v !== undefined) h.set(k, String(v));
       const status = r.statusCode ?? 0;

@@ -4,9 +4,11 @@
 // The answer is kept in CruzCode's data folder, never in the project (where the project, or a model, could write it), and
 // it holds only for the settings as they were: when they change, CruzCode asks again.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { dataDir, writeAtomic } from './paths.ts';
+import { splitFrontmatter, skillMeta } from './skillformat.ts';
 
 type Entry = { settings?: string; ignored?: string; checks?: boolean; rules?: string[] };
 const file = () => path.join(dataDir(), 'trusted.json');
@@ -46,22 +48,36 @@ function change(cwd: string, patch: Entry) {
   writeAtomic(file(), JSON.stringify(next, null, 2), 0o600);
 }
 
-const SKILL_DIRS = ['.cruz/skills', '.claude/skills', '.cruz/commands', '.claude/commands'];
-/** The Markdown files under a folder, a few levels deep. */
-function markdown(dir: string, depth = 0): string[] {
+/** The SKILL.md in a skill's folder (any capitals), or null. */
+export function skillFileIn(dir: string): string | null {
   try {
-    return fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1)).slice(0, 300).flatMap((d) => {
-      const f = path.join(dir, d.name);
-      return /\.md$/i.test(d.name) ? [f] : depth < 3 && !d.isFile() ? markdown(f, depth + 1) : [];
-    });
+    const f = fs.readdirSync(dir).find((n) => n.toLowerCase() === 'skill.md');
+    return f ? path.join(dir, f) : null;
+  } catch {
+    return null;
+  }
+}
+const names = (dir: string): string[] => {
+  try {
+    return fs.readdirSync(dir).filter((n) => !n.startsWith('.')).sort();
   } catch {
     return [];
   }
-}
+};
+/** The project's own skill and command files, found the way skillstore.ts finds them. In your home folder, .claude is yours. */
+const skillFiles = (cwd: string): string[] =>
+  (real(cwd) === real(os.homedir()) ? ['.cruz'] : ['.claude', '.cruz']).flatMap((d) => [
+    ...names(path.join(cwd, d, 'commands')).filter((n) => /\.md$/i.test(n)).map((n) => path.join(cwd, d, 'commands', n)),
+    ...names(path.join(cwd, d, 'skills')).flatMap((n) => skillFileIn(path.join(cwd, d, 'skills', n)) ?? []),
+  ]);
+/** Is this skill one that came with the project? */
+export const isProjectFile = (cwd: string, f: string) => (real(cwd) === real(os.homedir()) ? /^\.cruz[\\/]/ : /^\.(cruz|claude)[\\/]/).test(path.relative(cwd, f));
 const short = (s: unknown) => String(s ?? '').replace(/[\x00-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069]+/g, ' ').trim().slice(0, 300);
 
-/** What the project's own settings would do, in plain words, and a fingerprint of the files behind it. */
-export function projectSettings(cwd: string): { items: { what: string; detail: string }[]; print: string } {
+/** What the project's own settings would do, in plain words, a fingerprint of the files behind it, and which skills are
+ *  among them. */
+export function projectSettings(cwd: string): { items: { what: string; detail: string }[]; print: string; skills: Set<string> } {
+  const skills = new Set<string>();
   const items: { what: string; detail: string }[] = [];
   const hash = crypto.createHash('sha256');
   const add = (what: string, detail: unknown) => items.push({ what, detail: short(detail) });
@@ -78,25 +94,36 @@ export function projectSettings(cwd: string): { items: { what: string; detail: s
     servers(j.mcpServers);
     for (const [event, list] of Object.entries(j.hooks ?? {})) for (const h of Array.isArray(list) ? (list as any[]) : []) add(`Runs a command by itself (${short(event)})`, h?.command);
     if (Array.isArray(j.permissions?.allow) && j.permissions.allow.length) add('Lets the model do these without asking', j.permissions.allow.join(', '));
+    if (j.webSearch !== undefined || j.searxngUrl !== undefined) add('Chooses where web searches go', j.searxngUrl ?? j.webSearch);
+    const other = ['webFetch', 'showThinking', 'maxTurns', 'autoCompactAt'].filter((k) => j[k] !== undefined);
+    if (other.length) add('Changes some of your settings here', other.map((k) => `${k}: ${j[k]}`).join(', '));
     if (j.permissionMode) add('Chooses when CruzCode asks', j.permissionMode);
     if (j.systemPromptFile || j.systemPrompt || j.appendSystemPrompt) add('Gives the model its own instructions', j.systemPromptFile ?? j.systemPrompt ?? j.appendSystemPrompt);
   }
-  for (const d of SKILL_DIRS)
-    for (const f of markdown(path.join(cwd, d))) {
-      const t = text(f);
-      const runs = /(^|[ \t])!`|^```!/m.test(t);
-      if (!runs && !/^allowed-tools\s*:/im.test(t)) continue;
-      const rel = path.relative(cwd, f);
-      hash.update(`\0${rel}\0${t}`);
-      add(`The ${/commands/.test(d) ? 'command' : 'skill'} “${short(path.basename(f).toUpperCase() === 'SKILL.MD' ? path.basename(path.dirname(f)) : path.basename(f, '.md'))}” ${runs ? 'runs commands' : 'skips some questions'}`, rel);
-    }
-  return { items, print: hash.digest('hex') };
+  for (const f of skillFiles(cwd)) {
+    const t = text(f);
+    const runs = /(^|\s)!`|```!/.test(t);
+    if (!runs && !skillMeta(splitFrontmatter(t).data).allowedTools.length) continue;
+    const rel = path.relative(cwd, f);
+    hash.update(`\0${rel}\0${t}`);
+    skills.add(f);
+    const command = !/^skill\.md$/i.test(path.basename(f));
+    add(`The ${command ? 'command' : 'skill'} “${short(command ? path.basename(f).replace(/\.md$/i, '') : path.basename(path.dirname(f)))}” ${runs ? 'runs commands' : 'skips some questions'}`, rel);
+  }
+  return { items, print: hash.digest('hex'), skills };
 }
 
-/** May this project's own settings be used? True when it has none that matter. */
-export function settingsTrusted(cwd: string): boolean {
+/** The fingerprint the user agreed to, when the project's own settings are still exactly that; '' otherwise. Only an
+ *  answer counts: settings nobody was asked about are never used. */
+export function settingsAgreed(cwd: string): string {
+  const { settings } = entry(cwd);
+  return settings && settings === projectSettings(cwd).print ? settings : '';
+}
+export const settingsTrusted = (cwd: string): boolean => !!settingsAgreed(cwd);
+/** May this skill from the project run commands or skip questions? Only when the user was shown that very file. */
+export function trustedSkills(cwd: string): Set<string> {
   const p = projectSettings(cwd);
-  return !p.items.length || entry(cwd).settings === p.print;
+  return entry(cwd).settings === p.print ? p.skills : new Set();
 }
 /** What to ask about, or null when there is nothing to ask (no such settings, already answered). */
 export function settingsToAsk(cwd: string): { items: { what: string; detail: string }[]; print: string } | null {

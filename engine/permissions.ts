@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { addProjectRule } from './trust.ts';
+import { gitRunsPrograms } from './gitsafe.ts';
 import type { Config, PermissionMode } from './config.ts';
 import type { Tool } from './tools/types.ts';
 import { choose, canAsk, ask, color, truncateMiddle } from './ui.ts';
@@ -37,18 +38,41 @@ function gitSafe(a: string[]): boolean {
   if (GIT_READS.has(sub)) return rest.every((x) => !x.startsWith('-') || GIT_OPT.test(x));
   if (sub === 'grep') return rest.every((x) => !x.startsWith('-') || /^-(-|[nilwEFcvah]+)$/.test(x));
   if (sub === 'branch') return rest.every((x) => /^(-a|-r|-v+|--list|--all|--show-current)$/.test(x));
-  if (sub === 'remote') return !rest.length || (rest.length === 1 && rest[0] === '-v');
+  if (sub === 'remote') return !rest.length || (rest.length === 1 && rest[0] === '-v') || (rest.length === 2 && rest[0] === 'get-url' && !rest[1].startsWith('-'));
   if (sub === 'tag') return !rest.length || (rest.length === 1 && /^(-l|--list)$/.test(rest[0]));
   if (sub === 'stash') return rest.length === 1 && rest[0] === 'list';
   if (sub === 'config') return rest.length === 2 && rest[0] === '--get' && !rest[1].startsWith('-');
   return false;
 }
 
+/** The line without its harmless redirects: joining stderr to stdout, or throwing output away. Only ones that stand
+ *  outside quotes, on the same line as their command, and end there: ">&2.txt" is a file. */
+function harmless(s: string): string {
+  if (s.includes('\\')) return s;
+  let out = '';
+  let q = '';
+  for (let i = 0; i < s.length; ) {
+    const c = s[i];
+    if (q) q = c === q ? '' : q;
+    else if (c === "'" || c === '"') q = c;
+    else if (c === ' ' || c === '\t') {
+      const m = /^[ \t]+(?:\d?>&\d|(?:\d|&)?>>?[ \t]*\/dev\/null)(?=[ \t;|&]|$)/.exec(s.slice(i, i + 80));
+      if (m) {
+        out += ' ';
+        i += m[0].length;
+        continue;
+      }
+    }
+    out += c;
+    i++;
+  }
+  return out;
+}
+
 type Word = { text: string; glob: boolean };
 /** The commands in a line, each as its words, or null when the line does more than run plain commands. */
 function readLine(cmd: string): Word[][] | null {
-  // harmless redirects first: joining stderr to stdout, or throwing output away
-  const s = cmd.replace(/\s\d?>&\d\b/g, ' ').replace(/\s(?:\d|&)?>>?\s*\/dev\/null(?=\s|$)/g, ' ');
+  const s = harmless(cmd);
   const lines: Word[][] = [[]];
   let word: Word | null = null;
   const put = (t: string) => ((word ??= { text: '', glob: false }).text += t);
@@ -59,7 +83,7 @@ function readLine(cmd: string): Word[][] | null {
       const j = s.indexOf(c, i + 1);
       if (j < 0) return null;
       const inner = s.slice(i + 1, j);
-      if (c === '"' ? /[$`\\!\n]/.test(inner) || (process.platform === 'win32' && inner.includes('%')) : /[\n]/.test(inner)) return null;
+      if (c === '"' ? /[`\\!\n]|\$(?!$)/.test(inner) || (process.platform === 'win32' && inner.includes('%')) : /[\n]/.test(inner)) return null;
       put(inner);
       i = j;
     } else if (c === ' ' || c === '\t') end();
@@ -68,7 +92,8 @@ function readLine(cmd: string): Word[][] | null {
       if (s[i + 1] === c && c !== ';') i++;
       else if (c === '&') return null; // left running in the background
       lines.push([]);
-    } else if (/[$`\\<>(){}\n\r^#!]/.test(c) || (c === '%' && process.platform === 'win32')) return null;
+    } else if (c === '!' && !word && s[i + 1] === ' ' && lines.at(-1)!.length) put(c); // find … ! -name …
+    else if (/[$`\\<>(){}\n\r#!]/.test(c) || (c === '^' && process.platform === 'win32') || (c === '%' && process.platform === 'win32')) return null;
     else {
       put(c);
       if (/[*?[\]]/.test(c)) word!.glob = true;
@@ -81,10 +106,9 @@ function readLine(cmd: string): Word[][] | null {
 }
 
 function splitCommand(cmd: string): string[] | null {
-  // harmless redirects first: joining stderr to stdout, or throwing output away
-  cmd = cmd.replace(/\s\d?>&\d\b/g, ' ').replace(/\s(?:\d|&)?>>?\s*\/dev\/null\b/g, ' ');
+  cmd = harmless(cmd);
   // anything that writes files, substitutes commands or backgrounds is never "safe"
-  if (/[`]|\$\(|>|<\(|\n|(^|[^&])&($|[^&])/.test(cmd)) return null;
+  if (/[`]|\$\(|>|<\(|[\n\r]|(^|[^&])&($|[^&])/.test(cmd)) return null;
   return cmd.split(/&&|\|\||;|\|/).map((s) => s.trim()).filter(Boolean);
 }
 
@@ -93,34 +117,22 @@ export function isSafeBash(cmd: string): boolean {
   return !!lines?.every((words) => {
     const [name, ...args] = words.map((w) => w.text);
     if (words[0].glob) return false;
-    if (/^(node|npm|cargo|go|python3?)$/.test(name) && args.length === 1 && args[0] !== 'ls' && args[0] !== 'list') return name === 'go' ? args[0] === 'version' : args[0] === '--version' || args[0] === (name.startsWith('python') || name === 'cargo' ? '-V' : '-v');
+    // a different folder can be a different repository
+    if (name === 'cd') return args.length === 1 && !args[0].startsWith('-') && !words[1].glob && !lines.some((l) => l[0].text === 'git');
+    if (name === 'sed') return args[0] === '-n' && /^(\d+|\$)(,(\d+|\$))?p$/.test(args[1] ?? '') && !words.slice(1).some((w) => w.glob) && args.slice(2).every((x) => !x.startsWith('-'));
+    if (/^(node|npm|go|python3?)$/.test(name) && args.length === 1 && args[0] !== 'ls' && args[0] !== 'list') return name === 'go' ? args[0] === 'version' : args[0] === '--version' || args[0] === (name.startsWith('python') ? '-V' : '-v');
     if (name === 'npm') return /^(ls|list)$/.test(args[0] ?? '') && args.slice(1).every((x) => !x.startsWith('-') || /^(-g|--all|--json|--depth=\d+)$/.test(x));
-    if (name === 'git') return !words.some((w) => w.glob) && gitSafe(args);
+    if (name === 'git') return !words.some((w) => w.glob) && gitSafe(args[0] === '--no-pager' ? args.slice(1) : args);
     if (name === 'date') return args.every((x) => x.startsWith('+') || x === '-u');
     if (name === 'hostname') return !args.length;
-    if (name === 'uniq') return args.filter((x) => !x.startsWith('-')).length < 2; // the second file is where it writes
+    // the second file is where it writes, and "-" counts as the first
+    if (name === 'uniq') return !words.some((w) => w.glob) && args.filter((x) => !/^-([cduiD]+|[fsw]\d+)$/.test(x)).every((x, i) => i === 0 && (x === '-' || !x.startsWith('-')));
     if (!Object.hasOwn(SAFE, name)) return false;
     const rule = SAFE[name];
     if (rule === ANY) return true;
     // a wildcard can turn into an option when a file is named like one
     return !words.slice(1).some((w) => w.glob && /^[*?[]/.test(w.text)) && args.every((x) => !x.startsWith('-') || x === '--' || rule.test(x));
   });
-}
-
-/** This repository's own git settings run programs (a diff or filter command, a file watcher): git then asks first. */
-export function gitRunsPrograms(root: string): boolean {
-  for (let d = root, i = 0; i < 40; i++) {
-    try {
-      const g = path.join(d, '.git');
-      const dir = fs.statSync(g).isDirectory() ? g : path.resolve(d, fs.readFileSync(g, 'utf8').replace(/^gitdir:\s*/, '').trim());
-      const cfg = [path.join(dir, 'config'), path.join(dir, 'config.worktree'), path.join(dir, '..', '..', 'config')].map((f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } }).join('\n');
-      return /^\s*(textconv|clean|smudge|process|fsmonitor|external|command|cmd|program|pager|path|sshcommand)\s*=|^\s*\[\s*(include|alias|pager)/im.test(cfg.replace(/^\s*fsmonitor\s*=\s*(true|false)\s*$/gim, ''));
-    } catch {}
-    const up = path.dirname(d);
-    if (up === d) return false;
-    d = up;
-  }
-  return false;
 }
 
 /** Files that decide what runs later: changing one always asks, also when edits are accepted. */
@@ -201,7 +213,7 @@ export class Permissions {
       // allow: every piece has to be covered, so "npm test && rm -rf ~" or "npm test | sh" doesn't ride on "npm test:*";
       // and a rule never covers command substitution, backgrounding, redirects to files or several lines
       const parts = splitCommand(cmd);
-      return !!parts && parts.length > 0 && parts.every((p) => bashMatches(r.spec, p) || this.onlyReads(p));
+      return !!parts && parts.length > 0 && parts.every((p) => bashMatches(r.spec, p) || (!/^cd\b/.test(p) && this.onlyReads(p)));
     }
     if (r.tool === 'Edit' && EDIT_TOOLS.has(name)) {
       if (!r.spec) return true;

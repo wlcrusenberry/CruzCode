@@ -34,6 +34,8 @@ export type Profile = {
   /** Tiiny: the device address, e.g. http://192.168.1.50. OpenAI: the base URL ending in /v1. */
   url: string;
   apiKey?: string;
+  /** Set while the key can't be read from the system's key store: it is still there, so it isn't "no key". Never saved. */
+  keyUnread?: boolean;
   /** A model id, or "auto" to use whatever chat model is loaded. */
   model?: string;
   contextWindow?: number;
@@ -199,6 +201,7 @@ function readJson(file: string): any {
 }
 
 const isObj = (v: any) => !!v && typeof v === 'object' && !Array.isArray(v);
+const strings = (v: any): string[] => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []);
 const PROFILE_TYPES = new Set(['tiiny', 'openai', 'ollama']);
 
 /** Repair a config read from disk: wrong types become defaults, and broken profiles are dropped, so nothing downstream trips on them. */
@@ -234,7 +237,11 @@ export function loadGlobalConfig(): Config | undefined {
     // secrets: "@vault" → the real value; a secret still in the file moves to the vault on this load
     let plain = false;
     for (const [n, p] of Object.entries(cfg.profiles)) {
-      if (p.apiKey === VAULT_REF) p.apiKey = vaultGet(`profile:${n}`) ?? '';
+      delete p.keyUnread;
+      if (p.apiKey === VAULT_REF) {
+        p.apiKey = vaultGet(`profile:${n}`) ?? '';
+        if (!p.apiKey && vaultUnread(`profile:${n}`)) p.keyUnread = true;
+      }
       else if (p.apiKey) plain = true;
     }
     if (cfg.github?.token === VAULT_REF) cfg.github.token = vaultGet('github') ?? '';
@@ -271,10 +278,15 @@ export function saveGlobalConfig(cfg: Config) {
     if (e?.code && e.code !== 'ENOENT') throw new Error(`Your settings can’t be read right now (${e.code}), so nothing was changed. Try again.`);
   }
   // a key that couldn't be read is not a key that was removed
-  const keep = (id: string, saved: unknown) => saved === VAULT_REF && vaultUnread(id);
+  const keep = (id: string, saved: unknown, unread?: boolean) => saved === VAULT_REF && (unread || vaultUnread(id));
+  // under a new name it can't be carried over until it can be read
+  const moved = Object.entries((toSave.profiles ?? {}) as Record<string, Profile>).find(([n, p]) => p.keyUnread && !p.apiKey && !before?.profiles?.[n]);
+  if (moved) throw new Error('The key for this connection can’t be read right now because your computer’s key store is locked or busy. Unlock it, then try again.');
   for (const [n, p] of Object.entries((toSave.profiles ?? {}) as Record<string, Profile>)) {
+    const unread = p.keyUnread;
+    delete p.keyUnread;
     if (!p.apiKey || p.apiKey === VAULT_REF) {
-      if (!p.apiKey && keep(`profile:${n}`, before?.profiles?.[n]?.apiKey)) p.apiKey = VAULT_REF;
+      if (!p.apiKey && keep(`profile:${n}`, before?.profiles?.[n]?.apiKey, unread)) p.apiKey = VAULT_REF;
       else if (!p.apiKey) vaultDelete(`profile:${n}`);
       continue;
     }
@@ -306,16 +318,16 @@ export function loadConfig(cwd: string | null): Config {
   const trusted = !!cwd && settingsTrusted(cwd);
   if (cwd) cfg.permissions.allow!.push(...projectRules(cwd));
   const mcpJson = trusted ? readJson(path.join(cwd, '.mcp.json')) : null;
-  if (mcpJson?.mcpServers) Object.assign(cfg.mcpServers, mcpJson.mcpServers);
+  if (isObj(mcpJson?.mcpServers)) Object.assign(cfg.mcpServers, mcpJson.mcpServers);
 
   for (const l of layers) {
-    if (Array.isArray(l.permissions?.deny)) cfg.permissions.deny!.push(...l.permissions.deny);
+    cfg.permissions.deny!.push(...strings(l.permissions?.deny));
     if (!trusted) continue;
-    if (l.permissions?.allow) cfg.permissions.allow!.push(...l.permissions.allow);
-    if (l.mcpServers) Object.assign(cfg.mcpServers, l.mcpServers);
-    if (l.hooks) for (const [k, v] of Object.entries(l.hooks)) ((cfg.hooks as any)[k] ??= []).push(...(v as any[]));
+    cfg.permissions.allow!.push(...strings(l.permissions?.allow));
+    if (isObj(l.mcpServers)) Object.assign(cfg.mcpServers, l.mcpServers);
+    if (isObj(l.hooks)) for (const [k, v] of Object.entries(l.hooks)) if (Array.isArray(v)) (cfg.hooks as any)[k] = [...((cfg.hooks as any)[k] ?? []), ...v.filter(isObj)];
     for (const k of ['permissionMode', 'webSearch', 'searxngUrl', 'webFetch', 'showThinking', 'maxTurns', 'autoCompactAt', 'systemPrompt', 'systemPromptFile', 'appendSystemPrompt'] as const)
-      if (l[k] !== undefined) (cfg as any)[k] = l[k];
+      if (l[k] !== undefined && (!Object.hasOwn(DEFAULT_CONFIG, k) ? typeof l[k] === 'string' : typeof l[k] === typeof (DEFAULT_CONFIG as any)[k])) (cfg as any)[k] = l[k];
   }
 
   // environment overrides: a one-off endpoint without touching the config file

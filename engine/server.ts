@@ -19,7 +19,7 @@ import type { ContentPart, ModelInfo } from './provider.ts';
 import { Agent } from './agent.ts';
 import { deviceAccess } from './devices.ts';
 import { Permissions, realish } from './permissions.ts';
-import { allowChecks, answerSettings, checksAllowed, settingsToAsk, settingsTrusted } from './trust.ts';
+import { allowChecks, answerSettings, checksAllowed, settingsToAsk, settingsAgreed } from './trust.ts';
 import { crossChatContext, crossChatTools } from './crosschat.ts';
 import { keepAwake } from './awake.ts';
 import { tiinyApi } from './tiinyapi.ts';
@@ -223,7 +223,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
   const pending = new Map<string, { resolve: (v: string | number) => void; req: AskRequest; run?: Run }>();
   const conn = new Map<string, ConnStatus>();
   const providers = new Map<string, Provider>();
-  const agents = new Map<string, { used: number; key: string; agent: Agent; mcp: McpClient[]; setUserText: (t: string, vec?: number[] | null) => void }>();
+  const agents = new Map<string, { used: number; key: string; agent: Agent; mcp: McpClient[]; mcpKey: string; setUserText: (t: string, vec?: number[] | null) => void }>();
   // turns run in parallel, one per conversation; each turn's async work carries its Run, so engine events
   // (text, tools, questions) land in the right conversation
   const runs = new Map<string, Run>();
@@ -343,7 +343,8 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
   // Recently Deleted for connections: the settings go to the trash; the API key waits where keys live — the system
   // vault (Keychain / Windows Data Protection), or, where there is none, an owner-only file like the config itself
   const trashConnection = (name: string, prof: Profile): TrashItem => {
-    const { apiKey, ...rest } = prof;
+    if (prof.keyUnread && !prof.apiKey) throw new Error('The key for this connection can’t be read right now because your computer’s key store is locked or busy, so deleting it could lose the key. Unlock it, then try again.');
+    const { apiKey, keyUnread: _, ...rest } = prof;
     const item = putInTrash('connection', name, { meta: { name, profile: rest, key: false }, detail: prof.url });
     if (apiKey && apiKey !== VAULT_REF) {
       let key: 'vault' | 'file' = 'vault';
@@ -683,7 +684,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     const hasKnowledge = !!store.knowledgeOwner(kbId)?.files.length;
     const skillKey = discoverSkills(c.mode === "project" ? (folder ?? null) : null).map((s) => s.name).join(',');
     const shared = g.crossChat === true && !bot; // a bot knows only what you gave it
-    const key = `${c.mode}|${c.build ?? ''}|${folder}|${profileName}|${provider.model}|${c.webSearch ? 1 : 0}|${shared ? 1 : 0}|${hasKnowledge ? kbId : 0}|${bot ? `${bot.id}:${bot.updatedAt}` : ''}|${skillKey}|${c.mode === 'project' && !isBuild(c) && folder ? settingsTrusted(folder) : ''}|${JSON.stringify(g.profiles[profileName])}`;
+    const key = `${c.mode}|${c.build ?? ''}|${folder}|${profileName}|${provider.model}|${c.webSearch ? 1 : 0}|${shared ? 1 : 0}|${hasKnowledge ? kbId : 0}|${bot ? `${bot.id}:${bot.updatedAt}` : ''}|${skillKey}|${c.mode === 'project' && !isBuild(c) && folder ? settingsAgreed(folder) : ''}|${JSON.stringify(g.profiles[profileName])}`;
     const cached = agents.get(c.id);
     if (cached?.key === key) {
       cached.used = Date.now();
@@ -694,8 +695,14 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     // chats and bots read public web pages only (nobody is asked first there): nothing on this computer or the home network
     const cfg = c.mode === 'project' ? loadConfig(isBuild(c) ? null : root) : { ...loadConfig(null), webPublicOnly: true };
     const skills = discoverSkills(c.mode === 'project' ? root : null).filter((s) => (bot ? bot.skills.includes(s.name) : !isBuild(c) || !BUILD_SKIP_SKILLS.has(s.name)));
+    // tool servers go on from message to message, until the settings they came from change
+    const mcpKey = c.mode === 'project' && Object.keys(cfg.mcpServers ?? {}).length ? `${root}|${JSON.stringify(cfg.mcpServers)}` : '';
     let mcp: McpClient[] = cached?.mcp ?? [];
-    if (c.mode === 'project' && !cached && Object.keys(cfg.mcpServers ?? {}).length) mcp = await startMcpServers(cfg.mcpServers, root);
+    if (mcpKey !== (cached?.mcpKey ?? '')) {
+      for (const m of mcp) m.close();
+      if (cached) ((cached.mcp = []), (cached.mcpKey = ''));
+      mcp = mcpKey ? await startMcpServers(cfg.mcpServers, root) : [];
+    }
     const tools = c.mode === 'project' ? [...builtinTools(cfg, skills).filter((t) => !isBuild(c) || !BUILD_DROP.has(t.name)), ...mcp.flatMap((m) => m.tools)] : [...(c.webSearch ? [WebSearch, WebFetch] : []), ...(skills.length ? [makeSkillTool(skills)] : [])];
     if (shared && !bot) tools.push(...crossChatTools(c.id));
     if (hasKnowledge && kbId) {
@@ -742,6 +749,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       key,
       agent,
       mcp,
+      mcpKey,
       setUserText: (t, vec) => {
         userText = t;
         queryVec = vec ?? null;

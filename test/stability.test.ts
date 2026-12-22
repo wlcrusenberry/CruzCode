@@ -33,10 +33,16 @@ case $cmd in store) cat > "$f";; lookup) [ -f "$f" ] && cat "$f" || exit 1;; cle
     V.vaultClearCache();
     const back = C.loadGlobalConfig();
     console.log(c.profiles.m.apiKey === '', back.profiles.m.apiKey, back.github.token);
+    // locked again: renaming is refused, and an old copy of the settings saved later still knows the key is there
+    fs.writeFileSync(lock, ''); V.vaultClearCache();
+    const old = C.loadGlobalConfig(); const renamed = { ...old, profiles: { n: old.profiles.m } };
+    try { C.saveGlobalConfig(renamed); console.log('saved'); } catch (e) { console.log(/key store is locked/.test(e.message)); }
+    fs.rmSync(lock); V.vaultClearCache(); C.loadGlobalConfig(); C.saveGlobalConfig(old); V.vaultClearCache();
+    console.log(C.loadGlobalConfig().profiles.m.apiKey, fs.readFileSync(process.env.CRUZ_HOME + '/config.json', 'utf8').includes('keyUnread'));
     delete back.profiles.m.apiKey; C.saveGlobalConfig(back); V.vaultClearCache();
     console.log(JSON.stringify(C.loadGlobalConfig().profiles.m.apiKey ?? ''));`;
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', env: { ...process.env, NODE_TEST_CONTEXT: '', CRUZ_VAULT: 'secret', PATH: `${dir}:${process.env.PATH}`, CRUZ_HOME: tmp('home2') } });
-  assert.deepEqual(r.stdout.trim().split('\n'), ['secret false', 'true k-secret gh-secret', '""'], r.stderr);
+  assert.deepEqual(r.stdout.trim().split('\n'), ['secret false', 'true k-secret gh-secret', 'true', 'k-secret false', '""'], r.stderr);
 });
 
 test('settings that can’t be read are never saved over', { skip: process.platform === 'win32' }, async () => {

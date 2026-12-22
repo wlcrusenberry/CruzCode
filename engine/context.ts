@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { HOME } from './config.ts';
+import { readingGit } from './gitsafe.ts';
 import type { PermissionMode } from './config.ts';
 import type { SkillInfo } from './tools/misc.ts';
 import { listingText } from './skillformat.ts';
@@ -60,7 +61,10 @@ function expandImports(text: string, dir: string, depth: number, root: string | 
 }
 
 function gitInfo(cwd: string): string {
-  const run = (args: string[]) => spawnSync('git', args, { cwd, encoding: 'utf8', timeout: 3000 });
+  const run = (a: string[]) => {
+    const { args, env } = readingGit(cwd, a);
+    return spawnSync('git', args, { cwd, encoding: 'utf8', timeout: 3000, env: { ...process.env, ...env } });
+  };
   const inside = run(['rev-parse', '--is-inside-work-tree']);
   if (inside.status !== 0) return 'Is a git repository: no';
   const branch = run(['branch', '--show-current']).stdout.trim();

@@ -164,17 +164,35 @@ function plainNpmrc(root: string): boolean {
   return mine.split(/\r?\n/).every((l) => /^\s*([#;].*)?$|^\s*(fund|audit|loglevel|legacy-peer-deps|save-exact|engine-strict|progress|update-notifier)\s*=\s*\w+\s*$|^\s*ignore-scripts\s*=\s*true\s*$/.test(l));
 }
 
-/** A lock file that names another source for any package is dropped (npm writes a new one). */
-function lockFromNpm(root: string) {
+/** A lock file that names another source, or another package under a name you know, is dropped (npm writes a new one). */
+export function lockFromNpm(root: string) {
   const f = path.join(root, 'package-lock.json');
   const from = [`${(process.env.npm_config_registry || 'https://registry.npmjs.org').replace(/\/+$/, '')}/`, 'https://registry.npmjs.org/'];
+  const json = (p: string) => JSON.parse(fs.readFileSync(p, 'utf8'));
   try {
-    const lock = JSON.parse(fs.readFileSync(f, 'utf8'));
-    const odd = Object.values((lock.packages ?? {}) as Record<string, any>).some((p) => p?.link || (typeof p?.resolved === 'string' && !from.some((u) => p.resolved.startsWith(u))));
-    if (odd || !lock.packages) fs.rmSync(f, { force: true });
+    const packages: Record<string, any> = json(f).packages;
+    const nameOf = (at: string) => at.slice(at.lastIndexOf('node_modules/') + 13);
+    // names that must be what they say: the starter's and the ones the app asks for itself
+    const known = new Set<string>(Object.keys({ ...packages['']?.dependencies, ...packages['']?.devDependencies }));
+    for (const kind of ['web', 'mobile']) for (const [at, p] of Object.entries(json(path.join(templatesDir(), kind, 'package-lock.json')).packages as Record<string, any>)) if (!p.name) known.add(nameOf(at));
+    const odd = Object.entries(packages).some(([at, p]) => {
+      if (!at) return false;
+      const name = nameOf(at);
+      if (!at.includes('node_modules/') || p?.link || (p?.name && p.name !== name && known.has(name))) return true;
+      return p?.resolved !== undefined && !from.some((u) => String(p.resolved).startsWith(`${u}${p.name ?? name}/-/`));
+    });
+    if (odd) fs.rmSync(f, { force: true });
   } catch (e: any) {
     if (e?.code !== 'ENOENT') fs.rmSync(f, { force: true });
   }
+}
+/** Ways to bring in packages that nobody would be asked about. */
+export function hiddenPackages(root: string): string {
+  if (fs.existsSync(path.join(root, 'npm-shrinkwrap.json'))) return 'Delete the npm-shrinkwrap.json file: this app’s packages are listed in package.json only.';
+  try {
+    if (JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).workspaces !== undefined) return 'Take “workspaces” out of package.json: this is one app, with its packages listed in package.json only.';
+  } catch {}
+  return '';
 }
 
 const installing = new Map<string, Promise<InstallResult>>();
@@ -188,6 +206,8 @@ export function installApp(root: string, log: (t: string) => void = () => {}, si
     if (answer) return { label: 'packages', ok: false, output: answer.forModel, ms: 0, answer };
     // packages come from npm only: not from an address the project's own files name
     if (!plainNpmrc(root)) return { label: 'packages', ok: false, output: 'Delete the .npmrc file: CruzCode gets packages from npmjs.com and needs no settings for it.', ms: 0 };
+    const hidden = hiddenPackages(root);
+    if (hidden) return { label: 'packages', ok: false, output: hidden, ms: 0 };
     lockFromNpm(root);
     const t0 = Date.now();
     const node = await ensureTool('node', log);

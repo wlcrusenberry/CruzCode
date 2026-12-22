@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { widenPath, hasTool } from './installer.ts';
+import { readingGit } from './gitsafe.ts';
 import { putInTrash, sealTrash, onTrash } from './trash.ts';
 
 export type GitHubAuth = { token?: string; login?: string; name?: string; avatar?: string };
@@ -27,8 +28,9 @@ export function git(cwd: string, args: string[], o: { token?: string; input?: st
   return new Promise((resolve) => {
     const pre: string[] = ['-c', 'core.quotepath=off', '-c', 'color.ui=false', '-c', 'core.fsmonitor=false'];
     // the repository's own settings can name programs to run: not for the app's own look at it
-    if (/^(diff|show|log)$/.test(args[0])) args = [args[0], '--no-ext-diff', '--no-textconv', ...args.slice(1)];
-    const env: Record<string, string | undefined> = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '', LC_ALL: 'C' };
+    const look = readingGit(cwd, args);
+    args = look.args;
+    const env: Record<string, string | undefined> = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '', LC_ALL: 'C', ...look.env };
     if (o.token) {
       // a helper only for github.com; the token comes from the environment, not argv
       pre.push('-c', 'credential.https://github.com.helper=', '-c', `credential.https://github.com.helper=!f() { test "$1" = get || exit 0; echo username=x-access-token; echo "password=$CRUZ_GH_TOKEN"; }; f`);

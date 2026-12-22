@@ -16,7 +16,7 @@ const ENDS = new Set(['p', 'div', 'section', 'article', 'tr', 'table', 'ul', 'ol
 
 /** `plain`: only the words and line breaks, without the markdown marks for headings, links and code. */
 export function htmlToText(html: string, o: { plain?: boolean } = {}): string {
-  const lower = html.toLowerCase();
+  const lower = html.replace(/[A-Z]+/g, (m) => m.toLowerCase()); // plain letters only: others can change length, and positions must match
   // indexOf that remembers "there is no more of this", so each search for something missing happens once
   const gone = new Set<string>();
   const find = (what: string, from: number) => {
@@ -40,6 +40,7 @@ export function htmlToText(html: string, o: { plain?: boolean } = {}): string {
     }
   const out: string[] = [];
   const open: { tag: string; from: number; href?: string }[] = []; // headings, links and code waiting for their end
+  let pre = false;
   const mark = (s: string) => o.plain || out.push(s);
   while (at < end) {
     const lt = html.indexOf('<', at);
@@ -73,8 +74,8 @@ export function htmlToText(html: string, o: { plain?: boolean } = {}): string {
       if (z >= 0) at = Math.max(at, (find('>', z) + 1) || end);
       continue;
     }
-    if (tag === 'pre') mark(closing ? '\n```\n' : '\n```\n');
-    else if (tag === 'code' && !open.some((x) => x.tag === 'pre')) mark('`');
+    if (tag === 'pre') (mark('\n```\n'), (pre = !closing));
+    else if (tag === 'code') pre || mark('`');
     else if (tag === 'br' || tag === 'hr') out.push('\n');
     else if (!closing && tag === 'li') out.push(o.plain ? '\n' : '\n- ');
     else if (!closing && (tag === 'td' || tag === 'th')) out.push(o.plain ? ' ' : ' | ');

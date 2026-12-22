@@ -6,7 +6,7 @@ import type { Tool, Todo } from './types.ts';
 import { color, println, choose, canAsk, ask, renderMarkdown, emit, guiMode } from '../ui.ts';
 import { loadGlobalConfig } from '../config.ts';
 import { listSkills, loadSkillText } from '../skillstore.ts';
-import { settingsTrusted } from '../trust.ts';
+import { isProjectFile, trustedSkills } from '../trust.ts';
 import { listingText } from '../skillformat.ts';
 
 export function renderTodos(todos: Todo[]) {
@@ -136,7 +136,8 @@ export type SkillInfo = {
 export function discoverSkills(cwd: string | null, o: { includeBuiltIn?: boolean } = {}): SkillInfo[] {
   const disabled = loadGlobalConfig()?.disabledSkills ?? [];
   // a project's own skills are instructions only, until the user trusts the folder (trust.ts)
-  const trusted = !cwd || settingsTrusted(cwd);
+  const agreed = cwd ? trustedSkills(cwd) : null;
+  const off = (file: string) => !!cwd && isProjectFile(cwd, file) && !agreed!.has(file);
   return listSkills(cwd, disabled)
     .filter((s) => s.enabled && (cwd || o.includeBuiltIn || s.source !== 'built-in'))
     .map((s) => ({
@@ -148,8 +149,8 @@ export function discoverSkills(cwd: string | null, o: { includeBuiltIn?: boolean
       argNames: s.argNames,
       modelInvocable: s.modelInvocable,
       userInvocable: s.userInvocable,
-      allowedTools: s.source === 'project' && !trusted ? [] : s.allowedTools,
-      noShell: s.source === 'project' && !trusted,
+      allowedTools: off(s.file) ? [] : s.allowedTools,
+      noShell: off(s.file),
       fork: s.fork,
     }));
 }
