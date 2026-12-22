@@ -57,6 +57,8 @@ export type ModelInfo = {
   owner?: string;
   /** false: the server says this model can't hold a conversation (it makes images, video or speech, or embeddings). */
   chat?: boolean;
+  /** An image model that can also start from a picture ("Image Editing"). */
+  edits?: boolean;
 };
 
 const NOT_CHAT_TYPE = /text-to-(image|video|speech|audio|music)|image-to-(image|video)|video|speech|audio|tts|asr|transcri|diffusion|embed|rerank/i;
@@ -161,6 +163,15 @@ export class Provider {
     return list;
   }
 
+  /** A request beside chat (pictures). `path` is under /v1, or already starts with it; always this server, never another. */
+  send(path: string, o: { body?: unknown; signal?: AbortSignal }): Promise<Response> {
+    const url = path.startsWith('/images/') ? this.baseUrl + path : new URL(this.baseUrl).origin + path;
+    return longFetch(url, { method: o.body === undefined ? 'GET' : 'POST', headers: this.headers(), body: o.body === undefined ? undefined : JSON.stringify(o.body), signal: o.signal });
+  }
+  refused(status: number, body: string): ProviderError {
+    return new ProviderError(explainStatus(status, this.noKey(body), !!this.deviceUrl), status);
+  }
+
   private async listRaw(): Promise<ModelInfo[]> {
     if (this.isOllama) return ollamaModels(this.baseUrl, this.headers());
     if (this.profile.cloud) {
@@ -185,6 +196,7 @@ export class Provider {
           type: m.type,
           contextWindow: m.context_length ?? m.max_model_len ?? m.context_window ?? m.meta?.n_ctx_train ?? undefined,
           owner: m.owned_by,
+          edits: /^image-to-image$/i.test(String(m.type ?? '')) || (Array.isArray(m.supported) && m.supported.some((x: any) => /image editing/i.test(String(x)))) || undefined,
           vision: typeof m.vision === 'boolean' ? m.vision : typeof m.supports_vision === 'boolean' ? m.supports_vision : undefined,
           chat:
             typeof m.supports_chat === 'boolean'

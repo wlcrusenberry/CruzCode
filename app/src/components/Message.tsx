@@ -4,9 +4,9 @@ import { memo, useMemo, useState } from 'react';
 import clsx from 'clsx';
 import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, Pencil, RefreshCw, Brain, Terminal, FileText, FilePen, Search, Globe, ListTodo, Bot, AlertTriangle, FolderTree, Wrench, ShieldQuestion, Code2, FileCode2, Image as ImageIcon, Boxes, Network, Paperclip, CircleStop, Info, Sparkles, ShieldCheck, ShieldAlert, Users, Loader2, X, Circle, TerminalSquare, Trash2, Download } from 'lucide-react';
 import { Markdown } from './Markdown';
-import { Button, copyText, Spinner, fmtBytes } from './ui';
+import { Button, copyText, Modal, Spinner, fmtBytes } from './ui';
 import { InstallButtons, InstallDetails } from './InstallAsk';
-import { api, attachmentUrl } from '../api';
+import { api, attachmentUrl, fileToBase64, saveFile } from '../api';
 import { useStore, siblings } from '../store';
 import { restoreItem } from '../lib/trash';
 import type { Block, Conversation, Node } from '../types';
@@ -187,6 +187,8 @@ function AssistantMessage({ node, conv, live, isLast, versionOf }: { node: Node;
               return <KeptNote key={i} id={b.id} label={b.label} count={b.count} />;
             case 'checkpoint':
               return <CheckpointNote key={i} id={b.id} added={b.added} changed={b.changed} removed={b.removed} />;
+            case 'picture':
+              return <PictureCard key={i} b={b} />;
             case 'route':
               return (
                 <div key={i} className="flex w-fit items-center gap-1.5 rounded-full border border-line bg-bg-2 px-2.5 py-1 text-[12px] text-fg-2" title="Auto picked this model for the task">
@@ -251,7 +253,7 @@ function AssistantMessage({ node, conv, live, isLast, versionOf }: { node: Node;
       </div>
       {!streaming && (
         <div className={clsx('mt-2 flex items-center gap-0.5 transition-opacity', isLast ? 'opacity-100' : 'opacity-0 group-hover/msg:opacity-100 focus-within:opacity-100')}>
-          <CopyBtn text={text} />
+          {text && <CopyBtn text={text} />}
           <button title={`Regenerate (${kbd('⌘R')})`} onClick={regenerate} className="rounded-md p-1.5 text-muted hover:bg-hover hover:text-fg">
             <RefreshCw size={14} />
           </button>
@@ -262,6 +264,39 @@ function AssistantMessage({ node, conv, live, isLast, versionOf }: { node: Node;
             {node.usage?.completion && node.ms ? ` · ${Math.round(node.usage.completion / (node.ms / 1000))} tok/s` : ''}
           </span>
         </div>
+      )}
+    </div>
+  );
+}
+
+/** A picture made in the chat: click for the full size, or save it. */
+export function PictureCard({ b }: { b: Extract<Block, { t: 'picture' }> }) {
+  const [full, setFull] = useState(false);
+  const [gone, setGone] = useState(false);
+  const url = attachmentUrl(b.att.id);
+  const [w, h] = b.size.split('x').map(Number);
+  const save = async () => {
+    try {
+      const r = await fetch(url);
+      if (!r.ok) throw new Error('This picture is no longer on this computer.');
+      await saveFile(b.att.name, await fileToBase64(await r.blob()));
+    } catch (e: any) {
+      useStore.getState().toast(e.message, 'err');
+    }
+  };
+  if (gone) return <div className="rounded-xl border border-line bg-bg-2 px-4 py-3 text-[13px] text-muted">This picture is no longer on this computer.</div>;
+  return (
+    <div className="flex w-fit max-w-full flex-col gap-1.5">
+      <button onClick={() => setFull(true)} title="Show full size" className="overflow-hidden rounded-xl border border-line">
+        <img src={url} alt={b.prompt} width={w || undefined} height={h || undefined} onError={() => setGone(true)} className="block h-auto max-h-[60vh] w-auto max-w-full" />
+      </button>
+      <Button size="sm" variant="outline" className="w-fit" onClick={() => void save()}>
+        <Download size={13} /> Save picture
+      </Button>
+      {full && (
+        <Modal title="Picture" width={1400} onClose={() => setFull(false)}>
+          <img src={url} alt={b.prompt} className="mx-auto max-h-[78vh] max-w-full" />
+        </Modal>
       )}
     </div>
   );

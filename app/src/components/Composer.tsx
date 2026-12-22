@@ -6,7 +6,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { CheckBadge } from './ModelCheck';
 import clsx from 'clsx';
 import { create } from 'zustand';
-import { ArrowUp, Square, Paperclip, X, FileText, Globe, Code2, MessageSquare, Folder, ChevronDown, Check, Settings2, Eye, Wrench, Brain, Loader2, Sparkles, AlertTriangle } from 'lucide-react';
+import { ArrowUp, Square, Paperclip, X, FileText, Globe, Code2, MessageSquare, Folder, ChevronDown, Check, Settings2, Eye, Wrench, Brain, Loader2, Sparkles, AlertTriangle, Image as ImageIcon } from 'lucide-react';
 import { api, fileToBase64, attachmentUrl } from '../api';
 import { isBuild } from '../lib/appstate';
 import { MODE_INFO } from './BuildModes';
@@ -19,6 +19,7 @@ import { codeFitness, type BenchScore } from '../lib/fitness';
 import { TiinyHint } from './TiinyHint';
 import { useRoom } from '../lib/room';
 import { openModels } from '../lib/tiiny';
+import { makesPictures } from '@engine/tiinyview.ts';
 
 export type Pending = { key: string; name: string; size: number; uploading: boolean; att?: Attachment; preview?: string; error?: string };
 
@@ -178,7 +179,7 @@ export function Composer({ conv, editing, onCancelEdit, onEditLast, autoFocus, p
         </div>
       )}
       {mode === 'project' && <FitnessNote conv={conv} />}
-      <TiinyHint conv={conv} text={text} attachments={files.flatMap((f) => (f.att ? [f.att.id] : []))} mode={mode} off={busy || !!editing} />
+      <TiinyHint conv={conv} text={text} attachments={files.flatMap((f) => (f.att ? [f.att.id] : []))} mode={mode} off={busy || !!editing || !!conv?.build} />
       <textarea
         data-tour="composer"
         id="composer"
@@ -329,10 +330,12 @@ export function ModelPicker({ conv, up = true }: { conv: Conversation | null; up
   const model = conv?.model || draft.model || (autoDefault ? '@auto' : ac?.profile?.model) || '';
   const isAuto = model === '@auto';
   const status = ac?.conn;
-  const pick = async (profile: string, id: string) => {
+  const chatting = (conv?.mode ?? draft.mode) === 'chat' && !(conv?.build ?? draft.build);
+  const pick = async (profile: string, id: string, picture = false) => {
     setOpen(false);
     if (conv) await api(`/api/conversations/${conv.id}/update`, { profile, model: id });
     else useStore.setState({ draft: { ...useStore.getState().draft, model: id, profile } });
+    if (picture) return; // for this chat only: new chats and Code mode need a model that writes
     // also make it the default for new chats
     if (id === '@auto') await api('/api/config', { autoRoute: true });
     else await api('/api/config', { profiles: { [profile]: { model: id } }, activeProfile: profile, autoRoute: false });
@@ -369,6 +372,7 @@ export function ModelPicker({ conv, up = true }: { conv: Conversation | null; up
             {server.profiles.map((p) => {
               const c = server.conn[p.name];
               const models = (c?.models ?? []).filter((m) => m.type !== 'embedding' && m.chat !== false && m.id.toLowerCase().includes(q.toLowerCase()));
+              const painters = p.type === 'tiiny' && chatting ? (c?.models ?? []).filter((m) => makesPictures(m) && m.id.toLowerCase().includes(q.toLowerCase())) : [];
               return (
                 <div key={p.name} className="mb-1">
                   <div className="flex items-center gap-2 px-2.5 pt-2 pb-1 text-[11px] font-semibold tracking-wide text-muted uppercase">
@@ -399,6 +403,16 @@ export function ModelPicker({ conv, up = true }: { conv: Conversation | null; up
                           <CheckBadge k={`${p.name}/${m.id}`} />
                         </>
                       }
+                    />
+                  ))}
+                  {painters.map((m) => (
+                    <ModelRow
+                      key={m.id}
+                      active={profileName === p.name && model === m.id}
+                      onClick={() => pick(p.name, m.id, true)}
+                      title={m.id}
+                      sub={m.edits ? 'Makes and changes pictures: every message becomes one' : 'Makes pictures: every message becomes one'}
+                      badges={<ImageIcon size={12} className="text-muted" aria-label="Makes pictures" />}
                     />
                   ))}
                 </div>

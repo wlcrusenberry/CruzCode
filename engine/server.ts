@@ -13,7 +13,10 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawnSync } from 'node:child_process';
 import { HOME, VERSION, loadConfig, loadGlobalConfig, saveGlobalConfig, DEFAULT_CONFIG, endpointOf, DEFAULT_UPDATE_FEED, newerVersion, AUTO_APPROVE_NOTICE } from './config.ts';
 import type { Config, Profile } from './config.ts';
-import { Provider, friendly, notChatError } from './provider.ts';
+import { Provider, canChat, friendly, notChatError } from './provider.ts';
+import { makesPictures } from './tiinyview.ts';
+import { makePicture, pictureName, sizeFor, wanted } from './pictures.ts';
+import type { Wanted } from './pictures.ts';
 import { openInstaller } from './installer.ts';
 import type { ContentPart, ModelInfo } from './provider.ts';
 import { Agent } from './agent.ts';
@@ -1198,12 +1201,81 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     run: runBot,
     ask: async (messages) => (await quickModel().chat(messages, [], { noTools: true, maxTokens: 2500, temperature: 0.4 })).content,
   });
+  /** The picture this message asks for and the model that will make it, or null: then it is an ordinary message. */
+  type PictureJob = Wanted & { profile: string; model: string; edits: boolean; whole: string };
+  const pictureFor = async (c: Conversation, text: string, atts: Attachment[], parent: string | null): Promise<PictureJob | null> => {
+    if (c.mode !== 'chat' || c.build || c.via || botOf(c)) return null;
+    const g = globalCfg();
+    const mine = c.profile && g.profiles[c.profile] ? c.profile : activeNow();
+    const names = (c.model === AUTO ? [mine, ...Object.keys(g.profiles).filter((n) => n !== mine)] : [mine]).filter((n) => g.profiles[n]?.type === 'tiiny');
+    if (!names.length) return null;
+    // an image model chosen for this chat: every message is a picture
+    let picked: ModelInfo | undefined;
+    if (c.model && c.model !== AUTO && c.model !== 'auto') {
+      picked = conn.get(mine)?.models.find((m) => m.id === c.model);
+      if (!picked && !canChat({ id: c.model })) picked = { id: c.model, chat: false, type: 'Text-to-Image', edits: true }; // chosen earlier, not loaded now
+      if (picked && !makesPictures(picked)) picked = undefined;
+    }
+    const last = parent ? c.nodes[parent]?.blocks?.find((x) => x.t === 'picture') : undefined;
+    const before = last?.t === 'picture' ? { prompt: last.prompt, id: last.att.id } : undefined;
+    const images = atts.filter((a) => a.kind === 'image').map((a) => a.id);
+    const ask = (edits: boolean) => wanted({ text, images, before, always: !!picked, edits });
+    if (!ask(true)) return null;
+    const find = () => {
+      const all = names.flatMap((n) => {
+        const list = conn.get(n)?.models ?? [];
+        const knows = list.some((m) => m.loaded); // through TiinyOS nothing says what is loaded, and only loaded models are listed
+        return list.filter((m) => makesPictures(m) && (m.loaded || !knows)).map((m) => ({ profile: n, m }));
+      });
+      return all.find((x) => x.m.edits) ?? all[0];
+    };
+    let by = picked ? { profile: mine, m: picked } : find();
+    if (!by) {
+      // it may have been loaded a moment ago
+      await Promise.all(names.map((n) => checkConnection(n)));
+      by = find();
+    }
+    if (!by) return null;
+    const edits = !!by.m.edits;
+    const w = ask(edits)!;
+    return { ...w, profile: by.profile, model: by.m.id, edits, whole: before && w.from[0] === before.id ? `${before.prompt}. ${w.prompt}` : w.prompt };
+  };
+  const drawPicture = async (run: Run, asst: Node, provider: Provider, job: PictureJob) => {
+    if (job.from.length && !job.edits) throw new Error(`${job.model} makes pictures from words only, so it can’t change a picture you give it. Load an image model that lists “Image Editing” on the Tiiny Models page, or send the message without the picture.`);
+    const size = sizeFor(job.whole);
+    const began = Date.now();
+    const tell = () => {
+      const s = Math.round((Date.now() - began) / 1000);
+      run.status = `Making your picture${s < 5 ? '' : s < 60 ? ` · ${s} s` : ` · ${Math.floor(s / 60)} min ${s % 60} s`}…`;
+      broadcast({ type: 'status', conv: run.convId, node: asst.id, text: run.status });
+    };
+    tell();
+    const clock = setInterval(tell, 1000);
+    try {
+      const images = job.from.map((id) => store.findAttachment(id)).filter((a): a is Attachment => !!a).map((a) => `data:${a.mime || 'image/png'};base64,${fs.readFileSync(store.attachmentPath(a)).toString('base64')}`);
+      const pic = await makePicture(provider, { prompt: job.prompt, size, images, signal: run.abort.signal });
+      if (run.stopped) return;
+      const att = store.saveAttachment(pictureName(job.prompt, pic.ext), pic.mime, pic.data, 'image');
+      asst.attachments = [att]; // so deleting or backing up the chat takes the picture along
+      run.blocks.push({ t: 'picture', att, prompt: job.whole, size });
+    } finally {
+      clearInterval(clock);
+    }
+  };
   const startTurn = async (b: any): Promise<{ conv: string; node: string }> => {
     const c = (b.conv ? store.getConversation(String(b.conv)) : undefined) ?? newConversation(b);
     const g0 = globalCfg();
     let routed: ReturnType<typeof routeTask> = null;
     const retryUser = b.retryOf ? c.nodes[String(b.retryOf)] : undefined;
-    if (c.model === AUTO) {
+    const askedBefore = retryUser ?? (b.regenerate ? c.nodes[c.nodes[String(b.regenerate)]?.parent ?? ''] : undefined);
+    const pic = await pictureFor(
+      c,
+      askedBefore ? askedBefore.content : String(b.text ?? ''),
+      askedBefore ? (askedBefore.attachments ?? []) : (((b.attachments ?? []) as string[]).map((id) => store.findAttachment(id)).filter(Boolean) as Attachment[]),
+      askedBefore ? askedBefore.parent : b.editOf ? (c.nodes[String(b.editOf)]?.parent ?? null) : c.current,
+    );
+    if (c.mode === 'project' && conn.get(c.profile ?? activeNow())?.models.some((m) => m.id === c.model && makesPictures(m))) throw new Error(`${c.model} makes pictures and can’t work in Code mode. Choose a chat model from the model menu.`);
+    if (c.model === AUTO && !pic) {
       // Auto: pick the best model for this message from every connected server
       const prevUser = retryUser ?? (b.regenerate ? c.nodes[c.nodes[String(b.regenerate)]?.parent ?? ''] : undefined);
       const text = prevUser ? prevUser.content : String(b.text ?? '');
@@ -1221,9 +1293,11 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
             : 'Auto only uses models on your own devices, and none is connected. To use a cloud service, pick its model from the model menu.',
         );
     }
-    const agent = await agentFor(routed ? { ...c, profile: routed.profile, model: routed.model } : c);
+    const agent = await agentFor(pic ? { ...c, profile: pic.profile, model: pic.model } : routed ? { ...c, profile: routed.profile, model: routed.model } : c);
     const provider = agent.provider;
-    if (provider.model === 'auto') await provider.resolveModel();
+    if (pic) {
+      // an image model has nothing to describe: no context size, no tools
+    } else if (provider.model === 'auto') await provider.resolveModel();
     else await provider.describeModel();
 
     let userNode: Node;
@@ -1262,7 +1336,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     const asst: Node = { id: store.newId('n'), parent: userNode.id, role: 'assistant', createdAt: Date.now(), content: '', blocks: [], model: provider.model, route: routed?.reason, routeKind: routed?.task.kind, routeProfile: routed?.profile, interrupted: true };
     c.nodes[asst.id] = asst;
     c.current = asst.id;
-    if (!routed) c.model = provider.model;
+    if (!routed && !pic) c.model = provider.model;
     store.saveConversation(c);
 
     const run: Run = { convId: c.id, nodeId: asst.id, agent, blocks: routed ? [{ t: 'route', text: routed.reason }] : [], startedAt: Date.now(), status: 'Thinking…', stopped: false, changed: new Set(), worked: false, abort: new AbortController() };
@@ -1295,7 +1369,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     };
     const saver = setInterval(checkpoint, CHECKPOINT_MS);
     let release = () => {};
-    const profName = routed?.profile ?? (c.profile && globalCfg().profiles[c.profile] ? c.profile : activeNow());
+    const profName = pic?.profile ?? routed?.profile ?? (c.profile && globalCfg().profiles[c.profile] ? c.profile : activeNow());
     const prof = globalCfg().profiles[profName];
     const limit = Math.max(1, Number((globalCfg() as any).parallelPerServer) || (prof?.type === 'tiiny' ? 1 : 2));
     log('info', `turn start · conv ${c.id} · ${c.mode} · ${provider.model}${routed ? ` (auto: ${routed.reason})` : ''}`);
@@ -1340,6 +1414,12 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
         agent.load(history.map((m) => ({ ...m })) as any);
         baseLen = agent.messages.length;
         comp = agent.compactions;
+        if (pic) {
+          await drawPicture(run, asst, provider, pic);
+          // what a chat model reads later, so "what did you just make?" has an answer
+          if (!run.stopped) agent.messages.push({ role: 'user', content: userNode.content }, { role: 'assistant', content: `[A picture was made with ${pic.model} and shown to the user. Its description: ${pic.whole}]` });
+          return;
+        }
         let vec: number[] | null = null;
         const kb = Math.floor(provider.contextWindow * 3.5 * 0.35);
         const kbId = knowledgeIdOf(c);

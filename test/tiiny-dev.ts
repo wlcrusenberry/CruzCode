@@ -14,6 +14,8 @@ f.install('acme/tiny-chat', { need_update: true });
 f.install('Qwen/Qwen3-VL-8B');
 f.install('me/my-own-model', { display_name: 'My own model', type: 'Text Generation', npu_usage: 20 });
 f.load('Qwen/Qwen3-30B-A3B');
+f.sw.pictureMs = 4000;
+if (process.env.FAKE_PICTURES) f.install('Qwen/Qwen-Image-2.1'), f.load('Qwen/Qwen-Image-2.1'); // makes 8x8 orange squares
 Object.assign(process.env, { CRUZ_HOME: tmp('cruz-td-home-'), CRUZ_DATA: tmp('cruz-td-data-'), CRUZ_PROJECTS_DIR: tmp('cruz-td-projects-'), CRUZ_VAULT: 'file', CRUZ_NO_AUTO_MODEL_CHECK: '1' });
 process.env.CRUZ_GUI_PORT ??= '47323';
 process.env.CRUZ_GUI_TOKEN ??= 'devtoken';

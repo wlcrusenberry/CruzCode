@@ -345,3 +345,6 @@ export function whyNot(m: Row, action: Action, c: Ctx): string {
       return '';
   }
 }
+
+/** Does this model make pictures? (a model as connections list it) */
+export const makesPictures = (m: { chat?: boolean; type?: string }) => m.chat === false && /^\s*(?:text|image)-to-image\s*$/i.test(m.type ?? '');

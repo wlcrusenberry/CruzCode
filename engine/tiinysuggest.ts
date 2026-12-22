@@ -22,6 +22,8 @@ const MAKE = '(?:make|create|generate|produce|draw|paint|sketch|design|render|il
 const near = (thing: string) => new RegExp(`\\b${MAKE}\\b[^.?!\\n]{0,50}\\b(?:${thing})\\b`, 'i');
 const IMAGE = near('image|picture|photo|photograph|illustration|artwork|portrait|painting|drawing|wallpaper|poster|logo');
 const DRAW = /^\s*(?:please\s+)?(?:draw|paint|sketch)\s+(?:me\s+)?(?:an?|the|some|my)\b/i;
+/** Changing a picture they attached. */
+const EDIT = /\b(?:remove|erase|replace|change|swap|recolou?r|colou?ri[sz]e|brighten|darken|blur|restore|retouch|restyle|turn|add)\b[^.?!\n]{0,60}\b(?:background|photo|photograph|picture|image|sky|colou?rs?|hair|shirt|dress|lighting|painting|cartoon|sketch|watermark|person|people|face)\b/i;
 const VIDEO = near('video|movie clip|video clip|short film');
 const MUSIC = near('music|melody|soundtrack|jingle|instrumental|beat|song');
 const THREE_D = /\b3-?d (?:model|mesh|object|asset|print)\b|\b(?:stl|glb|gltf) file\b/i;
@@ -29,7 +31,7 @@ const SPEECH = /\b(?:text[- ]to[- ]speech|voice-?over|read (?:this|it|that|the [
 const TRANSCRIBE = /\b(?:transcribe|transcription of|speech[- ]to[- ]text)\b/i;
 /** Talking about it, or asking for words or code around it, isn't a request to make it. */
 const ABOUT = /^\s*(?:how|what|why|when|who|which|where|is|are|does|do|did|should|explain|tell me|summari[sz]e)\b/i;
-const NOT_MEDIA = /\b(?:app|application|website|web ?page|page|component|gallery|slider|carousel|script|function|class|code|program|docker|disk|container|html|css|svg|react|python|javascript|canvas|chart|diagram|prompts?|ideas?|captions?|titles?|descriptions?|alt text|lyrics|outline|storyboard|game|player|editor|upload|button|database|api)\b/i;
+const NOT_MEDIA = /\b(?:app|application|website|web ?page|page|component|gallery|slider|carousel|script|function|class|code|program|docker|disk|container|html|css|svg|ascii|react|python|javascript|canvas|chart|diagram|prompts?|ideas?|captions?|titles?|descriptions?|alt text|lyrics|outline|storyboard|game|player|editor|upload|button|database|api)\b/i;
 const AUDIO_FILE = /\.(?:mp3|wav|m4a|flac|ogg|aac|opus)$/i;
 
 export type Request = { text: string; mode: 'chat' | 'project'; images: number; names?: string[]; attachedChars: number };
@@ -44,7 +46,7 @@ export function needOf(r: Request): Need {
       if (THREE_D.test(t) && (r.images > 0 || new RegExp(`\\b${MAKE}\\b`, 'i').test(t))) return '3d';
       if (VIDEO.test(t)) return 'video';
       if (MUSIC.test(t)) return 'music';
-      if (IMAGE.test(t) || DRAW.test(t)) return 'image';
+      if (IMAGE.test(t) || DRAW.test(t) || (r.images > 0 && EDIT.test(t) && !/\b(?:text|table|list|words|caption)\b/i.test(t))) return 'image';
     }
   }
   return classify({ text: t, mode: r.mode, hasImages: r.images > 0, attachedChars: r.attachedChars }).kind;
@@ -92,7 +94,7 @@ export type Suggestion = {
   text: string;
   size?: number;
   npu?: number;
-  /** A model CruzCode can chat with. Picture, sound, video and 3D models run in TiinyOS, not in a CruzCode chat. */
+  /** A model CruzCode can chat with. Picture models draw into the chat; sound, video and 3D models run in TiinyOS. */
   chat: boolean;
 };
 
@@ -135,6 +137,11 @@ export function suggest(o: Input): Suggestion | null {
 
   // pictures, sound, video, 3D: a chat model can't do it, so say what can
   if (making) {
+    if (need === 'image') {
+      if (loaded) return make('see', loaded.m, `${loaded.m.name} on your Tiiny will make this picture here in the chat.`);
+      if (installed) return make('load', installed.m, `To make pictures here, load ${installed.m.name} on your Tiiny first (${cost(installed.m)}).`);
+      return store(true, -Infinity);
+    }
     const where = 'CruzCode chats can’t run this kind of model: use it from TiinyOS.';
     if (loaded) return make('see', loaded.m, `${loaded.m.name} on your Tiiny is loaded and made for ${job}. ${where}`);
     if (installed) return make('load', installed.m, `This needs a model for ${job}. ${installed.m.name} is on your Tiiny but not loaded (${cost(installed.m)}). ${where}`);
@@ -176,7 +183,7 @@ export function suggest(o: Input): Suggestion | null {
     if (!only && top.s < beat + STORE_CLEARLY) return null;
     const m = top.m;
     const lead = only ? `Nothing on your Tiiny is made for ${job}.` : `For ${job}, a model in the Tiiny store would do clearly better.`;
-    const tail = making ? ' CruzCode chats can’t run this kind of model: use it from TiinyOS.' : '';
+    const tail = need === 'image' ? ' Once it is loaded, CruzCode makes pictures right in the chat.' : making ? ' CruzCode chats can’t run this kind of model: use it from TiinyOS.' : '';
     if (!room(m)) return make('see', m, `${lead} ${m.name} would suit (${cost(m)}), but it needs ${gb(shortBy(bytesLeft(m), o.free!))} more free space.${tail}`);
     const after = o.free !== undefined && m.size ? `, leaving ${gb(o.free - m.size)} free` : '';
     return make('download', m, making ? `${lead} ${m.name} is, and it’s in the store (${cost(m)}${after}).${tail}` : `${lead} ${m.name} is in the store: ${why(m)} (${cost(m)}${after}).${tail}`);

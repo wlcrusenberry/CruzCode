@@ -74,6 +74,9 @@ export async function startFakeTiiny(o: { port?: number; key?: string } = {}) {
     neverFits: false,
     /** hold a model as busy from the moment another one is stopped */
     onStop: undefined as ((id: string) => void) | undefined,
+    /** what /v1/images/generations does */
+    picture: 'b64' as 'b64' | 'url' | 'plain' | 'noSize' | 'fails',
+    pictureMs: 0,
     onDelete: undefined as ((id: string) => void) | undefined,
   };
   const catalog = structuredClone(CATALOG);
@@ -110,7 +113,7 @@ export async function startFakeTiiny(o: { port?: number; key?: string } = {}) {
     last = Date.now();
     if (sw.perSecond) advance(sw.perSecond * secs);
 
-    if (p === '/v1/models') return json(200, { data: [...rows.values()].filter((r) => !['downloading', 'error', 'download_stop'].includes(r.status)).map((r) => ({ id: r.id, type: r.type ?? catalog.find((m) => m.model_id === r.id)?.type })) });
+    if (p === '/v1/models') return json(200, { data: [...rows.values()].filter((r) => !['downloading', 'error', 'download_stop'].includes(r.status)).map((r) => ({ id: r.id, type: r.type ?? catalog.find((m) => m.model_id === r.id)?.type, supported: catalog.find((m) => m.model_id === r.id)?.supported })) });
     if (p === '/v1/chat/completions') {
       const j = JSON.parse(body || '{}');
       if (!running.has(j.model)) return json(404, { error: { message: `"${j.model}" is not loaded.` } });
@@ -119,6 +122,18 @@ export async function startFakeTiiny(o: { port?: number; key?: string } = {}) {
       res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'Hello from the fake Tiiny.' } }] })}\n\n`);
       res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`);
       return res.end('data: [DONE]\n\n');
+    }
+    if (p === '/files/made.png') return res.writeHead(200, { 'content-type': 'image/png' }), res.end(PNG);
+    if (p === '/v1/images/generations') {
+      if (req.method !== 'POST') return json(405, { detail: 'Method Not Allowed' });
+      const j = JSON.parse(body || '{}');
+      if (!running.has(j.model)) return json(404, { error: { message: `"${j.model}" is not loaded.` } });
+      if (sw.pictureMs) await new Promise((r) => setTimeout(r, sw.pictureMs));
+      if (sw.picture === 'fails') return json(500, { error: { message: `out of memory for ${key}` } });
+      if (sw.picture === 'noSize' && j.size) return json(400, { error: { message: 'size is not supported by this model' } });
+      if (sw.picture === 'plain') return json(200, { data: [{ b64_json: Buffer.from('<html>').toString('base64') }] });
+      if (sw.picture === 'url') return json(200, { data: [{ url: 'http://inside.device:9/files/made.png' }] });
+      return json(200, { created: 1, data: [{ b64_json: PNG.toString('base64') }] });
     }
     if (p === '/api/v1/sys/storage') return sw.noStorage ? json(500, { detail: 'disk service is off' }) : json(200, { data: { total_bytes: sw.total, used_bytes: sw.used, remaining_bytes: sw.total - sw.used } });
     if (p === '/api/v1/models/online_models') return sw.storeDown ? json(503, { error: 'The store is offline' }) : json(200, catalog);

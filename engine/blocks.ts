@@ -23,6 +23,8 @@ export type Block =
   | { t: 'checkpoint'; id: string; added: number; changed: number; removed: number }
   /** `load`: the model isn't loaded on this Tiiny connection, so the message offers to load it. */
   | { t: 'error'; text: string; load?: { profile: string; model: string } }
+  /** A picture an image model made. `prompt` is the whole description, for "another one". */
+  | { t: 'picture'; att: { id: string; name: string; mime: string; size: number }; prompt: string; size: string }
   | { t: 'ask'; id: string; req: AskReq; answer?: string }
   /** Team mode: the agents working on parts of the task at the same time. */
   | { t: 'team'; workers: TeamWorker[]; note?: string };

@@ -234,6 +234,7 @@ export function conversationMarkdown(c: Conversation): string {
       for (const b of n.blocks ?? []) {
         if (b.t === 'text') lines.push(b.text);
         else if (b.t === 'tool') lines.push(`> **${b.name}** ${b.summary ?? ''}${b.result ? `\n> \`\`\`\n> ${b.result.split('\n').slice(0, 8).join('\n> ')}\n> \`\`\`` : ''}`);
+        else if (b.t === 'picture') lines.push(`_Picture: ${b.att.name}_`);
         else if (b.t === 'error') lines.push(`> ⚠️ ${b.text}`);
       }
     }

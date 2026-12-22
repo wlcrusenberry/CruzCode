@@ -80,12 +80,16 @@ describe('what is suggested', () => {
     assert.match(full.text, /needs 3\.0 GB more free space/);
   });
 
-  test('pictures: the image model, saying a CruzCode chat can’t run it', () => {
+  test('pictures: the image model, saying the chat makes them once it is loaded', () => {
     const none = ask('draw a cat in a spacesuit', { rows: rows([Q30], [Q30]) })!;
     assert.deepEqual([none.action, none.id, none.chat], ['download', IMG, false]);
     const has = ask('draw a cat in a spacesuit', { rows: rows([Q30, IMG], [Q30]) })!;
     assert.deepEqual([has.action, has.id], ['load', IMG]);
-    assert.match(has.text, /use it from TiinyOS/);
+    assert.match(has.text, /To make pictures here, load/);
+    const ready = ask('draw a cat in a spacesuit', { rows: rows([Q30, IMG], [Q30, IMG]) })!;
+    assert.deepEqual([ready.action, ready.id], ['see', IMG]);
+    assert.match(ready.text, /will make this picture here in the chat/);
+    assert.match(ask('make a short video of a cat', { rows: rows([Q30], [Q30]), free: 900 * GB })?.text ?? '', /use it from TiinyOS/);
   });
 
   test('quiet when another connection does as well, when it is on its way, or when the store is unknown', () => {
