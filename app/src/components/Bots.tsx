@@ -183,27 +183,29 @@ export function BotPage({ id, draft }: { id: string; draft?: Draft }) {
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(0);
   const knowledge = useRef<HTMLInputElement>(null);
-  const loaded = useRef(!!saved || isNew || unsaved.has(id));
+  // only what the user changed here is kept; an untouched page follows changes made elsewhere (a phone)
+  const edited = useRef(isNew || unsaved.has(id));
   useEffect(() => {
-    if (isNew ? f.name || f.instructions : saved && JSON.stringify(pick(saved)) !== JSON.stringify(f)) unsaved.set(id, f);
-    else if (saved || isNew) unsaved.delete(id);
-  }, [f, saved]);
-  useEffect(() => {
-    if (saved && !loaded.current) ((loaded.current = true), setF(pick(saved)));
+    if (!edited.current && saved) setF(pick(saved));
   }, [saved]);
+  useEffect(() => {
+    if (edited.current && (f.name || f.instructions)) unsaved.set(id, f);
+    else unsaved.delete(id);
+  }, [f]);
   useEffect(() => {
     void api<{ skills: any[] }>('/api/skills').then((r) => setSkills(r.skills.filter((s) => !s.disabled))).catch(() => {});
   }, []);
   if (!server) return null;
   if (!isNew && !saved) return <div className="p-10 text-muted">This bot no longer exists.</div>;
-  const set = (p: Partial<BotFields>) => setF((x) => ({ ...x, ...p }));
+  const set = (p: Partial<BotFields>) => ((edited.current = true), setF((x) => ({ ...x, ...p })));
   const dirty = isNew || JSON.stringify(pick(saved!)) !== JSON.stringify(f);
   const save = async (): Promise<Bot | null> => {
     setBusy(true);
     try {
       const r = await api<{ bot: Bot }>(isNew ? '/api/bots' : `/api/bots/${id}/update`, { ...f, profile: f.profile ?? '', model: f.model ?? '' });
-      setF(pick(r.bot));
+      edited.current = false;
       unsaved.delete(id);
+      setF(pick(r.bot));
       if (isNew) open(r.bot.id);
       else useStore.getState().toast('Saved', 'ok');
       return r.bot;

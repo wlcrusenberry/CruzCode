@@ -78,7 +78,7 @@ export function Modal({ title, onClose, children, width = 560, footer, bare }: {
         aria-modal="true"
         aria-labelledby={title ? label : undefined}
         tabIndex={-1}
-        onInput={(e) => e.target instanceof HTMLTextAreaElement && (wrote.current = !!e.target.value.trim())}
+        onInput={(e) => e.target instanceof HTMLTextAreaElement && e.target.closest('[role=dialog]') === box.current && (wrote.current = !!e.target.value.trim())}
         className="fade-in flex max-h-[84vh] w-full outline-none flex-col overflow-hidden rounded-2xl border border-line bg-panel shadow-pop [html[data-device=phone]_&]:h-full [html[data-device=phone]_&]:max-h-none [html[data-device=phone]_&]:!max-w-none [html[data-device=phone]_&]:rounded-none [html[data-device=phone]_&]:border-0 [html[data-device=phone]_&]:pt-[env(safe-area-inset-top)] [html[data-device=phone]_&]:pb-[env(safe-area-inset-bottom)]"
         style={{ maxWidth: width }}
       >

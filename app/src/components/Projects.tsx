@@ -55,10 +55,12 @@ export function ProjectsList() {
   );
 }
 
+const unsavedInstr = new Map<string, string>();
+
 export function ProjectPage({ id }: { id: string }) {
   const server = useStore((s) => s.server);
   const p = server?.projects.find((x) => x.id === id);
-  const [instr, setInstr] = useState<string | null>(null);
+  const [instr, setInstr] = useState<string | null>(() => unsavedInstr.get(id) ?? null);
   const [uploading, setUploading] = useState(0);
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState('');
@@ -73,14 +75,19 @@ export function ProjectPage({ id }: { id: string }) {
   useEffect(() => {
     if (p) useStore.setState({ draft: { ...useStore.getState().draft, folder: p.folder ?? null } });
   }, [p?.folder]);
-  // instructions are saved when you leave the box, or the page
-  const typed = useRef<string | null>(null);
-  typed.current = instr !== null && p && instr !== p.instructions ? instr : null;
+  // instructions are saved when you leave the box, or the page; if that fails they wait here for the next try
+  const typed = (t: string) => (unsavedInstr.set(id, t), setInstr(t));
   const saveInstr = () => {
-    const t = typed.current;
-    if (t === null) return;
-    typed.current = null;
-    void api(`/api/projects/${id}/update`, { instructions: t }).then(() => setInstr((x) => (x === t ? null : x))).catch((e) => useStore.getState().toast(`The instructions weren’t saved: ${e.message}`, 'err'));
+    const t = unsavedInstr.get(id);
+    if (t === undefined) return;
+    void api(`/api/projects/${id}/update`, { instructions: t }).then(
+      () => {
+        if (unsavedInstr.get(id) !== t) return; // more was typed meanwhile
+        unsavedInstr.delete(id);
+        setInstr(null);
+      },
+      (e) => useStore.getState().toast(`The instructions weren’t saved: ${e.message}`, 'err'),
+    );
   };
   useEffect(() => saveInstr, []);
   if (!server) return null;
@@ -169,7 +176,7 @@ export function ProjectPage({ id }: { id: string }) {
           className={inputCls + ' h-36 resize-y text-[13px]'}
           value={instr ?? p.instructions}
           placeholder="e.g. Use TypeScript and Tailwind. Explain changes briefly."
-          onChange={(e) => setInstr(e.target.value)}
+          onChange={(e) => typed(e.target.value)}
           onBlur={saveInstr}
         />
         <div className="mt-6 mb-1 flex items-center justify-between">
@@ -367,7 +374,7 @@ export function NewProjectModal() {
     >
       <div className="space-y-4 p-5">
         <Field label="Name">
-          <input autoFocus className={inputCls} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && name.trim() && create()} />
+          <input autoFocus className={inputCls} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && name.trim() && (e.preventDefault(), void create())} />
         </Field>
         <Field label="What is it about? (optional)">
           <input className={inputCls} value={desc} onChange={(e) => setDesc(e.target.value)} />

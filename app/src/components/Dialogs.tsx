@@ -34,7 +34,7 @@ export function SearchModal() {
           onKeyDown={(e) => {
             if (e.key === 'ArrowDown') (e.preventDefault(), setI((x) => Math.min(x + 1, list.length - 1)));
             if (e.key === 'ArrowUp') (e.preventDefault(), setI((x) => Math.max(x - 1, 0)));
-            if (e.key === 'Enter' && list[i]) open(list[i].id);
+            if (e.key === 'Enter' && list[i]) (e.preventDefault(), open(list[i].id)); // or the rest of the key press lands where focus goes back to
           }}
           placeholder="Search your conversations…"
           className="h-13 flex-1 bg-transparent py-4 text-[15px] outline-none placeholder:text-muted"

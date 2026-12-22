@@ -1,5 +1,5 @@
 // The window: sidebar, the main view (chat, projects), the right panel, dialogs, and keyboard shortcuts.
-import { AskHost, PreviewLinks } from './components/Ask';
+import { AskHost, PreviewLinks, asking } from './components/Ask';
 import { BotsPage, BotPage } from './components/Bots';
 import { useEffect } from 'react';
 import { chatToCode } from './lib/tocode';
@@ -152,6 +152,7 @@ export function App() {
 }
 
 function runCommand(cmd: string) {
+  if (asking()) return;
   const st = useStore.getState();
   switch (cmd) {
     case 'new':
@@ -209,6 +210,7 @@ function runCommand(cmd: string) {
 }
 
 function onKey(e: KeyboardEvent) {
+  if (asking()) return; // answer that first
   const st = useStore.getState();
   const mod = e.metaKey || e.ctrlKey;
   if (e.key === 'Escape') {

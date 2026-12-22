@@ -95,7 +95,7 @@ export const reveal = (target: string) => open({ kind: 'reveal', target });
 export const openPath = (target: string, kind: 'open' | 'terminal' | 'vscode' = 'open') => open({ kind, target });
 /** Save something made here as a file: a Save dialog on the computer, a download on a phone. */
 export async function saveFile(name: string, base64: string) {
-  if (here()) {
+  if (linksHere || here()) {
     const url = URL.createObjectURL(await (await fetch(`data:application/octet-stream;base64,${base64}`)).blob());
     Object.assign(document.createElement('a'), { href: url, download: name }).click();
     setTimeout(() => URL.revokeObjectURL(url), 60_000);

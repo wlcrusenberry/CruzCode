@@ -4,6 +4,8 @@ import path from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { AskHost, PreviewLinks, askText, sure } from '../src/components/Ask';
+import { BotPage } from '../src/components/Bots';
+import { LINKS } from '../src/lib/links';
 import { Composer } from '../src/components/Composer';
 import { Markdown, parts } from '../src/components/Markdown';
 import { NewProjectModal, ProjectPage } from '../src/components/Projects';
@@ -119,6 +121,32 @@ describe('what you write is kept', () => {
     await tick();
     expect(calls.filter((c) => c.path === '/api/projects/p1/update').map((c) => c.body)).toEqual([{ instructions: 'Be brief' }]);
   });
+  it('instructions that couldn’t be saved are tried again and still there later', async () => {
+    useStore.setState({ server: { projects: [{ id: 'p2', name: 'Two', description: '', instructions: '', knowledge: [], updatedAt: 0 }], conversations: [], profiles: [], conn: {}, home: '/h', bots: [] } as any });
+    replies['/api/projects/p2/update'] = { __status: 500, error: 'busy' };
+    const { unmount } = render(<ProjectPage id="p2" />);
+    const area = () => screen.getByPlaceholderText(/Use TypeScript/) as HTMLTextAreaElement;
+    fireEvent.change(area(), { target: { value: 'Keep me' } });
+    fireEvent.blur(area());
+    await tick();
+    unmount();
+    await tick();
+    expect(calls.filter((c) => c.path === '/api/projects/p2/update')).toHaveLength(2);
+    replies['/api/projects/p2/update'] = {};
+    render(<ProjectPage id="p2" />);
+    expect(area().value).toBe('Keep me');
+  });
+  it('an untouched bot page follows changes made elsewhere; an edited one keeps your words', async () => {
+    const bot = (description: string) => ({ id: 'b7', name: 'Tea', icon: 'bot', color: 'clay', description, instructions: '', greeting: '', starters: [], webSearch: false, artifacts: false, skills: [], knowledge: [], schedules: [] });
+    const server = (d: string) => useStore.setState({ server: { projects: [], conversations: [], profiles: [], conn: {}, home: '/h', bots: [bot(d)] } as any });
+    server('first');
+    render(<BotPage id="b7" />);
+    act(() => server('from the phone'));
+    const field = screen.getByDisplayValue('from the phone');
+    fireEvent.change(field, { target: { value: 'mine' } });
+    act(() => server('phone again'));
+    expect(screen.getByDisplayValue('mine')).toBeTruthy();
+  });
   it('pressing Enter twice makes one project', async () => {
     replies['/api/projects'] = { project: { id: 'p9' } };
     render(<NewProjectModal />);
@@ -150,6 +178,8 @@ describe('the rest', () => {
     const all = '1. a\n\n   ```\n   # no\n   ```\n2. b\n\n````md\n```\n# in\n```\n````\n# H\n$$\n# x\n$$\nend';
     expect(parts(all).join('\n')).toBe(all);
     expect(parts(all)).toHaveLength(2);
+    expect(parts('- a\n  ```sh\n# comment\n  ```\n- b')).toHaveLength(1);
+    expect(fs.readFileSync('engine/appbuild.ts', 'utf8')).toContain(LINKS); // two copies, kept the same
   });
   it('a dialog keeps the keyboard, gives it back, and isn’t closed by a stray click once written in', () => {
     let closed = 0;

@@ -9,6 +9,9 @@ type Question = { title: string; text?: string; yes: string; danger?: boolean; v
 const useAsk = create<{ list: Question[] }>(() => ({ list: [] }));
 const ask = (q: Omit<Question, 'done'>) => new Promise<string | null>((done) => useAsk.setState((s) => ({ list: [...s.list, { ...q, done }] })));
 
+/** A question is waiting for its answer. */
+export const asking = () => useAsk.getState().list.length > 0;
+
 /** True only if the user pressed the button named `yes`. `text`: the question first, then what it means. */
 export async function sure(text: string, yes: string, danger = true): Promise<boolean> {
   const m = /^([\s\S]+?\?)\s+([\s\S]+)$/.exec(text);
@@ -46,7 +49,7 @@ function Ask({ q }: { q: Question }) {
       {(q.text || q.value !== undefined) && (
         <div className="p-5 text-[13.5px] break-words text-fg-2">
           {q.text}
-          {q.value !== undefined && <input autoFocus aria-label={q.title} className={inputCls} value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && v.trim() && end(v)} />}
+          {q.value !== undefined && <input autoFocus aria-label={q.title} className={inputCls} value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && v.trim() && (e.preventDefault(), end(v))} />}
         </div>
       )}
     </Modal>

@@ -61,14 +61,17 @@ export function parts(text: string): string[] {
   const out: string[] = [];
   let cur: string[] = [];
   let fence = '';
+  let indented = false;
   let math = false;
   for (const line of text.split('\n')) {
-    const f = /^(`{3,}|~{3,})(.*)$/.exec(line);
+    const f = /^(\s*)(`{3,}|~{3,})(.*)$/.exec(line);
     if (!fence && !math && /^#{1,6} /.test(line) && cur.length) (out.push(cur.join('\n')), (cur = []));
     cur.push(line);
     if (fence) {
-      if (f && f[1][0] === fence[0] && f[1].length >= fence.length && !f[2].trim()) ((fence = ''), out.push(cur.join('\n')), (cur = []));
-    } else if (f) fence = f[1];
+      if (!f || f[2][0] !== fence[0] || f[2].length < fence.length || f[3].trim()) continue;
+      fence = '';
+      if (!f[1] && !indented) (out.push(cur.join('\n')), (cur = [])); // an indented one may belong to a list that goes on
+    } else if (f) ((fence = f[2]), (indented = !!f[1]));
     else if (/^\s*(\$\$|\\\[|\\\])\s*$/.test(line)) math = !math;
   }
   if (cur.length) out.push(cur.join('\n'));
