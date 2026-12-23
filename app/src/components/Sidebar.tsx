@@ -223,7 +223,7 @@ function CategoryGroup({ kind, cat, count, open, onToggle, children }: { kind: K
           <button onClick={onToggle} className="flex min-w-0 flex-1 items-center gap-1.5 px-2 py-1.5 text-left text-[13px] text-fg-2" aria-expanded={open}>
             <ChevronRight size={13} className={clsx('shrink-0 text-muted transition-transform', open && 'rotate-90')} />
             <Folder size={13} className="shrink-0 text-accent" />
-            <span className="truncate font-medium">{cat.name}</span>
+            <span data-own className="truncate font-medium">{cat.name}</span>
             <span className="text-[11px] text-muted">{count}</span>
           </button>
         )}
@@ -306,7 +306,7 @@ function ProjectRow({ p, cats, chats, active, convId, lives }: { p: Project; cat
         </button>
         <button onClick={() => useStore.getState().setView({ kind: 'project', id: p.id })} className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pr-7 text-left text-[13px]" title={p.description || p.name}>
           <FolderKanban size={13} className="shrink-0 text-muted" />
-          <span className={clsx('truncate', active ? 'text-fg' : 'text-fg-2')}>{p.name}</span>
+          <span data-own className={clsx('truncate', active ? 'text-fg' : 'text-fg-2')}>{p.name}</span>
           {p.starred && <Star size={11} className="shrink-0 fill-current text-accent" />}
           {chats.some((c) => lives[c.id]) && <span className="pulse ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />}
         </button>
@@ -431,7 +431,7 @@ function ConvRow({ c, active, live }: { c: ConversationMeta; active: boolean; li
       ) : (
         <button onClick={() => st.openConversation(c.id)} className="flex min-w-0 flex-1 items-center gap-2 px-2.5 py-1.5 text-left text-[13px]" title={c.preview}>
           {c.build === 'web' ? <Globe size={13} className="shrink-0 text-muted" aria-label="Web app" /> : c.build === 'mobile' ? <Smartphone size={13} className="shrink-0 text-muted" aria-label="Phone app" /> : c.mode === 'project' ? <Code2 size={13} className="shrink-0 text-muted" /> : null}
-          <span className={clsx('truncate', active ? 'text-fg' : 'text-fg-2')}>{c.title}</span>
+          <span data-own className={clsx('truncate', active ? 'text-fg' : 'text-fg-2')}>{c.title}</span>
           {live && <span className="pulse ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />}
         </button>
       )}

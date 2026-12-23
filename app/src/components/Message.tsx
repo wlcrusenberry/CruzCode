@@ -71,7 +71,7 @@ function UserMessage({ node, conv, onEdit }: { node: Node; conv: Conversation; o
   const [expanded, setExpanded] = useState(false);
   const long = node.content.length > 1600 || node.content.split('\n').length > 24;
   return (
-    <div className="group/msg flex flex-col items-end gap-1.5 fade-in">
+    <div data-own className="group/msg flex flex-col items-end gap-1.5 fade-in">
       {!!node.attachments?.length && (
         <div className="flex max-w-[85%] flex-wrap justify-end gap-2">
           {node.attachments.map((a) =>
@@ -143,7 +143,7 @@ function AssistantMessage({ node, conv, live, isLast, versionOf }: { node: Node;
     }
   };
   return (
-    <div className="group/msg fade-in">
+    <div data-own className="group/msg fade-in">
       <div className="flex flex-col gap-3">
         {blocks.map((b, i) => {
           switch (b.t) {

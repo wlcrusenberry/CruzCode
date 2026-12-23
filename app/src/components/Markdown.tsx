@@ -80,7 +80,7 @@ export function parts(text: string): string[] {
 
 export const Markdown = memo(function Markdown({ text, streaming }: { text: string; streaming?: boolean }) {
   return (
-    <div className={clsx('md', streaming && 'streaming')}>
+    <div data-own className={clsx('md', streaming && 'streaming')}>
       <Streaming.Provider value={!!streaming}>{streaming ? parts(text).map((t, i) => <Part key={i} text={t} />) : <Part text={text} />}</Streaming.Provider>
     </div>
   );

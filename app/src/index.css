@@ -414,3 +414,7 @@ pre.code,
   .about-dot { transform: none; }
   .about-card { opacity: 1; transform: none; }
 }
+
+/* admin mode, changing text: every click picks words, so buttons don't look pressable */
+.changing-text body :not([data-admin], [data-admin] *) { cursor: text !important; }
+.changing-text body :is(button, a, label, p, h1, h2, h3, h4, span, option):not([data-admin] *):hover { outline: 1px dashed var(--accent); outline-offset: 2px; }

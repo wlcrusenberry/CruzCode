@@ -76,6 +76,7 @@ import { helperById, installSoftware, listSoftware, offerInstall, offerSoftwareO
 import { appAction, isBuild, previewData, keysRoute, rememberReport } from './buildapi.ts';
 import type { BuildDeps } from './buildapi.ts';
 import { makeBackup, listBackups, restoreBackup } from './backup.ts';
+import { changeTexts, lock, reloadTexts, resetTexts, texts, unlock, unlocked } from './admin.ts';
 import { FEEDBACK_FORM, feedbackProblem, sendFeedback } from './feedback.ts';
 import { routeStats, recordOutcome, resetRouteStats } from './routestats.ts';
 import { knowledgeTool, needsSearch, embedKnowledge, embeddingModel } from './knowledge.ts';
@@ -206,6 +207,7 @@ const COMPUTER_ONLY = new Set([
   '/api/update/install', '/api/backups', '/api/backups/restore', '/api/export-all',
   '/api/skills/install-url', '/api/skills/install', '/api/skills/update',
   '/api/open', '/api/pick-folder', '/api/save-file', '/api/diagnostics', '/api/github/repos/update', '/api/trust',
+  '/api/admin/unlock', '/api/admin/lock', '/api/admin/texts', '/api/admin/reset',
 ]);
 
 export async function startGuiServer(opts: { port?: number; openBrowser?: boolean; project?: string; app?: boolean }) {
@@ -615,6 +617,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       activeProfile: activeNow(),
       tiinyStart: start.view(),
       github: githubPublic(),
+      texts: texts(),
       autoRoute: g.autoRoute !== false,
       autoValidate: g.autoValidate !== false,
       profiles: Object.entries(g.profiles).map(([name, p]) => ({ name, type: p.type, url: p.url, label: p.label ?? name, model: p.model ?? '', hasKey: !!p.apiKey, cloud: p.cloud })),
@@ -2493,6 +2496,28 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           log('info', 'feedback sent');
           return json(res, 200, { ok: true });
         }
+        // admin mode: the password first, then the app's own wording can be changed
+        case 'POST /api/admin/unlock':
+          try {
+            return json(res, 200, { key: await unlock(String((await readBody(req)).password ?? '')) });
+          } catch (e: any) {
+            return json(res, 401, { error: e?.message ?? String(e) });
+          }
+        case 'POST /api/admin/lock':
+          if (unlocked((await readBody(req)).key)) lock();
+          return json(res, 200, { ok: true });
+        case 'POST /api/admin/texts':
+        case 'POST /api/admin/reset': {
+          const ab = await readBody(req);
+          if (!unlocked(ab.key)) return json(res, 403, { error: 'Admin mode is off. Turn it on in Settings → Admin first.' });
+          try {
+            const trashed = p.endsWith('/reset') ? resetTexts()?.id : (changeTexts(ab.set), undefined);
+            pushState();
+            return json(res, 200, { texts: texts(), trashed });
+          } catch (e: any) {
+            return json(res, 400, { error: e?.message ?? String(e) });
+          }
+        }
         case 'GET /api/report-summary':
           return json(res, 200, { text: reportSummary(), version: VERSION, platform: process.platform });
         case 'GET /api/update':
@@ -2557,6 +2582,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           const b = await readBody(req);
           try {
             const r = restoreBackup(String(b.id ?? ''), VERSION);
+            reloadTexts();
             log('info', `restored backup ${r.restored.id} (saved ${r.before.id} first)`);
             // read everything again from what was put back; the app also restarts, to be sure nothing old is kept
             store.reloadFromDisk();

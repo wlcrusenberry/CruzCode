@@ -100,6 +100,8 @@ export type Category = { id: string; name: string };
 
 export type ServerState = {
   version: string;
+  /** the app's wording as changed in admin mode: its own words → the new ones */
+  texts?: Record<string, string>;
   tourDone?: boolean;
   /** the version whose new things the tour has shown */
   tourNews?: string;

@@ -26,6 +26,7 @@ import { FEEDBACK_ON, FeedbackModal } from './components/ReportProblem';
 import { FolderPicker } from './components/FolderPicker';
 import { AutoApproveHost } from './lib/autoapprove';
 import { InstallHost } from './components/InstallAsk';
+import { AdminHost } from './components/Admin';
 import { GuideModal } from './components/Guides';
 import { AppDetailsModal, AppIconModal } from './components/AppChecks';
 import { refreshApp } from './lib/appstate';
@@ -158,6 +159,7 @@ export function App() {
       <PreviewLinks />
       <Toasts />
       <Tour />
+      <AdminHost />
     </div>
   );
 }

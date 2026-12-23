@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import { useStore } from '../store';
 import { api } from '../api';
+import { origAttr, ownWords } from '../lib/texts';
 import { Button } from './ui';
 
 type Step = { title: string; body: string; target?: () => Element | null; /** new in this version: also shown once to people who took the tour before */ news?: boolean };
@@ -12,8 +13,10 @@ type Step = { title: string; body: string; target?: () => Element | null; /** ne
 /** Goes up when steps marked `news` are added, so everyone sees those once after an update. */
 export const TOUR_NEWS = '0.1.0';
 
-const byTitle = (t: string) => () => document.querySelector(`[title="${t}"]`) ?? document.querySelector(`[aria-label="${t}"]`);
-const byText = (sel: string, text: RegExp) => () => [...document.querySelectorAll(sel)].find((e) => text.test(e.textContent ?? '')) ?? null;
+// by the app's own words, which admin mode may have changed on screen
+const byAttr = (a: string, t: string) => [...document.querySelectorAll(`[${a}]`)].find((e) => origAttr(e, a) === t) ?? null;
+const byTitle = (t: string) => () => byAttr('title', t) ?? byAttr('aria-label', t);
+const byText = (sel: string, text: RegExp) => () => [...document.querySelectorAll(sel)].find((e) => text.test(ownWords(e))) ?? null;
 const visible = (e: Element | null) => {
   if (!e) return null;
   const r = e.getBoundingClientRect();

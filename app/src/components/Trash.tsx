@@ -18,6 +18,7 @@ const KINDS: Record<string, { noun: string; icon: any }> = {
   background: { noun: 'Background picture', icon: Image },
   files: { noun: 'Discarded changes', icon: FileCode2 },
   'ai-files': { noun: 'Deleted by the AI', icon: Bot },
+  texts: { noun: 'Admin text changes', icon: FileText },
   branch: { noun: 'Git branch', icon: GitBranch },
   connection: { noun: 'Connection', icon: Plug },
 };
