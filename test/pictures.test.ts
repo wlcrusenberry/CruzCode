@@ -129,7 +129,11 @@ test('a chat makes, changes and keeps pictures', async (t) => {
     f.sw.pictureMs = 0;
   });
 
-  await t.test('an image model that isn’t loaded offers to load; Code mode refuses it', async () => {
+  await t.test('an image model that isn’t loaded is loaded first; with that off it offers to load; Code mode refuses it', async () => {
+    f.running.delete(IMG);
+    const made = await done(await call('/api/send', { text: 'a fox', mode: 'chat', profile: 'T', model: IMG }));
+    assert.deepEqual([made.error, made.blocks.at(-1).t, f.running.has(IMG)], [undefined, 'picture', true]);
+    await call('/api/config', { tiinyAutoLoad: false });
     f.running.delete(IMG);
     const n = await done(await call('/api/send', { text: 'a fox', mode: 'chat', profile: 'T', model: IMG }));
     assert.deepEqual(n.blocks.at(-1).load, { profile: 'T', model: IMG });

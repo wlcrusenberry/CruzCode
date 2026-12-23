@@ -136,6 +136,8 @@ export type Config = {
   appendSystemPrompt?: string;
   /** New chats pick the best connected model for each message. Default true. */
   autoRoute?: boolean;
+  /** A message that needs a model which is on the Tiiny but not loaded loads it first (making room if it must). Default true. */
+  tiinyAutoLoad?: boolean;
   /** Models on this machine or the private network are told to carry out every request. Default true. */
   directMode?: boolean;
   /** Shared memory: every chat can see the user's other chats and projects (Settings → Instructions). Default off;

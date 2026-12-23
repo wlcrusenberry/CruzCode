@@ -107,7 +107,7 @@ Choose **Tiiny Pocket** and enter, from **TiinyOS**:
   TiinyOS, `http://openai.api.tiiny` works.
 - **API key**: avatar → Settings → API Key.
 
-Connect lists the Tiiny's models. **Auto** uses whichever chat model is loaded on the device. If
+Connect lists the Tiiny's models. **Whatever is loaded** uses whichever chat model is loaded on the device. If
 the Tiiny answers 502, open TiinyOS once (or turn on its Auto Start).
 
 ### Anything OpenAI-compatible
@@ -186,8 +186,15 @@ connected server: Ollama on this Mac or another computer, Tiiny, or any OpenAI-c
 | Quick questions | a fast mid-size or mixture-of-experts model, preferring one already loaded |
 
 Each reply shows which model was picked and why (*Auto: coding → qwen2.5-coder:14b, a coding model*).
-Pick a specific model in the picker to turn Auto off for that chat; Settings → Coding turns it
-off for new chats.
+Pick a specific model in the picker to turn Auto off for that chat only; the **Use Auto for new chats**
+switch at the foot of the picker (also in Settings → Coding) decides what new chats start with.
+
+On a **Tiiny**, only loaded models can answer. When the model that suits a message is on the Tiiny but not
+loaded, CruzCode loads it and then answers. If there isn't room for both, it unloads what the Tiiny names, but
+never a model that is answering. If loading fails, Auto goes on with what is available and says why. It works for
+a model you picked yourself, too, and for pictures in chat. Turn it off in Settings → Coding (**Load models on the
+Tiiny when a message needs one**). It needs the Tiiny's own address: through TiinyOS, models are loaded in TiinyOS.
+Messages sent from a paired phone never change what is loaded.
 
 Auto **learns** from how replies turn out: a reply that passes validation counts for the model that
 wrote it, one that fails validation, ends in an error or that you regenerate counts against it, so a

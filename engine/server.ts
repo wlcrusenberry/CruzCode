@@ -25,6 +25,7 @@ import { Permissions, realish } from './permissions.ts';
 import { allowChecks, answerSettings, checksAllowed, settingsToAsk, settingsAgreed } from './trust.ts';
 import { crossChatContext, crossChatTools } from './crosschat.ts';
 import { keepAwake } from './awake.ts';
+import type { LoadPlan } from './tiinyapi.ts';
 import { tiinyApi } from './tiinyapi.ts';
 import { nameMigration } from './migrate.ts';
 import { builtinTools } from './tools/index.ts';
@@ -637,6 +638,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       texts: texts(),
       rules: rules(),
       autoRoute: g.autoRoute !== false,
+      tiinyAutoLoad: g.tiinyAutoLoad !== false,
       autoValidate: g.autoValidate !== false,
       profiles: Object.entries(g.profiles).map(([name, p]) => ({ name, type: p.type, url: p.url, label: p.label ?? name, model: p.model ?? '', hasKey: !!p.apiKey, cloud: p.cloud })),
       conn: Object.fromEntries(conn),
@@ -1223,7 +1225,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
   });
   /** The picture this message asks for and the model that will make it, or null: then it is an ordinary message. */
   type PictureJob = Wanted & { profile: string; model: string; edits: boolean; whole: string };
-  const pictureFor = async (c: Conversation, text: string, atts: Attachment[], parent: string | null): Promise<PictureJob | null> => {
+  const pictureFor = async (c: Conversation, text: string, atts: Attachment[], parent: string | null, load?: LoadPlan | null): Promise<PictureJob | null> => {
     if (c.mode !== 'chat' || c.build || c.via || botOf(c)) return null;
     const g = globalCfg();
     const mine = c.profile && g.profiles[c.profile] ? c.profile : activeNow();
@@ -1249,7 +1251,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       });
       return all.find((x) => x.m.edits) ?? all[0];
     };
-    let by = picked ? { profile: mine, m: picked } : find();
+    let by = load && load.need === 'image' ? { profile: load.profile, m: { id: load.id, chat: false, type: load.type, edits: load.edits } as ModelInfo } : picked ? { profile: mine, m: picked } : find();
     if (!by) {
       // it may have been loaded a moment ago
       await Promise.all(names.map((n) => checkConnection(n)));
@@ -1288,12 +1290,17 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     let routed: ReturnType<typeof routeTask> = null;
     const retryUser = b.retryOf ? c.nodes[String(b.retryOf)] : undefined;
     const askedBefore = retryUser ?? (b.regenerate ? c.nodes[c.nodes[String(b.regenerate)]?.parent ?? ''] : undefined);
-    const pic = await pictureFor(
-      c,
-      askedBefore ? askedBefore.content : String(b.text ?? ''),
-      askedBefore ? (askedBefore.attachments ?? []) : (((b.attachments ?? []) as string[]).map((id) => store.findAttachment(id)).filter(Boolean) as Attachment[]),
-      askedBefore ? askedBefore.parent : b.editOf ? (c.nodes[String(b.editOf)]?.parent ?? null) : c.current,
-    );
+    const askText = askedBefore ? askedBefore.content : String(b.text ?? '');
+    const askAtts = askedBefore ? (askedBefore.attachments ?? []) : (((b.attachments ?? []) as string[]).map((id) => store.findAttachment(id)).filter(Boolean) as Attachment[]);
+    // the right model may be on the Tiiny but not loaded: then this turn loads it first
+    let toLoad: LoadPlan | null = null;
+    const near = c.profile && g0.profiles[c.profile] ? c.profile : activeNow();
+    const wantsTiiny = c.model === AUTO ? Object.values(g0.profiles).some((p) => p.type === 'tiiny') : g0.profiles[near]?.type === 'tiiny';
+    if (g0.tiinyAutoLoad !== false && !b.noLoad && !c.via && wantsTiiny) toLoad = await tiiny.plan({ profile: near, model: c.model || g0.profiles[near]?.model || 'auto', text: askText, mode: c.mode, attachments: askAtts.map((a) => a.id), prefs: g0.routePrefs });
+    // a model that failed the Code mode check isn't worth the wait
+    if (toLoad && c.model === AUTO && c.mode === 'project' && g0.modelChecks?.[`${toLoad.profile}/${toLoad.id}`]?.verdict === 'chat') toLoad = null;
+    const pic = await pictureFor(c, askText, askAtts, askedBefore ? askedBefore.parent : b.editOf ? (c.nodes[String(b.editOf)]?.parent ?? null) : c.current, toLoad);
+    if (toLoad && pic ? pic.model !== toLoad.id : toLoad?.need === 'image' && c.model !== toLoad.id) toLoad = null; // not a picture after all, or one a loaded model makes
     if (c.mode === 'project' && conn.get(c.profile ?? activeNow())?.models.some((m) => m.id === c.model && makesPictures(m))) throw new Error(`${c.model} makes pictures and can’t work in Code mode. Choose a chat model from the model menu.`);
     if (c.model === AUTO && !pic) {
       // Auto: pick the best model for this message from every connected server
@@ -1302,10 +1309,12 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       const atts = prevUser ? (prevUser.attachments ?? []) : (((b.attachments ?? []) as string[]).map((id) => store.findAttachment(id)).filter(Boolean) as Attachment[]);
       const attachedChars = atts.reduce((n, a) => n + (a.kind === 'image' ? 0 : (store.attachmentText(a)?.length ?? 0)), 0);
       const task = classifyTask({ text, mode: c.mode, hasImages: atts.some((a) => a.kind === 'image'), attachedChars });
-      if (![...conn.values()].some((x) => x.ok)) await Promise.all(Object.keys(g0.profiles).map((n) => checkConnection(n)));
+      if (toLoad) routed = { profile: toLoad.profile, model: toLoad.id, task, reason: `${task.label} → ${toLoad.name}, loaded on your Tiiny for this`, score: 100 };
+      if (!routed && ![...conn.values()].some((x) => x.ok)) await Promise.all(Object.keys(g0.profiles).map((n) => checkConnection(n)));
       const cands: Candidate[] = [];
       for (const [name, st] of conn) if (st.ok && g0.profiles[name] && !g0.profiles[name].cloud) for (const m of answerable(g0.profiles[name].type, st.models, (id) => noChat.has(`${name}/${id}`))) cands.push({ profile: name, profileType: g0.profiles[name].type, model: m });
-      routed = routeTask(cands, task, { stats: routeStats(), prefs: g0.routePrefs, skip: noChat, checks: g0.modelChecks });
+      routed ??= routeTask(cands, task, { stats: routeStats(), prefs: g0.routePrefs, skip: noChat, checks: g0.modelChecks });
+      if (routed && b.loadNote) routed.reason += `. ${b.loadNote}`;
       if (!routed)
         throw new Error(
           cands.length || !Object.values(g0.profiles).some((p) => p.cloud)
@@ -1313,7 +1322,10 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
             : 'Auto only uses models on your own devices, and none is connected. To use a cloud service, pick its model from the model menu.',
         );
     }
-    const agent = await agentFor(pic ? { ...c, profile: pic.profile, model: pic.model } : routed ? { ...c, profile: routed.profile, model: routed.model } : c);
+    // "whatever is loaded" is looked up for every message: it can change between two of them
+    const whatever = !pic && !routed && c.model === 'auto' && g0.profiles[near]?.type === 'tiiny';
+    const current = whatever ? (toLoad?.id ?? (await new Provider({ ...g0.profiles[near], model: 'auto' }).resolveModel())) : undefined;
+    const agent = await agentFor(pic ? { ...c, profile: pic.profile, model: pic.model } : routed ? { ...c, profile: routed.profile, model: routed.model } : current ? { ...c, profile: near, model: current } : c);
     const provider = agent.provider;
     if (pic) {
       // an image model has nothing to describe: no context size, no tools
@@ -1356,7 +1368,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     const asst: Node = { id: store.newId('n'), parent: userNode.id, role: 'assistant', createdAt: Date.now(), content: '', blocks: [], model: provider.model, route: routed?.reason, routeKind: routed?.task.kind, routeProfile: routed?.profile, interrupted: true };
     c.nodes[asst.id] = asst;
     c.current = asst.id;
-    if (!routed && !pic) c.model = provider.model;
+    if (!routed && !pic && !whatever) c.model = provider.model;
     store.saveConversation(c);
 
     const run: Run = { convId: c.id, nodeId: asst.id, agent, blocks: routed ? [{ t: 'route', text: routed.reason }] : [], startedAt: Date.now(), status: 'Thinking…', stopped: false, changed: new Set(), worked: false, abort: new AbortController() };
@@ -1394,6 +1406,8 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     const limit = Math.max(1, Number((globalCfg() as any).parallelPerServer) || (prof?.type === 'tiiny' ? 1 : 2));
     log('info', `turn start · conv ${c.id} · ${c.mode} · ${provider.model}${routed ? ` (auto: ${routed.reason})` : ''}`);
     let retry = false;
+    let loadFailed = false;
+    let loadNote = '';
     // Code mode: files the AI deletes this turn go to Recently Deleted (see guard.ts). Never the home folder chat runs in.
     const watchRoot = c.mode === 'project' && c.folder && path.resolve(c.folder) !== path.resolve(os.homedir()) && fs.existsSync(c.folder) ? c.folder : null;
     let guarded: string | null = null;
@@ -1408,6 +1422,21 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           broadcast({ type: 'status', conv: c.id, node: asst.id, text: run.status });
         });
         if (run.stopped) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+        if (toLoad) {
+          run.status = `Loading ${toLoad.name} on your Tiiny…`;
+          broadcast({ type: 'status', conv: c.id, node: asst.id, text: run.status });
+          const stop = new Promise<never>((_, no) => run.abort.signal.addEventListener('abort', () => no(Object.assign(new Error('aborted'), { name: 'AbortError' })), { once: true }));
+          stop.catch(() => {});
+          try {
+            await Promise.race([tiiny.bringUp(toLoad), stop]);
+          } catch (e) {
+            loadFailed = !run.stopped;
+            throw e;
+          }
+          if (!pic) await provider.describeModel(); // now it can say what it can do
+          run.status = 'Thinking…';
+          broadcast({ type: 'status', conv: c.id, node: asst.id, text: run.status });
+        }
         if (watchRoot) {
           try {
             if (needsFirstCopy(watchRoot)) {
@@ -1456,6 +1485,13 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       } catch (e: any) {
         spinner.stop();
         if (run.stopped) return; // stopped by the user (perhaps while waiting for the server): not an error
+        if (loadFailed && routed && !b.noLoad) {
+          // Auto goes on with what is available, and says why
+          loadNote = String(e?.message ?? e);
+          retry = true;
+          log('warn', `auto: ${toLoad!.id} couldn't be loaded; answering with what is available: ${loadNote}`);
+          return;
+        }
         if (routed && notChatError(e) && !run.blocks.some((x) => x.t !== 'route') && (b.retries ?? 0) < 4) {
           // Auto picked a model that makes images, video or speech: never pick it for chat again, and try the next one
           noChat.add(`${routed.profile}/${provider.model}`);
@@ -1469,10 +1505,10 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
         } catch {
           msg = String(e?.message ?? e);
         }
-        // a Tiiny never loads a model by itself: say so, and offer to load it
-        const load = prof?.type === 'tiiny' && e?.status === 404 && /is not loaded/i.test(msg) ? { profile: profName, model: provider.model } : undefined;
-        if (load) {
-          msg = `${provider.model} isn’t loaded on your Tiiny, so it can’t answer. Load it, then try again. (A Tiiny doesn’t load models by itself when a message arrives.)`;
+        // offer to load it
+        const load = loadFailed ? { profile: profName, model: provider.model } : prof?.type === 'tiiny' && e?.status === 404 && /is not loaded/i.test(msg) ? { profile: profName, model: provider.model } : undefined;
+        if (load && !loadFailed) {
+          msg = `${provider.model} isn’t loaded on your Tiiny, so it can’t answer. Load it, then try again.`;
           checkSoon(profName);
         }
         asst.error = msg;
@@ -1520,7 +1556,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
             fresh.current = userNode.id;
             store.saveConversation(fresh);
             broadcast({ type: 'conv', conv: fresh });
-            await startTurn({ conv: c.id, retryOf: userNode.id, retries: (b.retries ?? 0) + 1 });
+            await startTurn({ conv: c.id, retryOf: userNode.id, retries: (b.retries ?? 0) + 1, noLoad: b.noLoad || loadFailed, loadNote: loadNote || b.loadNote });
           } catch (e: any) {
             const msg = String(e?.message ?? e);
             asst.error = msg;
@@ -1969,7 +2005,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
         case 'POST /api/send': {
           const b = await readBody(req);
           try {
-            return json(res, 200, await send(b));
+            return json(res, 200, await send({ ...b, noLoad: remote })); // a phone doesn't change what is loaded
           } catch (e: any) {
             return json(res, e.code === 409 ? 409 : 400, { error: friendly(e) });
           }
@@ -2106,6 +2142,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
             webFetch: g.webFetch !== false,
             permissionMode: g.permissionMode ?? 'default',
             autoRoute: g.autoRoute !== false,
+            tiinyAutoLoad: g.tiinyAutoLoad !== false,
             directMode: g.directMode !== false,
             crossChat: g.crossChat === true,
             learnActivity: g.learnActivity !== false,
@@ -2167,7 +2204,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
             }
           if (typeof b.webFetch === 'boolean') g.webFetch = b.webFetch;
           if (typeof b.tourNews === 'string' && /^[\d.]{1,20}$/.test(b.tourNews)) g.tourNews = b.tourNews;
-          for (const k of ['autoRoute', 'directMode', 'crossChat', 'autoValidate', 'runCheck', 'learnActivity', 'tourDone'] as const) if (typeof b[k] === 'boolean') g[k] = b[k];
+          for (const k of ['autoRoute', 'tiinyAutoLoad', 'directMode', 'crossChat', 'autoValidate', 'runCheck', 'learnActivity', 'tourDone'] as const) if (typeof b[k] === 'boolean') g[k] = b[k];
           if (b.routePrefs && typeof b.routePrefs === 'object') {
             const prefs: Record<string, string> = {};
             for (const k of ['code', 'vision', 'reasoning', 'long', 'chat']) if (typeof b.routePrefs[k] === 'string' && b.routePrefs[k]) prefs[k] = b.routePrefs[k];

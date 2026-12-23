@@ -72,7 +72,8 @@ test('Tiiny routes', async (t) => {
     assert.equal(f.changes().length, n);
   });
 
-  await t.test('a model that isn’t loaded: a clear message with the model to load', async () => {
+  await t.test('a model that isn’t loaded, with loading by itself off: a clear message with the model to load', async () => {
+    await call('/api/config', { tiinyAutoLoad: false });
     const r = await call('/api/send', { text: 'hello', profile: 'My Tiiny', model: TINY });
     assert.ok(r.conv, JSON.stringify(r));
     let node: any;
@@ -83,6 +84,7 @@ test('Tiiny routes', async (t) => {
     assert.match(node.error, /isn’t loaded on your Tiiny/);
     assert.deepEqual(node.blocks.find((b: any) => b.t === 'error').load, { profile: 'My Tiiny', model: TINY });
     assert.ok(!f.changes().some((c) => c.includes('launch')), 'nothing was loaded by itself');
+    await call('/api/config', { tiinyAutoLoad: true });
   });
 
   await t.test('suggestions look only, and never change anything', async () => {

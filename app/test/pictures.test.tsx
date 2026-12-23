@@ -2,7 +2,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { PictureCard } from '../src/components/Message';
-import { ModelPicker } from '../src/components/Composer';
+import { AutoOffNote, ModelPicker } from '../src/components/Composer';
 import { useStore } from '../src/store';
 
 const calls: { url: string; body?: any }[] = [];
@@ -43,4 +43,28 @@ test('the model menu offers image models in a chat only, and never makes one the
   render(<ModelPicker conv={null} />);
   fireEvent.click(screen.getByRole('button'));
   expect(screen.queryByText('x/paint')).toBeNull();
+});
+
+test('picking a model is for that chat: Auto stays on for new ones until its switch says otherwise', async () => {
+  const models = [{ id: 'x/talk', chat: true }];
+  const server: any = { autoRoute: true, profiles: [{ name: 'T', type: 'ollama', label: 'Ollama', model: 'x/talk', url: '' }], activeProfile: 'T', conn: { T: { ok: true, error: '', checking: false, models } }, modelChecks: {} };
+  useStore.setState({ server, conv: null, draft: { mode: 'chat', folder: null, projectId: null, webSearch: false } } as any);
+  calls.length = 0;
+  const config = () => calls.filter((c) => c.url.includes('/api/config')).map((c: any) => (typeof c.body === 'string' ? JSON.parse(c.body) : c.body));
+  const r = render(<ModelPicker conv={null} />);
+  fireEvent.click(screen.getByRole('button'));
+  fireEvent.click(screen.getByText('x/talk'));
+  expect(useStore.getState().draft.model).toBe('x/talk');
+  expect(config()).toEqual([]);
+  fireEvent.click(screen.getByRole('button'));
+  fireEvent.click(screen.getByRole('switch', { name: 'Use Auto for new chats' }));
+  expect(config()).toEqual([{ autoRoute: false }]);
+  r.unmount();
+  localStorage.clear();
+  useStore.setState({ server: { ...server, autoRoute: false } });
+  render(<AutoOffNote conv={null} />);
+  fireEvent.click(screen.getByText('Turn on Auto'));
+  expect(config().at(-1)).toEqual({ autoRoute: true });
+  fireEvent.click(screen.getByText('Keep it off'));
+  expect(screen.queryByText('Turn on Auto')).toBeNull();
 });

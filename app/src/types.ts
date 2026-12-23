@@ -119,6 +119,7 @@ export type ServerState = {
   activeProfile: string;
   tiinyStart?: { status: 'idle' | 'looking' | 'using' | 'fallback' | 'found' | 'missing'; name?: string; using?: string; error?: string; needsKey?: boolean; late?: boolean; at: number };
   autoRoute?: boolean;
+  tiinyAutoLoad?: boolean;
   autoValidate?: boolean;
   profiles: ProfileSummary[];
   conn: Record<string, ConnStatus>;

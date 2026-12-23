@@ -530,7 +530,7 @@ function ModelOption({ m, selected, onClick, sub }: { m: ModelInfo; selected: bo
       <span className={clsx('flex h-4 w-4 shrink-0 items-center justify-center rounded-full border', selected ? 'border-accent bg-accent text-white' : 'border-line-2')}>{selected && <Check size={10} strokeWidth={3} />}</span>
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-2 text-[13px]">
-          <span className="truncate font-medium">{m.id === 'auto' ? 'Auto (loaded model)' : m.id}</span>
+          <span className="truncate font-medium">{m.id === 'auto' ? 'Whatever is loaded' : m.id}</span>
           <ModelBadges m={m} />
           {m.loaded && <span className="rounded-full bg-ok/20 px-1.5 text-[10.5px] text-ok">loaded</span>}
         </span>
@@ -816,6 +816,8 @@ function Coding() {
       <div className="space-y-3 rounded-xl border border-line p-4">
         <Toggle on={cfg.autoRoute} onChange={(v) => ch('autoRoute', v)} label="Auto: pick the best model for each task" />
         <p className="-mt-1 text-[12.5px] text-muted">New chats use Auto. Each message goes to the best connected model for it: a coder for code, a vision model for images, a large or thinking model for reasoning, a fast loaded model for quick questions.</p>
+        <Toggle on={cfg.tiinyAutoLoad} onChange={(v) => ch('tiinyAutoLoad', v)} label="Load models on the Tiiny when a message needs one" />
+        <p className="-mt-1 text-[12.5px] text-muted">If the right model is on your Tiiny but not loaded, CruzCode loads it and then answers. That can take a minute, and it unloads another model when there isn’t room for both, but never one that is answering. Off: it only suggests.</p>
         <Toggle on={cfg.autoValidate} onChange={(v) => ch('autoValidate', v)} label="Always validate" />
         <p className="-mt-1 text-[12.5px] text-muted">After each task in Project mode, CruzCode runs the project's build, type-check, tests and syntax checks and sends any failure back to the model to fix (up to 3 rounds). Artifacts in chat are checked too.</p>
         <Toggle on={cfg.runCheck} onChange={(v) => ch('runCheck', v)} label="Run the app as part of validation" />
@@ -839,7 +841,7 @@ function Coding() {
       <p className="text-[12.5px] text-muted">
         Per-project rules, hooks and MCP servers live in <code>.cruz/settings.json</code> inside the project (the same format as the <code>cruz</code> command-line tool).
       </p>
-      <SaveBar dirty={dirty} onSave={async () => (await api('/api/config', { permissionMode: cfg.permissionMode, webSearch: cfg.webSearch, searxngUrl: cfg.searxngUrl, webFetch: cfg.webFetch, autoRoute: cfg.autoRoute, autoValidate: cfg.autoValidate, directMode: cfg.directMode, runCheck: cfg.runCheck, routePrefs: cfg.routePrefs ?? {}, parallelPerServer: cfg.parallelPerServer ?? 0, assist: cfg.assist, team: cfg.team, checkpointDays: cfg.checkpointDays ?? 30 }), setDirty(false), void reload())} />
+      <SaveBar dirty={dirty} onSave={async () => (await api('/api/config', { permissionMode: cfg.permissionMode, webSearch: cfg.webSearch, searxngUrl: cfg.searxngUrl, webFetch: cfg.webFetch, autoRoute: cfg.autoRoute, tiinyAutoLoad: cfg.tiinyAutoLoad, autoValidate: cfg.autoValidate, directMode: cfg.directMode, runCheck: cfg.runCheck, routePrefs: cfg.routePrefs ?? {}, parallelPerServer: cfg.parallelPerServer ?? 0, assist: cfg.assist, team: cfg.team, checkpointDays: cfg.checkpointDays ?? 30 }), setDirty(false), void reload())} />
     </div>
   );
 }

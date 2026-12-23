@@ -207,6 +207,14 @@ describe('suggestions', () => {
     expect(calls.some((c) => c.path === '/api/config')).toBe(false);
   });
 
+  it('no advice to load what CruzCode loads by itself', async () => {
+    useStore.setState({ server: { ...useStore.getState().server!, tiinyAutoLoad: true } } as any);
+    replies['/api/tiiny/suggest'] = { suggestion: { ...s, key: 'k9' } };
+    render(hint('fix this function'));
+    await tick(1000);
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
   it('nothing is asked when no Tiiny is involved', async () => {
     useStore.setState({ draft: { mode: 'chat', folder: null, projectId: null, webSearch: false }, server: { ...useStore.getState().server!, autoRoute: false, activeProfile: 'O', profiles: [{ name: 'O', type: 'ollama', url: '', label: 'O', model: 'x', hasKey: false }] } as any });
     render(hint('fix this function'));

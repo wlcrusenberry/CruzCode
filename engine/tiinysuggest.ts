@@ -98,7 +98,7 @@ export type Suggestion = {
   chat: boolean;
 };
 
-const CLEARLY = 15; // points on Auto's 0-100 scale: a real difference, not a close call
+export const CLEARLY = 15; // points on Auto's 0-100 scale: a real difference, not a close call
 const STORE_CLEARLY = 25; // a download is a bigger ask
 
 export type Input = {

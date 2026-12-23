@@ -13,7 +13,7 @@ import { MODE_INFO } from './BuildModes';
 import { enterCode } from '../lib/tocode';
 import { useStore, activeConn, stopConversation } from '../store';
 import type { Attachment, Conversation, ModelInfo } from '../types';
-import { fmtBytes, fmtCtx, Spinner } from './ui';
+import { fmtBytes, fmtCtx, Spinner, Toggle } from './ui';
 import { setAutoApprove } from '../lib/autoapprove';
 import { codeFitness, type BenchScore } from '../lib/fitness';
 import { TiinyHint } from './TiinyHint';
@@ -179,6 +179,7 @@ export function Composer({ conv, editing, onCancelEdit, onEditLast, autoFocus, p
         </div>
       )}
       {mode === 'project' && <FitnessNote conv={conv} />}
+      <AutoOffNote conv={conv} />
       <TiinyHint conv={conv} text={text} attachments={files.flatMap((f) => (f.att ? [f.att.id] : []))} mode={mode} off={busy || !!editing || !!conv?.build} />
       <textarea
         data-tour="composer"
@@ -336,9 +337,9 @@ export function ModelPicker({ conv, up = true }: { conv: Conversation | null; up
     if (conv) await api(`/api/conversations/${conv.id}/update`, { profile, model: id });
     else useStore.setState({ draft: { ...useStore.getState().draft, model: id, profile } });
     if (picture) return; // for this chat only: new chats and Code mode need a model that writes
-    // also make it the default for new chats
-    if (id === '@auto') await api('/api/config', { autoRoute: true });
-    else await api('/api/config', { profiles: { [profile]: { model: id } }, activeProfile: profile, autoRoute: false });
+    // with Auto on for new chats, a pick is for this chat only; with it off, it is also the model new chats start with
+    if (id === '@auto') autoDefault || (await api('/api/config', { autoRoute: true }));
+    else if (!autoDefault) await api('/api/config', { profiles: { [profile]: { model: id } }, activeProfile: profile, autoRoute: false });
   };
   if (!server.profiles.length)
     return (
@@ -351,7 +352,7 @@ export function ModelPicker({ conv, up = true }: { conv: Conversation | null; up
       <button data-tour="model" onClick={() => setOpen(!open)} className="flex max-w-[260px] min-w-0 items-center gap-1.5 rounded-lg px-2.5 @max-[540px]:max-w-[170px] py-1.5 text-[12.5px] text-fg-2 hover:bg-hover hover:text-fg" title={status?.error || `${ac?.profile?.label}: ${model}`}>
         {status?.checking ? <Loader2 size={12} className="spin" /> : <span className={clsx('h-1.5 w-1.5 shrink-0 rounded-full', status?.ok ? 'bg-ok' : status ? 'bg-err' : 'bg-muted')} />}
         {isAuto && <Sparkles size={12} className="shrink-0 text-accent" />}
-        <span className="truncate @max-[360px]:hidden">{isAuto ? 'Auto' : model === 'auto' || !model ? 'Auto (loaded model)' : model.replace(/:latest$/, '')}</span>
+        <span className="truncate @max-[360px]:hidden">{isAuto ? 'Auto' : model === 'auto' || !model ? 'Whatever is loaded' : model.replace(/:latest$/, '')}</span>
         <ChevronDown size={13} className="shrink-0" />
       </button>
       {open && (
@@ -382,8 +383,8 @@ export function ModelPicker({ conv, up = true }: { conv: Conversation | null; up
                   </div>
                   {c?.error && <div className="px-2.5 pb-1 text-[12px] text-err">{c.error}</div>}
                   {c?.checking && !models.length && <div className="px-2.5 pb-1 text-[12px] text-muted">Connecting…</div>}
-                  {p.type === 'tiiny' && 'auto (loaded model)'.includes(q.toLowerCase()) && (
-                    <ModelRow active={profileName === p.name && model === 'auto'} onClick={() => pick(p.name, 'auto')} title="Auto (loaded model)" sub={noChatLoaded(c) ? 'No chat model is loaded on it right now' : 'Whatever chat model the Tiiny has loaded'} />
+                  {p.type === 'tiiny' && 'whatever is loaded'.includes(q.toLowerCase()) && (
+                    <ModelRow active={profileName === p.name && model === 'auto'} onClick={() => pick(p.name, 'auto')} title="Whatever is loaded" sub={noChatLoaded(c) ? 'No chat model is loaded on it right now' : 'Whatever chat model the Tiiny has loaded'} />
                   )}
                   {p.type === 'tiiny' && noChatLoaded(c) && !q && (
                     <button onClick={() => (setOpen(false), openModels())} className="mx-2.5 mb-1.5 text-left text-[12px] text-accent hover:underline">
@@ -418,6 +419,9 @@ export function ModelPicker({ conv, up = true }: { conv: Conversation | null; up
                 </div>
               );
             })}
+          </div>
+          <div className="shrink-0 border-t border-line px-4 py-2.5">
+            <Toggle on={autoDefault} label="Use Auto for new chats" onChange={(v) => void api('/api/config', { autoRoute: v }).then(() => v || localStorage.setItem(AUTO_KEPT_OFF, '1'), (e) => useStore.getState().toast(e.message, 'err'))} />
           </div>
           <button onClick={() => (setOpen(false), useStore.getState().setModal({ kind: 'settings', tab: 'connections' }))} className="flex w-full shrink-0 items-center gap-2 border-t border-line px-4 py-2.5 text-[12.5px] text-fg-2 hover:bg-hover">
             <Settings2 size={13} /> Manage connections…
@@ -456,6 +460,27 @@ async function benchScores(): Promise<BenchScore[]> {
 }
 
 /** A quiet warning above the message box when the chosen model is likely too small for coding. */
+const AUTO_KEPT_OFF = 'cruz.autoKeptOff';
+/** Auto is off for new chats, which used to happen just by picking a model: say so once, with the way back. */
+export function AutoOffNote({ conv }: { conv: Conversation | null }) {
+  const server = useStore((s) => s.server);
+  const [gone, setGone] = useState(() => !!localStorage.getItem(AUTO_KEPT_OFF));
+  if (gone || conv || server?.autoRoute !== false || !server.profiles.some((p) => !p.cloud)) return null;
+  const turnOn = () =>
+    api('/api/config', { autoRoute: true }).then(
+      () => useStore.setState((s) => ({ draft: { ...s.draft, model: undefined, profile: undefined } })),
+      (e) => useStore.getState().toast(e.message, 'err'),
+    );
+  return (
+    <div role="status" className="mx-3 mt-2.5 flex items-start gap-2 rounded-lg bg-bg-2 px-3 py-2 text-[12.5px] text-fg-2">
+      <Sparkles size={14} className="mt-0.5 shrink-0 text-accent" />
+      <span className="flex-1">Auto is off, so new chats always use the same model. With Auto on, each message goes to the model that suits it.</span>
+      <button onClick={() => void turnOn()} className="shrink-0 font-medium text-accent hover:underline">Turn on Auto</button>
+      <button onClick={() => (localStorage.setItem(AUTO_KEPT_OFF, '1'), setGone(true))} className="shrink-0 text-muted hover:text-fg">Keep it off</button>
+    </div>
+  );
+}
+
 export function FitnessNote({ conv }: { conv: Conversation | null }) {
   const server = useStore((s) => s.server);
   const draft = useStore((s) => s.draft);

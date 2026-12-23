@@ -49,7 +49,9 @@ export function TiinyHint({ conv, text, attachments, mode, off }: { conv: Conver
       api('/api/tiiny/suggest', { text: t, attachments, mode, profile, model }).then(
         (r) => {
           const x = r?.suggestion;
-          if (!gone) setS(x?.key && !hidden().includes(x.key) && !ignored.has(x.key) ? x : null);
+          // CruzCode loads these by itself when the message is sent
+          const byItself = !!server?.tiinyAutoLoad && !remote && x?.action === 'load' && (model === '@auto' ? x.chat || x.need === 'image' : x.id === model);
+          if (!gone) setS(x?.key && !byItself && !hidden().includes(x.key) && !ignored.has(x.key) ? x : null);
         },
         () => {},
       );

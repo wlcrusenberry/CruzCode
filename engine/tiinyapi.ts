@@ -11,7 +11,9 @@ import type { Device } from './tiiny.ts';
 import { mergeModels } from './tiinyview.ts';
 import { createTiinyJobs } from './tiinyjobs.ts';
 import type { JobsDeps, Outcome, Timing } from './tiinyjobs.ts';
-import { isMaking, needOf, suggest } from './tiinysuggest.ts';
+import { CLEARLY, isMaking, needOf, suggest } from './tiinysuggest.ts';
+import type { Need } from './tiinysuggest.ts';
+import type { Row } from './tiinyview.ts';
 
 export type TiinyDeps = {
   dataDir: string;
@@ -28,6 +30,9 @@ export type TiinyDeps = {
   log: JobsDeps['log'];
   timing?: Partial<Timing>;
 };
+export type LoadPlan = { profile: string; id: string; name: string; need: Need; text: string; type?: string; edits: boolean };
+/** Whether a picture model can also change a picture it is given. */
+const canEdit = (m: Row) => /^image-to-image$/i.test(m.type ?? '') || m.features.some((x) => /image editing/i.test(x));
 export type Reply = { code: number; body?: any; png?: Buffer };
 const ok = (body: any): Reply => ({ code: 200, body });
 
@@ -115,7 +120,8 @@ export function tiinyApi(deps: TiinyDeps) {
     return p;
   };
 
-  async function suggestion(b: any) {
+  /** What suits the message (`suggestion`), or with `act` what must be loaded for it to be answered well (`plan`). */
+  async function suggestion(b: any, act = false) {
     const profiles = deps.profiles();
     const auto = !b.model || b.model === '@auto';
     const chosenProfile = String(b.profile || deps.activeProfile());
@@ -139,9 +145,52 @@ export function tiinyApi(deps: TiinyDeps) {
       const r = route(others, { kind: need as TaskKind, label: '', needsTools: request.mode === 'project' });
       if (r && r.score > -100) elsewhere = r.score;
     }
+    if (act) looked.delete(d.device.base); // what is loaded this moment decides
     const seen = await look(d.device);
+    if (act) {
+      const load = (id: string) => {
+        const m = seen.rows.find((r) => r.id === id);
+        return m && m.manageable && m.installed && m.state !== 'loaded' ? { profile: d.profile, id: m.id, name: m.name, need, text: '', type: m.type, edits: canEdit(m) } : null;
+      };
+      if (!auto && b.model !== 'auto') return load(String(b.model)); // the user's own choice
+      const chatting = seen.rows.some((m) => m.state === 'loaded' && m.category === 'chat');
+      if (!isMaking(need)) {
+        if (b.model === 'auto' && chatting) return null; // "whatever is loaded" is what they asked for
+        const pref = b.prefs?.[need];
+        if (typeof pref === 'string' && pref) return pref.startsWith(`${d.profile}/`) ? load(pref.slice(d.profile.length + 1)) : null;
+        // with no chat model loaded the Tiiny does nothing: it goes first unless another connection is clearly better
+        if (!chatting) elsewhere = need === 'chat' || elsewhere === undefined ? undefined : elsewhere - 2 * CLEARLY;
+      }
+    }
     const s = suggest({ request, rows: seen.rows, free: seen.free, chosen: auto || b.model === 'auto' ? null : String(b.model), elsewhere });
+    if (act) {
+      if (s?.action !== 'load' || (isMaking(s.need) && s.need !== 'image')) return null;
+      const m = seen.rows.find((r) => r.id === s.id)!;
+      return { profile: d.profile, id: s.id, name: s.name, need: s.need, text: s.text, type: m.type, edits: canEdit(m) };
+    }
     return s && { ...s, profile: d.profile };
+  }
+
+  /** The model on the Tiiny to load before this message can be answered well, or null. Only looks. Never throws, never keeps a message waiting long. */
+  async function plan(b: { profile: string; model: string; text: string; mode: string; attachments: string[]; prefs?: Record<string, string | undefined> }): Promise<LoadPlan | null> {
+    let timer: NodeJS.Timeout | undefined;
+    const enough = new Promise<null>((r) => (timer = setTimeout(() => r(null), 6000)));
+    try {
+      return (await Promise.race([suggestion(b, true), enough])) as LoadPlan | null;
+    } catch {
+      return null; // through TiinyOS, or not reachable: the message goes on as it would have
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  /** Load it, unloading what the Tiiny says is in the way (never a model that is answering someone: that throws). */
+  async function bringUp(p: LoadPlan): Promise<void> {
+    const d = pick(p.profile).device;
+    for (let yes: string[] = []; ; ) {
+      const r = await jobs.load(d, p.id, yes);
+      if (!r.ask) return;
+      yes = [...yes, ...r.ask.unload.map((x) => x.id)];
+    }
   }
 
   /** `action` is what follows /api/tiiny/. */
@@ -247,5 +296,5 @@ export function tiinyApi(deps: TiinyDeps) {
     }
   }
 
-  return { handle, close: jobs.close, devicesChanged: () => (looked.clear(), jobs.devicesChanged()) };
+  return { handle, plan, bringUp, close: jobs.close, devicesChanged: () => (looked.clear(), jobs.devicesChanged()) };
 }
