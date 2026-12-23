@@ -15,7 +15,14 @@ process.env.CRUZ_VAULT = 'file';
 process.env.CRUZ_GUI_TOKEN = 'test-token';
 
 test('admin mode', async () => {
-  const { hashPassword, unlock } = await import('../engine/admin.ts');
+  const { hashPassword, unlock, changeTexts, setRules } = await import('../engine/admin.ts');
+  // a new install: the settings folder isn't there yet
+  for (const save of [() => changeTexts({ Search: 'Find' }), () => setRules({ erase: true })]) {
+    fs.rmSync(process.env.CRUZ_HOME!, { recursive: true, force: true });
+    save();
+  }
+  changeTexts({ Search: null });
+  setRules({ erase: false });
   const salt = crypto.randomBytes(16);
   process.env.CRUZ_ADMIN_HASH = `${salt.toString('hex')}:${(await hashPassword('open sesame', salt)).toString('hex')}`;
   const { startGuiServer } = await import('../engine/server.ts');

@@ -92,6 +92,7 @@ function saved(): Saved {
   });
 }
 function save(next: Saved) {
+  fs.mkdirSync(HOME, { recursive: true, mode: 0o700 }); // a new install has no settings folder yet
   writeAtomic(adminFile(), JSON.stringify(next, null, 2) + '\n', 0o600);
   state = next;
 }
@@ -180,6 +181,7 @@ export function texts(): Texts {
   return cache;
 }
 function write(t: Texts) {
+  fs.mkdirSync(HOME, { recursive: true, mode: 0o700 }); // a new install has no settings folder yet
   writeAtomic(file(), JSON.stringify(t, null, 2) + '\n');
   cache = t;
 }
