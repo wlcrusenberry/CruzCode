@@ -7,6 +7,7 @@ import { SafetyCopies } from './Backups';
 import { checkForUpdates } from '../lib/updates';
 import { FEEDBACK_ON } from './ReportProblem';
 import { AdminSettings } from './Admin';
+import { useAdmin } from '../lib/admin';
 import { useEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
 import { Plug, ScrollText, Palette, Code2, Database, Keyboard, Info, Plus, Trash2, RefreshCw, Check, Server, Cpu, Laptop, Globe2, ChevronLeft, Search, Loader2, Github, GitBranch, Lock, Gauge, Sparkles, LifeBuoy, Smartphone, Cloud, Package } from 'lucide-react';
@@ -46,9 +47,16 @@ const TABS = [
   { id: 'about', label: 'About', icon: Info },
 ];
 
+/** The pages an admin's locks cover (the engine refuses the changes too: engine/admin.ts). */
+const LOCKED_SETTINGS = new Set(['connections', 'instructions', 'coding', 'github', 'devices']);
+const LOCKED_INSTALLS = new Set(['skills', 'software']);
+
 export function SettingsModal({ tab: initial }: { tab?: string }) {
   const [tab, setTab] = useState(initial === 'tiiny' ? 'connections' : (initial ?? 'connections'));
   const remote = useStore((s) => s.remote);
+  const rules = useStore((s) => s.server?.rules);
+  const isAdmin = useAdmin((s) => !!s.key);
+  const locked = !isAdmin && ((rules?.settings && LOCKED_SETTINGS.has(tab)) || (rules?.installs && LOCKED_INSTALLS.has(tab)));
   const close = () => useStore.getState().setModal(null);
   return (
     <Modal title="Settings" onClose={close} width={920}>
@@ -65,6 +73,14 @@ export function SettingsModal({ tab: initial }: { tab?: string }) {
           ))}
         </div>
         <div className="min-w-0 flex-1 overflow-y-auto p-6 [html[data-device=phone]_&]:p-4">
+          {locked && (
+            <div className="mb-4 flex items-center gap-3 rounded-lg border border-line bg-bg-2 px-3 py-2 text-[12.5px] text-fg-2">
+              <Lock size={14} className="shrink-0" />
+              <span className="flex-1">An admin locked this page.{remote ? '' : ' Turn on admin mode to change it.'}</span>
+              {!remote && <Button size="sm" onClick={() => setTab('admin')}>Admin</Button>}
+            </div>
+          )}
+          <fieldset disabled={!!locked} className={clsx('min-w-0', locked && 'opacity-60')}>
           {tab === 'connections' && <Connections tiiny={initial === 'tiiny'} />}
           {tab === 'instructions' && <Instructions />}
           {tab === 'appearance' && <Appearance />}
@@ -79,6 +95,7 @@ export function SettingsModal({ tab: initial }: { tab?: string }) {
           {tab === 'admin' && !remote && <AdminSettings />}
           {tab === 'help' && <Help />}
           {tab === 'about' && <About />}
+          </fieldset>
         </div>
       </div>
     </Modal>

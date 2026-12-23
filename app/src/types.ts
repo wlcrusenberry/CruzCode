@@ -98,10 +98,13 @@ export type BotSchedule = import('@engine/bots.ts').Schedule & { running?: boole
 export type Bot = Omit<import('@engine/bots.ts').Bot, 'schedules' | 'telegram'> & { schedules: BotSchedule[]; telegram?: { username: string; on: boolean; owner?: { id: number; name: string }; status: { state: 'off' | 'connecting' | 'waiting' | 'on' | 'error'; error?: string; link?: string; claim?: { id: number; name: string } } } };
 export type Category = { id: string; name: string };
 
+export type AdminRules = { settings?: boolean; installs?: boolean; erase?: boolean; noCloud?: boolean; noAutoApprove?: boolean; hide?: string[] };
 export type ServerState = {
   version: string;
   /** the app's wording as changed in admin mode: its own words → the new ones */
   texts?: Record<string, string>;
+  /** what an admin locked, switched off or hid (engine/admin.ts) */
+  rules?: AdminRules;
   tourDone?: boolean;
   /** the version whose new things the tour has shown */
   tourNews?: string;

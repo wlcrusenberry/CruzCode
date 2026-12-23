@@ -23,10 +23,14 @@ export class ApiError extends Error {
   }
 }
 
+/** The key of this window's admin mode (Admin.tsx), sent along so the engine lets it past the admin's locks. */
+let adminKey = '';
+export const setAdminKey = (k: string) => void (adminKey = k);
+
 export async function api<T = any>(path: string, body?: unknown, method?: string): Promise<T> {
   const res = await fetch(path, {
     method: method ?? (body === undefined ? 'GET' : 'POST'),
-    headers: { 'x-cruz-token': token, 'x-cruz-client': '1', 'content-type': 'application/json' },
+    headers: { 'x-cruz-token': token, 'x-cruz-client': '1', ...(adminKey ? { 'x-cruz-admin': adminKey } : {}), 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const j = await res.json().catch(() => ({}));

@@ -76,7 +76,7 @@ import { helperById, installSoftware, listSoftware, offerInstall, offerSoftwareO
 import { appAction, isBuild, previewData, keysRoute, rememberReport } from './buildapi.ts';
 import type { BuildDeps } from './buildapi.ts';
 import { makeBackup, listBackups, restoreBackup } from './backup.ts';
-import { changeTexts, lock, reloadTexts, resetTexts, texts, unlock, unlocked } from './admin.ts';
+import { adminView, changePassword, changeTexts, keepingAdmin, lock, lockedOut, reloadTexts, resetTexts, rules, setRules, texts, unlock, unlocked } from './admin.ts';
 import { FEEDBACK_FORM, feedbackProblem, sendFeedback } from './feedback.ts';
 import { routeStats, recordOutcome, resetRouteStats } from './routestats.ts';
 import { knowledgeTool, needsSearch, embedKnowledge, embeddingModel } from './knowledge.ts';
@@ -207,7 +207,6 @@ const COMPUTER_ONLY = new Set([
   '/api/update/install', '/api/backups', '/api/backups/restore', '/api/export-all',
   '/api/skills/install-url', '/api/skills/install', '/api/skills/update',
   '/api/open', '/api/pick-folder', '/api/save-file', '/api/diagnostics', '/api/github/repos/update', '/api/trust',
-  '/api/admin/unlock', '/api/admin/lock', '/api/admin/texts', '/api/admin/reset',
 ]);
 
 export async function startGuiServer(opts: { port?: number; openBrowser?: boolean; project?: string; app?: boolean }) {
@@ -343,9 +342,9 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     return typeof d === 'number' && d >= 0 ? d : DEFAULT_KEEP_DAYS;
   };
   const autoApproveAgreed = () => (globalCfg().autoApproveAgreed ?? 0) >= AUTO_APPROVE_NOTICE;
-  const allowedMode = <M extends string>(m: M): M | 'default' => (m === 'yolo' && !autoApproveAgreed() ? 'default' : m);
+  const allowedMode = <M extends string>(m: M): M | 'default' => (m === 'yolo' && (rules().noAutoApprove || !autoApproveAgreed()) ? 'default' : m);
   /** Auto-approve is chosen somewhere (the default, or a Code chat) but not agreed to as the notice reads now. */
-  const autoApproveNeedsAgreement = () => !autoApproveAgreed() && (globalCfg().permissionMode === 'yolo' || store.listConversations().some((c) => c.mode === 'project' && c.permissionMode === 'yolo'));
+  const autoApproveNeedsAgreement = () => !rules().noAutoApprove && !autoApproveAgreed() && (globalCfg().permissionMode === 'yolo' || store.listConversations().some((c) => c.mode === 'project' && c.permissionMode === 'yolo'));
 
   // Recently Deleted for connections: the settings go to the trash; the API key waits where keys live — the system
   // vault (Keychain / Windows Data Protection), or, where there is none, an owner-only file like the config itself
@@ -587,6 +586,24 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     lastUpdate = r?.update ?? null;
     return { configured: true, update: lastUpdate, current: VERSION };
   };
+  /** Auto-approve off in every chat that chose it, and for new ones: back to asking first. */
+  const stopAutoApprove = () => {
+    const g = globalCfg();
+    if (g.permissionMode === 'yolo') g.permissionMode = 'default';
+    saveGlobalConfig(g);
+    for (const m of store.listConversations()) {
+      if (m.permissionMode !== 'yolo') continue;
+      const c = store.getConversation(m.id);
+      if (!c) continue;
+      c.permissionMode = 'default';
+      store.saveConversation(c, false);
+      const agent = agents.get(c.id)?.agent;
+      if (agent && c.mode === 'project') agent.mode = 'default';
+      const live = runs.get(c.id);
+      if (live?.letSleep) (live.letSleep(), (live.letSleep = undefined));
+      broadcast({ type: 'conv', conv: c });
+    }
+  };
   const autoCheck = async () => {
     if (globalCfg().autoUpdate === false) return;
     try {
@@ -618,6 +635,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       tiinyStart: start.view(),
       github: githubPublic(),
       texts: texts(),
+      rules: rules(),
       autoRoute: g.autoRoute !== false,
       autoValidate: g.autoValidate !== false,
       profiles: Object.entries(g.profiles).map(([name, p]) => ({ name, type: p.type, url: p.url, label: p.label ?? name, model: p.model ?? '', hasKey: !!p.apiKey, cloud: p.cloud })),
@@ -908,7 +926,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       folder: b.folder ?? (mode === 'project' && proj ? projectFolder(proj) : (proj?.folder ?? null)),
       ...defaultModel(b.profile, b.model),
       webSearch: !!b.webSearch,
-      permissionMode: ['default', 'acceptEdits', 'plan', 'yolo'].includes(b.permissionMode) ? b.permissionMode : (g.permissionMode ?? 'default'),
+      permissionMode: ['default', 'acceptEdits', 'plan', 'yolo'].includes(b.permissionMode) && !(b.permissionMode === 'yolo' && rules().noAutoApprove) ? b.permissionMode : (g.permissionMode ?? 'default'),
     });
   };
 
@@ -1769,7 +1787,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     if (!remote && req.headers.host !== `127.0.0.1:${port}` && req.headers.host !== `localhost:${port}` && !(IN_DOCKER() && /^(127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(req.headers.host ?? '')))
       return json(res, 403, { error: 'bad host' });
     const p = url.pathname;
-    if (remote && (p.startsWith('/u/') || p.startsWith('/api/devices') || COMPUTER_ONLY.has(p))) return json(res, 403, { error: 'Only the CruzCode app on this computer can do that.' });
+    if (remote && (p.startsWith('/u/') || p.startsWith('/api/devices') || p.startsWith('/api/admin') || COMPUTER_ONLY.has(p))) return json(res, 403, { error: 'Only the CruzCode app on this computer can do that.' });
 
     // the update manifest for the app's updater: the user's feed, with relative download links made absolute
     if (p === `/u/${updateToken}/latest.json`) {
@@ -1811,6 +1829,19 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       const given = req.headers['x-cruz-token'] ?? url.searchParams.get('token');
       if (typeof given !== 'string' || given.length !== token.length || !crypto.timingSafeEqual(Buffer.from(given), Buffer.from(token)))
         return json(res, 401, { error: 'unauthorized' });
+    }
+
+    // what an admin locked needs the key of a window with admin mode on
+    const isAdmin = unlocked(req.headers['x-cruz-admin']);
+    if (!isAdmin) {
+      const why = await lockedOut(req.method ?? 'GET', p, async () => ((req as any).cruzBody ??= await readBody(req)), {
+        known: (n) => !!globalCfg().profiles[n],
+        installs: (b) => {
+          const q = pending.get(String(b?.id))?.req;
+          return !!q?.install && Number(b.value) !== (q.options?.length ?? 0) - 1; // the last one is always "no"
+        },
+      });
+      if (why) return json(res, 403, { error: why });
     }
 
     if (remote && req.method === 'POST' && p !== '/api/upload') {
@@ -2176,7 +2207,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
             else delete g.parallelPerServer;
           }
           if (['duckduckgo', 'searxng', 'off'].includes(b.webSearch)) g.webSearch = b.webSearch;
-          if (['default', 'acceptEdits', 'plan', 'yolo'].includes(b.permissionMode)) g.permissionMode = b.permissionMode;
+          if (['default', 'acceptEdits', 'plan', 'yolo'].includes(b.permissionMode) && !(b.permissionMode === 'yolo' && rules().noAutoApprove)) g.permissionMode = b.permissionMode;
           if (b.checkpointDays !== undefined) {
             const d = Math.round(Number(b.checkpointDays));
             if (Number.isFinite(d) && d >= 0 && d <= 3650) g.checkpointDays = d;
@@ -2203,6 +2234,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           }
           const svc = b.cloud ? cloudService(String(b.cloud)) : undefined;
           if (b.cloud && !svc) return json(res, 200, { ok: false, error: `Unknown cloud service: ${b.cloud}` });
+          if (svc && rules().noCloud) return json(res, 200, { ok: false, error: 'An admin turned off cloud AI services in this app.' });
           if (svc && !b.agreed) return json(res, 200, { ok: false, error: `Agree that ${svc.company}'s rules apply first. Nothing is sent to ${svc.company} until you do.` });
           if (svc && !key) return json(res, 200, { ok: false, error: `Enter your ${svc.company} API key. Get one at ${svc.keyUrl}` });
           const prof: Profile = svc ? { type: 'openai', url: svc.url, apiKey: key, cloud: svc.id } : { type, url: String(b.url ?? ''), apiKey: key || undefined };
@@ -2442,6 +2474,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           // {off: true}: they declined: Auto-approve off everywhere it was chosen, back to asking first.
           const b = await readBody(req);
           const g = globalCfg();
+          if (rules().noAutoApprove && b.off !== true) return json(res, 403, { error: 'An admin turned off Auto-approve in this app.' });
           if (b.agree !== undefined) {
             if (remote) return json(res, 403, { error: 'Agree to Auto-approve in the CruzCode app on the computer.' });
             if (b.agree !== AUTO_APPROVE_NOTICE) return json(res, 409, { error: 'The Auto-approve notice has changed. Read it again before agreeing.' });
@@ -2451,20 +2484,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
             for (const [id, a] of agents) if (store.getConversation(id)?.permissionMode === 'yolo' && store.getConversation(id)?.mode === 'project') a.agent.mode = 'yolo';
             log('info', `Auto-approve notice ${AUTO_APPROVE_NOTICE} agreed to`);
           } else if (b.off === true) {
-            if (g.permissionMode === 'yolo') g.permissionMode = 'default';
-            saveGlobalConfig(g);
-            for (const m of store.listConversations()) {
-              if (m.permissionMode !== 'yolo') continue;
-              const c = store.getConversation(m.id);
-              if (!c) continue;
-              c.permissionMode = 'default';
-              store.saveConversation(c, false);
-              const agent = agents.get(c.id)?.agent;
-              if (agent && c.mode === 'project') agent.mode = 'default';
-              const live = runs.get(c.id);
-              if (live?.letSleep) (live.letSleep(), (live.letSleep = undefined));
-              broadcast({ type: 'conv', conv: c });
-            }
+            stopAutoApprove();
             log('info', 'Auto-approve turned off everywhere (notice declined)');
           } else return json(res, 400, { error: 'Send agree or off' });
           pushState();
@@ -2496,7 +2516,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           log('info', 'feedback sent');
           return json(res, 200, { ok: true });
         }
-        // admin mode: the password first, then the app's own wording can be changed
+        // admin mode: the password first; the key it gives comes with every request of that window
         case 'POST /api/admin/unlock':
           try {
             return json(res, 200, { key: await unlock(String((await readBody(req)).password ?? '')) });
@@ -2504,16 +2524,29 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
             return json(res, 401, { error: e?.message ?? String(e) });
           }
         case 'POST /api/admin/lock':
-          if (unlocked((await readBody(req)).key)) lock();
+          if (isAdmin) lock();
           return json(res, 200, { ok: true });
+        case 'GET /api/admin':
         case 'POST /api/admin/texts':
-        case 'POST /api/admin/reset': {
-          const ab = await readBody(req);
-          if (!unlocked(ab.key)) return json(res, 403, { error: 'Admin mode is off. Turn it on in Settings → Admin first.' });
+        case 'POST /api/admin/reset':
+        case 'POST /api/admin/password':
+        case 'POST /api/admin/rules': {
+          if (!isAdmin) return json(res, 403, { error: 'Admin mode is off. Turn it on in Settings → Admin first.' });
           try {
-            const trashed = p.endsWith('/reset') ? resetTexts()?.id : (changeTexts(ab.set), undefined);
-            pushState();
-            return json(res, 200, { texts: texts(), trashed });
+            const ab = req.method === 'POST' ? await readBody(req) : {};
+            let trashed: string | undefined;
+            if (p === '/api/admin/texts') changeTexts(ab.set);
+            else if (p === '/api/admin/reset') trashed = resetTexts()?.id;
+            else if (p === '/api/admin/password') await changePassword(String(ab.current ?? ''), String(ab.next ?? ''));
+            else if (p === '/api/admin/rules') {
+              const was = rules();
+              const now = setRules(ab.rules);
+              if (now.noAutoApprove && !was.noAutoApprove) stopAutoApprove();
+              // cloud models leave the lists, or come back
+              if (!!now.noCloud !== !!was.noCloud) for (const [n, pr] of Object.entries(globalCfg().profiles)) if (pr.cloud) checkSoon(n);
+            }
+            if (req.method === 'POST') pushState();
+            return json(res, 200, { ...adminView(), texts: texts(), rules: rules(), trashed });
           } catch (e: any) {
             return json(res, 400, { error: e?.message ?? String(e) });
           }
@@ -2581,7 +2614,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           if (runs.size) return json(res, 409, { error: 'Wait for the running replies to finish (or stop them) first.' });
           const b = await readBody(req);
           try {
-            const r = restoreBackup(String(b.id ?? ''), VERSION);
+            const r = keepingAdmin(() => restoreBackup(String(b.id ?? ''), VERSION));
             reloadTexts();
             log('info', `restored backup ${r.restored.id} (saved ${r.before.id} first)`);
             // read everything again from what was put back; the app also restarts, to be sure nothing old is kept
@@ -2850,6 +2883,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       if (req.method === 'POST' && action === 'update') {
         const b = await readBody(req);
         if (b.permissionMode !== undefined && !['default', 'acceptEdits', 'plan', 'yolo'].includes(b.permissionMode)) return json(res, 400, { error: 'Unknown permission mode' });
+        if (b.permissionMode === 'yolo' && rules().noAutoApprove) return json(res, 403, { error: 'An admin turned off Auto-approve in this app.' });
         if (b.categoryId && !store.listCategories().chats.some((x) => x.id === b.categoryId)) return json(res, 400, { error: 'That category no longer exists.' });
         for (const k of ['title', 'starred', 'projectId', 'categoryId', 'mode', 'build', 'folder', 'model', 'profile', 'permissionMode', 'webSearch'] as const) if (b[k] !== undefined) (c as any)[k] = b[k];
         store.normalizeConversation(c); // the kind of app only means something in its own mode

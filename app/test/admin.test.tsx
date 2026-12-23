@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { findAt, ownWords, showTexts } from '../src/lib/texts';
-import { AdminHost, AdminSettings, useAdmin } from '../src/components/Admin';
+import { AdminHost, AdminSettings } from '../src/components/Admin';
+import { useAdmin } from '../src/lib/admin';
 import { Toasts } from '../src/components/Dialogs';
 import { useStore } from '../src/store';
 import { calls, replies } from './setup';
@@ -84,10 +85,32 @@ describe('Admin mode', () => {
     expect(box().value).toBe('');
     expect(calls.filter((c) => c.path === '/api/admin/unlock')).toHaveLength(1);
     replies['/api/admin/unlock'] = { key: 'k1' };
+    replies['/api/admin'] = { defaultPassword: true, log: [], rules: {}, texts: {} };
     fireEvent.change(box(), { target: { value: 'good' } });
     fireEvent.click(screen.getByText('Turn on'));
     await tick();
-    expect(useAdmin.getState()).toMatchObject({ key: 'k1', editing: true });
+    expect(useAdmin.getState()).toMatchObject({ key: 'k1', editing: false });
+    // the default password is pointed out; a new one must be typed twice the same
+    fireEvent.click(screen.getByText('Change password'));
+    const type = (l: string, value: string) => fireEvent.change(screen.getByLabelText(l), { target: { value } });
+    type('Current password', 'good');
+    type('New password', 'better one');
+    type('New password again', 'better two');
+    fireEvent.click(screen.getByText('Save password'));
+    expect(screen.getByRole('alert').textContent).toMatch(/aren’t the same/);
+    replies['/api/admin'] = replies['/api/admin/password'] = { defaultPassword: false, log: [], rules: {}, texts: {} };
+    type('New password again', 'better one');
+    fireEvent.click(screen.getByText('Save password'));
+    await tick();
+    expect(calls.find((c) => c.path === '/api/admin/password')!.body).toEqual({ current: 'good', next: 'better one' });
+    screen.getByText('You’ve set your own password.');
+    // a lock and a hidden part
+    replies['/api/admin'] = replies['/api/admin/rules'] = { defaultPassword: false, log: [], rules: { settings: true, hide: ['bots'] }, texts: {} };
+    fireEvent.click(screen.getByRole('switch', { name: 'Settings and connections' }));
+    await tick();
+    expect(calls.find((c) => c.path === '/api/admin/rules')!.body).toEqual({ rules: { settings: true } });
+    expect(useStore.getState().server!.rules).toEqual({ settings: true, hide: ['bots'] });
+    expect(screen.getByRole('switch', { name: 'Bots' }).getAttribute('aria-checked')).toBe('false');
   });
 
   it('a click on words edits them instead of pressing; “Use the app” presses again', async () => {
@@ -109,7 +132,7 @@ describe('Admin mode', () => {
     fireEvent.change(screen.getByLabelText('Text'), { target: { value: 'Go' } });
     fireEvent.click(screen.getByText('Save'));
     await tick();
-    expect(calls.find((c) => c.path === '/api/admin/texts')!.body).toEqual({ key: 'k1', set: { Launch: 'Go' } });
+    expect(calls.find((c) => c.path === '/api/admin/texts')!.body).toEqual({ set: { Launch: 'Go' } });
     expect(screen.queryByLabelText('Text')).toBeNull();
     fireEvent.click(screen.getByText('my chat'));
     fireEvent.click(screen.getByText('Holiday plans'));

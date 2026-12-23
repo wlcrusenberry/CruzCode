@@ -12,6 +12,7 @@ import { ollamaModels, ollamaShow, ollamaBody } from './ollama.ts';
 import type { Profile, ToolCallMode } from './config.ts';
 import { cloudService, cloudModelList, serviceStopped } from './cloud.ts';
 import { repairJson } from './assist.ts';
+import { rules } from './admin.ts';
 
 export type ContentPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
 export type ToolCall = { id: string; type: 'function'; function: { name: string; arguments: string } };
@@ -124,6 +125,7 @@ export class Provider {
   }
 
   private headers(): Record<string, string> {
+    if (this.profile.cloud && rules().noCloud) throw new Error('An admin turned off cloud AI services in this app.');
     const h: Record<string, string> = { 'Content-Type': 'application/json', ...(this.profile.headers ?? {}) };
     if (this.profile.apiKey) h.Authorization = `Bearer ${this.profile.apiKey}`;
     return h;

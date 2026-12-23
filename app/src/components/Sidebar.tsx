@@ -9,6 +9,7 @@ import { Plus, Search, FolderKanban, Star, MoreHorizontal, Pencil, Trash2, Panel
 import { useStore, activeConn } from '../store';
 import { api } from '../api';
 import { deletedToast, HOLD_NOTE } from '../lib/trash';
+import { useAdmin } from '../lib/admin';
 import { CruzMark, Menu, Dot } from './ui';
 import type { Category, ConversationMeta, Project } from '../types';
 import { kbd } from '../lib/platform';
@@ -28,6 +29,9 @@ function group(list: ConversationMeta[]) {
 }
 
 export function Sidebar() {
+  const isAdmin = useAdmin((s) => !!s.key);
+  const hidden = useStore((s) => s.server?.rules?.hide);
+  const shown = (part: string) => isAdmin || !hidden?.includes(part);
   const server = useStore((s) => s.server);
   const convId = useStore((s) => (s.view.kind === 'chat' ? s.convId : null)); // the one marked as open
   const view = useStore((s) => s.view);
@@ -55,13 +59,13 @@ export function Sidebar() {
       </div>
       <div className="space-y-0.5 px-2">
         <NavBtn icon={<Plus size={16} className="text-accent" />} label="New chat" hint={kbd('⌘N')} onClick={() => st.newChat()} strong />
-        <NavBtn icon={<Code2 size={16} />} label="New coding project" onClick={async () => {
+        {shown('coding') && <NavBtn icon={<Code2 size={16} />} label="New coding project" onClick={async () => {
           const r = await pickFolder({ prompt: 'Choose (or create) the folder for your project' });
           if (r.path) st.newChat({ mode: 'project', folder: r.path });
-        }} />
+        }} />}
         <NavBtn icon={<Search size={16} />} label="Search" hint={kbd('⌘K')} onClick={() => st.setModal({ kind: 'search' })} />
-        <NavBtn icon={<Bot size={16} />} label="Bots" active={view.kind === 'bots' || view.kind === 'bot'} onClick={() => st.setView({ kind: 'bots' })} />
-        {server?.profiles.some((p) => p.type === 'tiiny') && <NavBtn icon={<Cpu size={16} />} label="Tiiny Models" active={view.kind === 'models'} onClick={() => st.setView({ kind: 'models' })} />}
+        {shown('bots') && <NavBtn icon={<Bot size={16} />} label="Bots" active={view.kind === 'bots' || view.kind === 'bot'} onClick={() => st.setView({ kind: 'bots' })} />}
+        {shown('models') && server?.profiles.some((p) => p.type === 'tiiny') && <NavBtn icon={<Cpu size={16} />} label="Tiiny Models" active={view.kind === 'models'} onClick={() => st.setView({ kind: 'models' })} />}
         <NavBtn icon={<Trash2 size={16} />} label="Recently Deleted" active={view.kind === 'trash'} onClick={() => st.setView({ kind: 'trash' })} />
       </div>
       <div className="mt-3 min-h-0 flex-1 overflow-y-auto px-2 pb-3">

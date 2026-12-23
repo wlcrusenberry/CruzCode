@@ -14,6 +14,10 @@ const recordAgreement = () => api('/api/auto-approve', { agree: useStore.getStat
 
 /** Shows the notice; resolves true only when the user ticks the box and clicks Turn on. */
 export function confirmAutoApprove(): Promise<boolean> {
+  if (useStore.getState().server?.rules?.noAutoApprove) {
+    useStore.getState().toast('An admin turned off Auto-approve in this app.', 'info');
+    return Promise.resolve(false);
+  }
   return new Promise((resolve) => (open ? open(resolve) : resolve(false)));
 }
 

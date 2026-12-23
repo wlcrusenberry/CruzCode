@@ -1,29 +1,28 @@
 // Admin mode (Settings → Admin): after the password, a small bar floats over the app. With "Change text" on, clicking any
 // of the app's words opens a box to rewrite them; "Use the app" gives normal clicks back, to reach other screens.
 import { useEffect, useState } from 'react';
-import { create } from 'zustand';
 import { ArrowUpDown, MousePointerClick, Pencil, RotateCcw, X } from 'lucide-react';
 import clsx from 'clsx';
 import { api } from '../api';
 import { useStore } from '../store';
 import { findAt, showTexts, type Found } from '../lib/texts';
 import { deletedToast } from '../lib/trash';
+import { useAdmin } from '../lib/admin';
+import { AdminPanels } from './AdminPanels';
 import { sure } from './Ask';
 import { Button, Modal, Toggle, inputCls } from './ui';
 
-type Admin = { key: string; editing: boolean; found: Found[] | null };
-export const useAdmin = create<Admin>(() => ({ key: '', editing: false, found: null }));
 const toast = (t: string, kind: 'ok' | 'err' | 'info' = 'info') => useStore.getState().toast(t, kind);
 const off = () => useAdmin.setState({ key: '', editing: false, found: null });
 
 export function leaveAdmin() {
-  void api('/api/admin/lock', { key: useAdmin.getState().key }).catch(() => {});
+  void api('/api/admin/lock', {}).catch(() => {});
   off();
 }
 /** `set`: the app's words → the new ones, or null to put them back. */
 async function change(set: Record<string, string | null>): Promise<boolean> {
   try {
-    const r = await api('/api/admin/texts', { key: useAdmin.getState().key, set });
+    const r = await api('/api/admin/texts', { set });
     useStore.setState((s) => ({ server: s.server && { ...s.server, texts: r.texts } }));
     return true;
   } catch (e: any) {
@@ -158,9 +157,8 @@ export function AdminSettings() {
     setErr('');
     try {
       const r = await api('/api/admin/unlock', { password });
-      useAdmin.setState({ key: r.key, editing: true });
+      useAdmin.setState({ key: r.key, editing: false });
       setAsking(false);
-      useStore.getState().setModal(null);
     } catch (e: any) {
       setErr(e.message);
     }
@@ -170,7 +168,7 @@ export function AdminSettings() {
   const resetAll = async () => {
     if (!(await sure(`Put back all of the app’s original text? Your ${list.length === 1 ? 'change goes' : `${list.length} changes go`} to Recently Deleted for 7 days.`, 'Put it back'))) return;
     try {
-      const r = await api('/api/admin/reset', { key });
+      const r = await api('/api/admin/reset', {});
       if (r.trashed) deletedToast('Your text changes', r.trashed);
     } catch (e: any) {
       if (e.status === 403) off();
@@ -180,7 +178,7 @@ export function AdminSettings() {
   return (
     <div data-admin className="space-y-4">
       <h3 className="text-[15px] font-semibold">Admin mode</h3>
-      <p className="text-[13px] text-fg-2">Change the app’s own wording: buttons, titles, descriptions, hints and tooltips. Turn it on, then click any words. Changes are kept on this computer, stay after updates, and show on your paired phone too.</p>
+      <p className="text-[13px] text-fg-2">Change the app’s own wording, lock settings, and turn things off for everyone who uses this computer. It’s all kept on this computer and stays after updates.</p>
       <Toggle on={!!key || asking} label="Admin mode" onChange={(v) => (setErr(''), setPassword(''), key ? leaveAdmin() : setAsking(v))} />
       {asking && !key && (
         <form className="max-w-xs space-y-2" onSubmit={(e) => (e.preventDefault(), void turnOn())}>
@@ -191,7 +189,8 @@ export function AdminSettings() {
           </Button>
         </form>
       )}
-      {key && <p className="text-[12.5px] text-muted">On until you turn it off or close the app. Close Settings, or click words right here.</p>}
+      {key && <p className="text-[12.5px] text-muted">On until you turn it off or close the app. To change wording, choose Change text on the bar at the top, then click any words.</p>}
+      {key && <AdminPanels />}
       <div className="border-t border-line pt-4">
         <div className="flex items-center justify-between">
           <h3 className="text-[14px] font-semibold">Changed text ({list.length})</h3>
