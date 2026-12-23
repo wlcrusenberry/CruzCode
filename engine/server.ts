@@ -1310,6 +1310,8 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       const attachedChars = atts.reduce((n, a) => n + (a.kind === 'image' ? 0 : (store.attachmentText(a)?.length ?? 0)), 0);
       const task = classifyTask({ text, mode: c.mode, hasImages: atts.some((a) => a.kind === 'image'), attachedChars });
       if (toLoad) routed = { profile: toLoad.profile, model: toLoad.id, task, reason: `${task.label} → ${toLoad.name}, loaded on your Tiiny for this`, score: 100 };
+      // what a Tiiny has loaded can change outside CruzCode: read its list again rather than trust the last one
+      if (!routed) await Promise.all([...conn].filter(([n, x]) => x.ok && g0.profiles[n]?.type === 'tiiny').map(([n]) => checkConnection(n)));
       if (!routed && ![...conn.values()].some((x) => x.ok)) await Promise.all(Object.keys(g0.profiles).map((n) => checkConnection(n)));
       const cands: Candidate[] = [];
       for (const [name, st] of conn) if (st.ok && g0.profiles[name] && !g0.profiles[name].cloud) for (const m of answerable(g0.profiles[name].type, st.models, (id) => noChat.has(`${name}/${id}`))) cands.push({ profile: name, profileType: g0.profiles[name].type, model: m });

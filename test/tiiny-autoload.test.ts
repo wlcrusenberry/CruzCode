@@ -71,6 +71,36 @@ test('the Tiiny switches to the model a message needs', async (t) => {
       assert.equal(back.n.error, undefined);
       assert.ok([Q30, SEES, TINY].includes(back.n.model));
     });
+    await t.test('Auto never swaps an unrestricted model for one that may refuse', async () => {
+      const FREE = 'acme/Tiny-1B-Uncensored';
+      const CODER = 'Qwen/Qwen3-Coder-30B-A3B';
+      for (const id of [FREE, CODER]) f.install(id, { npu_usage: 60, type: 'Text Generation' });
+      only(FREE);
+      assert.equal((await say({ text: 'write a python script that renames files', model: '@auto' })).n.model, FREE);
+      assert.deepEqual([...f.running.keys()], [FREE]);
+      // the user's own choice for coding still counts
+      await call('/api/config', { routePrefs: { code: `T/${CODER}` } });
+      assert.equal((await say({ text: 'write a python script that renames files', model: '@auto' })).n.model, CODER);
+      await call('/api/config', { routePrefs: {} });
+      f.rows.delete(FREE), f.rows.delete(CODER);
+    });
+    await t.test('nothing loaded: the model you normally use comes back, not its twin', async () => {
+      const TWINS = ['acme/One-35B-Uncensored', 'acme/Two-35B-Uncensored'];
+      for (const id of TWINS) f.install(id, { npu_usage: 60, type: 'Text Generation' });
+      for (const id of TWINS) {
+        // the connection's own model
+        await call('/api/config', { profiles: { T: { type: 'tiiny', url: f.url, apiKey: FAKE_KEY, model: id } } });
+        only();
+        assert.equal((await say({ text: 'hello there', model: '@auto' })).n.model, id);
+        // or, with "whatever is loaded", the one that was loaded before
+        await call('/api/config', { profiles: { T: { type: 'tiiny', url: f.url, apiKey: FAKE_KEY, model: 'auto' } } });
+        only(id);
+        await say({ text: 'hello there', model: '@auto' });
+        only();
+        assert.equal((await say({ text: 'hello there', model: '@auto' })).n.model, id);
+      }
+      for (const id of TWINS) f.rows.delete(id);
+    });
     await t.test('a model you picked is loaded when it isn’t, and stays the pick', async () => {
       only(PAINTS);
       const { conv, n } = await say({ text: 'fix this function', profile: 'T', model: TINY });

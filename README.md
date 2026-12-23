@@ -191,7 +191,8 @@ switch at the foot of the picker (also in Settings → Coding) decides what new 
 
 On a **Tiiny**, only loaded models can answer. When the model that suits a message is on the Tiiny but not
 loaded, CruzCode loads it and then answers. If there isn't room for both, it unloads what the Tiiny names, but
-never a model that is answering. If loading fails, Auto goes on with what is available and says why. It works for
+never a model that is answering. When an uncensored model on the Tiiny can do the job, Auto only loads uncensored ones.
+If loading fails, Auto goes on with what is available and says why. It works for
 a model you picked yourself, too, and for pictures in chat. Turn it off in Settings → Coding (**Load models on the
 Tiiny when a message needs one**). It needs the Tiiny's own address: through TiinyOS, models are loaded in TiinyOS.
 Messages sent from a paired phone never change what is loaded.

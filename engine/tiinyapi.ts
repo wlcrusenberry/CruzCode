@@ -11,7 +11,7 @@ import type { Device } from './tiiny.ts';
 import { mergeModels } from './tiinyview.ts';
 import { createTiinyJobs } from './tiinyjobs.ts';
 import type { JobsDeps, Outcome, Timing } from './tiinyjobs.ts';
-import { CLEARLY, isMaking, needOf, suggest } from './tiinysuggest.ts';
+import { CLEARLY, isMaking, needOf, scoreFor, suggest, suits } from './tiinysuggest.ts';
 import type { Need } from './tiinysuggest.ts';
 import type { Row } from './tiinyview.ts';
 
@@ -120,6 +120,9 @@ export function tiinyApi(deps: TiinyDeps) {
     return p;
   };
 
+  /** The chat model last seen loaded on each Tiiny: the one to bring back when a picture model pushed it out. */
+  const lastChat = new Map<string, string>();
+
   /** What suits the message (`suggestion`), or with `act` what must be loaded for it to be answered well (`plan`). */
   async function suggestion(b: any, act = false) {
     const profiles = deps.profiles();
@@ -147,13 +150,15 @@ export function tiinyApi(deps: TiinyDeps) {
     }
     if (act) looked.delete(d.device.base); // what is loaded this moment decides
     const seen = await look(d.device);
+    const talking = seen.rows.filter((m) => m.state === 'loaded' && m.category === 'chat');
+    if (talking.length && !talking.some((m) => m.id === lastChat.get(d.device.base))) lastChat.set(d.device.base, talking[0].id);
     if (act) {
       const load = (id: string) => {
         const m = seen.rows.find((r) => r.id === id);
         return m && m.manageable && m.installed && m.state !== 'loaded' ? { profile: d.profile, id: m.id, name: m.name, need, text: '', type: m.type, edits: canEdit(m) } : null;
       };
       if (!auto && b.model !== 'auto') return load(String(b.model)); // the user's own choice
-      const chatting = seen.rows.some((m) => m.state === 'loaded' && m.category === 'chat');
+      const chatting = talking.length > 0;
       if (!isMaking(need)) {
         if (b.model === 'auto' && chatting) return null; // "whatever is loaded" is what they asked for
         const pref = b.prefs?.[need];
@@ -162,7 +167,18 @@ export function tiinyApi(deps: TiinyDeps) {
         if (!chatting) elsewhere = need === 'chat' || elsewhere === undefined ? undefined : elsewhere - 2 * CLEARLY;
       }
     }
-    const s = suggest({ request, rows: seen.rows, free: seen.free, chosen: auto || b.model === 'auto' ? null : String(b.model), elsewhere });
+    // Auto never loads a model that may refuse over one that won't: with an unrestricted model for the job on the Tiiny,
+    // only those are loaded by themselves. (One the user loaded, picked or set for this kind of task is their choice.)
+    const open = (m: Row) => /uncensored|abliterated|heretic/i.test(`${m.id} ${m.name}`);
+    let rows = act && seen.rows.some((m) => m.installed && open(m) && suits(m, need)) ? seen.rows.filter((m) => !suits(m, need) || open(m) || m.state === 'loaded') : seen.rows;
+    // With no chat model loaded, the one the user normally uses comes back, unless another is clearly better for this.
+    if (act && !talking.length && !isMaking(need)) {
+      const can = rows.filter((m) => m.installed && m.manageable && suits(m, need));
+      const top = Math.max(...can.map((m) => scoreFor(m, need, request.mode)));
+      const usual = [profiles[d.profile]?.model, lastChat.get(d.device.base)].map((id) => can.find((m) => m.id === id)).find((m) => m && scoreFor(m, need, request.mode) >= top - CLEARLY);
+      if (usual) rows = rows.filter((m) => m === usual || !suits(m, need));
+    }
+    const s = suggest({ request, rows, free: seen.free, chosen: auto || b.model === 'auto' ? null : String(b.model), elsewhere });
     if (act) {
       if (s?.action !== 'load' || (isMaking(s.need) && s.need !== 'image')) return null;
       const m = seen.rows.find((r) => r.id === s.id)!;
