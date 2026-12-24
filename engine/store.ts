@@ -294,6 +294,11 @@ export function listCategories(): Categories {
   return categories;
 }
 const saveCategories = () => writeAtomic(catFile(), JSON.stringify(listCategories(), null, 1));
+/** The whole list as it should be (sync). Nothing is moved out of a category here. */
+export function putCategories(c: Categories) {
+  categories = c;
+  saveCategories();
+}
 const catName = (name: string) => {
   const n = String(name ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
   if (!n) throw new Error('Give the category a name.');
@@ -387,6 +392,13 @@ export function createProject(init: Partial<Project>): Project {
   listProjects().unshift(p);
   saveProjects();
   return p;
+}
+/** A project exactly as given, new or in place of the one with its id (sync). */
+export function putProject(p: Project) {
+  const i = listProjects().findIndex((x) => x.id === p.id);
+  if (i < 0) listProjects().unshift(p);
+  else listProjects()[i] = p;
+  saveProjects();
 }
 export function updateProject(id: string, patch: Partial<Project>) {
   const p = getProject(id);

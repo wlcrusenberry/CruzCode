@@ -6,10 +6,10 @@ import { api } from '../api';
 import { useStore } from '../store';
 import { Button, Modal } from './ui';
 
-type Backup = { id: string; at: number; version: string; reason: 'update' | 'manual' | 'before-restore'; bytes: number; files: number };
+type Backup = { id: string; at: number; version: string; reason: 'update' | 'manual' | 'before-restore' | 'before-sync'; bytes: number; files: number };
 
 const size = (n: number) => (n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : n < 1e9 ? `${(n / 1e6).toFixed(1)} MB` : `${(n / 1e9).toFixed(2)} GB`);
-const why = { update: 'Before updating', manual: 'Made by you', 'before-restore': 'Before putting a copy back' } as const;
+const why = { update: 'Before updating', manual: 'Made by you', 'before-restore': 'Before putting a copy back', 'before-sync': 'Before the first sync' } as const;
 
 export function SafetyCopies() {
   const toast = useStore((s) => s.toast);

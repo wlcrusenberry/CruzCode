@@ -135,8 +135,8 @@ export function keepingAdmin<T>(fn: () => T): T {
 
 const LOCKED = 'Locked by an admin. Turn on admin mode in Settings → Admin to do this.';
 const DAILY = new Set(['activeProfile', 'autoRoute', 'tourDone', 'tourNews']); // choosing a model, taking the tour
-const SETTINGS = new Set(['/api/connect', '/api/github/connect', '/api/github/disconnect', '/api/backups/restore', '/api/publish-keys', '/api/auto-approve', '/api/devices', '/api/devices/pair', '/api/devices/remove']);
-const INSTALLS = /^\/api\/(software\/.+|github\/install|update\/install|skills\/(install-url|create|install|update|delete|toggle|suggestions\/accept)|tiiny\/(download|resume|update|delete))$/;
+const SETTINGS = new Set(['/api/connect', '/api/github/connect', '/api/github/disconnect', '/api/backups/restore', '/api/publish-keys', '/api/auto-approve', '/api/devices', '/api/devices/pair', '/api/devices/remove', '/api/sync/offer', '/api/sync/join', '/api/sync/unpair', '/api/sync/auto', '/api/sync/name']);
+const INSTALLS = /^\/api\/(software\/.+|sync\/tailscale\/install|github\/install|update\/install|skills\/(install-url|create|install|update|delete|toggle|suggestions\/accept)|tiiny\/(download|resume|update|delete))$/;
 const ERASE = /^\/api\/(trash\/(purge|empty)|github\/repos\/delete|tiiny\/delete)$/;
 const PROJECT = /^\/api\/projects\/[\w-]+\/delete$/;
 

@@ -10,6 +10,7 @@ import { useStore, activeConn } from '../store';
 import { api } from '../api';
 import { deletedToast, HOLD_NOTE } from '../lib/trash';
 import { useAdmin } from '../lib/admin';
+import { SyncButton } from './Sync';
 import { CruzMark, Menu, Dot } from './ui';
 import type { Category, ConversationMeta, Project } from '../types';
 import { kbd } from '../lib/platform';
@@ -73,6 +74,7 @@ export function Sidebar() {
         <ChatsSection convs={loose} convId={convId} lives={lives} showAll={showAll} onShowAll={() => setShowAll(true)} />
       </div>
       <div className="border-t border-line p-2">
+        <SyncButton />
         <button data-tour="connection" onClick={() => st.setModal({ kind: 'settings', tab: 'connections' })} className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-hover" title={ac?.conn?.error || ac?.conn?.baseUrl}>
           <Dot state={!ac?.profile ? 'off' : ac.conn?.checking ? 'wait' : ac.conn?.ok ? 'ok' : 'err'} />
           <span className="min-w-0 flex-1">

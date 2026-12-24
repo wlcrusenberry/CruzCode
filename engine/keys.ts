@@ -7,8 +7,9 @@ import { vaultDelete, vaultGet, vaultSet } from './vault.ts';
 
 export const KEY_NAMES = ['cloudflare', 'netlify', 'fly', 'expo', 'apple', 'google'] as const;
 export type KeyName = (typeof KEY_NAMES)[number];
-/** `data-<app>`: the owner's password for a published app's database, made by CruzCode. `bot-<id>`: a bot's Telegram token. */
-type Slot = KeyName | `data-${string}` | `bot-${string}`;
+/** `data-<app>`: the owner's password for a published app's database, made by CruzCode. `bot-<id>`: a bot's Telegram token.
+ *  `sync-<pair>`: the secret shared with a paired computer. */
+type Slot = KeyName | `data-${string}` | `bot-${string}` | `sync-${string}`;
 const file = () => path.join(dataDir(), 'publish-keys.json');
 const vaultId = (n: Slot) => `publish-${n}`;
 const readFile = (): Record<string, string> => {

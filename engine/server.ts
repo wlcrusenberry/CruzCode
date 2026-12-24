@@ -20,7 +20,8 @@ import type { Wanted } from './pictures.ts';
 import { openInstaller } from './installer.ts';
 import type { ContentPart, ModelInfo } from './provider.ts';
 import { Agent } from './agent.ts';
-import { deviceAccess } from './devices.ts';
+import { deviceAccess, localHostName } from './devices.ts';
+import { syncApi } from './sync.ts';
 import { Permissions, realish } from './permissions.ts';
 import { allowChecks, answerSettings, checksAllowed, settingsToAsk, settingsAgreed } from './trust.ts';
 import { crossChatContext, crossChatTools } from './crosschat.ts';
@@ -1809,6 +1810,34 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     },
     log,
   });
+  // ---------- sync with the user's other computer (engine/sync.ts) ----------
+  const sync = syncApi({
+    app: 'cruzcode',
+    appName: 'CruzCode',
+    version: process.env.CRUZ_TEST_VERSION || VERSION,
+    computer: localHostName().replace(/-/g, ' '),
+    docker: IN_DOCKER(),
+    busy: (id) => runs.has(id) || starting.has(id),
+    you: () => ({ aboutMe: String((globalCfg() as any).aboutMe ?? ''), appendSystemPrompt: globalCfg().appendSystemPrompt ?? '' }),
+    setYou: (y) => {
+      const g = globalCfg();
+      (g as any).aboutMe = y.aboutMe || undefined;
+      g.appendSystemPrompt = y.appendSystemPrompt || undefined;
+      saveGlobalConfig(g);
+      for (const [id, a] of agents) if (!runs.has(id)) a.key = '';
+    },
+    hasProfile: (n) => !!globalCfg().profiles[n],
+    convChanged: (id) => {
+      dropAgent(id);
+      const c = store.getConversation(id);
+      if (c) broadcast({ type: 'conv', conv: c });
+    },
+    backup: () => void makeBackup('before-sync', VERSION),
+    open: (f) => openWith('open', f),
+    broadcast,
+    refresh: pushState,
+    log,
+  });
   server.on('clientError', (_e, sock) => {
     if (sock.writable) sock.end('HTTP/1.1 400 Bad Request\r\n\r\n');
     else sock.destroy();
@@ -1825,7 +1854,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     if (!remote && req.headers.host !== `127.0.0.1:${port}` && req.headers.host !== `localhost:${port}` && !(IN_DOCKER() && /^(127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(req.headers.host ?? '')))
       return json(res, 403, { error: 'bad host' });
     const p = url.pathname;
-    if (remote && (p.startsWith('/u/') || p.startsWith('/api/devices') || p.startsWith('/api/admin') || COMPUTER_ONLY.has(p))) return json(res, 403, { error: 'Only the CruzCode app on this computer can do that.' });
+    if (remote && (p.startsWith('/u/') || p.startsWith('/api/devices') || p.startsWith('/api/sync') || p.startsWith('/api/admin') || COMPUTER_ONLY.has(p))) return json(res, 403, { error: 'Only the CruzCode app on this computer can do that.' });
 
     // the update manifest for the app's updater: the user's feed, with relative download links made absolute
     if (p === `/u/${updateToken}/latest.json`) {
@@ -1930,6 +1959,15 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
         }
         const ask = root ? settingsToAsk(root) : null;
         return json(res, 200, { ask: ask ? { folder: root, print: ask.print, items: ask.items.slice(0, 100) } : null });
+      }
+      const ym = p.match(/^\/api\/sync(?:\/([\w/-]+))?$/);
+      if (ym) {
+        try {
+          const r = await sync.handle(req.method ?? 'GET', ym[1] ?? '', req.method === 'POST' ? await readBody(req) : {});
+          return r === undefined ? json(res, 404, { error: 'not found' }) : json(res, 200, r);
+        } catch (e: any) {
+          return json(res, 409, { error: e?.message ?? String(e), code: e?.code });
+        }
       }
       if (p === '/api/publish-keys') {
         if (remote) return json(res, 403, { error: 'Only the CruzCode app on this computer can do that.' });
@@ -3059,6 +3097,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
   setInterval(guardSweep, 6 * 3_600_000).unref?.();
   port = (server.address() as any).port;
   await devices.restart();
+  void sync.start(); // the window doesn’t wait for it
   const url = `http://127.0.0.1:${port}/?token=${token}`;
   process.stdout.write(`CRUZ_GUI_URL=${url}\n`);
   if (IN_DOCKER()) {
@@ -3108,6 +3147,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       start.stop();
       server.close();
       devices.close();
+      sync.close();
     },
   };
 }

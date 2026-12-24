@@ -17,9 +17,12 @@ export const token = takeToken();
 
 export class ApiError extends Error {
   status: number;
-  constructor(msg: string, status: number) {
+  /** the engine's whole answer, for errors that carry a code */
+  data: any;
+  constructor(msg: string, status: number, data?: any) {
     super(msg);
     this.status = status;
+    this.data = data;
   }
 }
 
@@ -34,7 +37,7 @@ export async function api<T = any>(path: string, body?: unknown, method?: string
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const j = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(j.error ?? `${res.status} ${res.statusText}`, res.status);
+  if (!res.ok) throw new ApiError(j.error ?? `${res.status} ${res.statusText}`, res.status, j);
   return j as T;
 }
 

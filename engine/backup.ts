@@ -7,10 +7,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { dataDir } from './paths.ts';
 
-export type Backup = { id: string; at: number; version: string; reason: 'update' | 'manual' | 'before-restore'; bytes: number; files: number };
+export type Backup = { id: string; at: number; version: string; reason: 'update' | 'manual' | 'before-restore' | 'before-sync'; bytes: number; files: number };
 
 const KEEP = 5;
-const SKIP_DATA = new Set(['backups', 'checkpoints', 'trash', 'logs', 'tools']);
+// sync: what this computer and a paired one last had in common is about now, not about a copy from earlier
+const SKIP_DATA = new Set(['sync', 'backups', 'checkpoints', 'trash', 'logs', 'tools']);
 const SKIP_HOME = new Set(['tmp', 'backups']);
 
 const homeDir = () => process.env.CRUZ_HOME || path.join(process.env.HOME || process.env.USERPROFILE || '', '.cruzcode');
@@ -113,5 +114,8 @@ export function restoreBackup(id: string, version: string): { before: Backup; re
     for (const n of fs.existsSync(r.dir) ? fs.readdirSync(r.dir) : []) if (!r.skip.has(n)) fs.rmSync(path.join(r.dir, n), { recursive: true, force: true });
     copyTree(from, r.dir, new Set());
   }
+  // forget what paired computers had in common, so the next sync joins both instead of taking old data for deletions
+  const sync = path.join(dataDir(), 'sync');
+  for (const n of fs.existsSync(sync) ? fs.readdirSync(sync) : []) if (n.endsWith('.base.json')) fs.rmSync(path.join(sync, n), { force: true });
   return { before, restored: b };
 }

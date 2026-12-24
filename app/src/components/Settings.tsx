@@ -12,6 +12,7 @@ import { useEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
 import { Plug, ScrollText, Palette, Code2, Database, Keyboard, Info, Plus, Trash2, RefreshCw, Check, Server, Cpu, Laptop, Globe2, ChevronLeft, Search, Loader2, Github, GitBranch, Lock, Gauge, Sparkles, LifeBuoy, Smartphone, Cloud, Package } from 'lucide-react';
 import { Devices } from './Devices';
+import { SyncSettings } from './Sync';
 import { SoftwareSettings } from './Software';
 import { TiinyConnect } from './TiinyHint';
 import { Help } from './Help';
@@ -42,13 +43,14 @@ const TABS = [
   { id: 'data', label: 'Data', icon: Database },
   { id: 'shortcuts', label: 'Shortcuts', icon: Keyboard },
   { id: 'devices', label: 'Phone & tablet', icon: Smartphone },
+  { id: 'sync', label: 'Sync', icon: RefreshCw },
   { id: 'admin', label: 'Admin', icon: Lock },
   { id: 'help', label: 'Help', icon: LifeBuoy },
   { id: 'about', label: 'About', icon: Info },
 ];
 
 /** The pages an admin's locks cover (the engine refuses the changes too: engine/admin.ts). */
-const LOCKED_SETTINGS = new Set(['connections', 'instructions', 'coding', 'github', 'devices']);
+const LOCKED_SETTINGS = new Set(['connections', 'instructions', 'coding', 'github', 'devices', 'sync']);
 const LOCKED_INSTALLS = new Set(['skills', 'software']);
 
 export function SettingsModal({ tab: initial }: { tab?: string }) {
@@ -62,7 +64,7 @@ export function SettingsModal({ tab: initial }: { tab?: string }) {
     <Modal title="Settings" onClose={close} width={920}>
       <div className="flex h-[min(640px,72vh)] [html[data-device=phone]_&]:h-full [html[data-device=phone]_&]:flex-col">
         <div className="w-48 shrink-0 space-y-0.5 border-r border-line p-2 [html[data-device=phone]_&]:flex [html[data-device=phone]_&]:w-full [html[data-device=phone]_&]:gap-1 [html[data-device=phone]_&]:space-y-0 [html[data-device=phone]_&]:overflow-x-auto [html[data-device=phone]_&]:border-r-0 [html[data-device=phone]_&]:border-b">
-          {TABS.filter((t) => !(remote && (t.id === 'devices' || t.id === 'software' || t.id === 'admin'))).map((t) => (
+          {TABS.filter((t) => !(remote && (t.id === 'devices' || t.id === 'sync' || t.id === 'software' || t.id === 'admin'))).map((t) => (
             <button
               key={t.id}
               onClick={() => setTab(t.id)}
@@ -92,6 +94,7 @@ export function SettingsModal({ tab: initial }: { tab?: string }) {
           {tab === 'data' && <DataTab />}
           {tab === 'shortcuts' && <Shortcuts />}
           {tab === 'devices' && <Devices />}
+          {tab === 'sync' && !remote && <SyncSettings />}
           {tab === 'admin' && !remote && <AdminSettings />}
           {tab === 'help' && <Help />}
           {tab === 'about' && <About />}

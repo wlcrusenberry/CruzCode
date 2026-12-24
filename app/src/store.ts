@@ -7,6 +7,7 @@ import type { Artifact } from './lib/artifacts';
 import { appEvent, isBuild } from './lib/appstate';
 import { installEvent } from './lib/installs';
 import { tiinyEvent } from './lib/tiiny';
+import { syncEvent } from './lib/sync';
 
 export type View = { kind: 'chat' } | { kind: 'projects' } | { kind: 'project'; id: string } | { kind: 'models' } | { kind: 'trash' } | { kind: 'bots' } | { kind: 'bot'; id: string; draft?: any };
 export type PanelTab = 'artifact' | 'files' | 'preview' | 'git' | 'checkpoints' | 'app' | 'check' | 'data' | 'publish';
@@ -165,7 +166,7 @@ export function stopConversation(conv?: string | null) {
 }
 
 export function handleEvent(e: any) {
-  if (installEvent(e) || tiinyEvent(e)) return;
+  if (installEvent(e) || tiinyEvent(e) || syncEvent(e)) return;
   const st = useStore.getState();
   const set = useStore.setState;
   switch (e.type) {

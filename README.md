@@ -317,6 +317,31 @@ The token is kept in the macOS Keychain (on Windows, encrypted for your account 
 DPAPI) and is only ever sent to github.com. Git receives it through a one-time credential helper scoped to github.com, so
 it never appears in a URL, on a command line, or in `.git/config`. SSH remotes use your own SSH keys.
 
+### Sync two computers
+
+**Settings → Sync** keeps chats (with their pictures and files), projects (details, instructions and
+knowledge files), bots, categories and your personal instructions the same on two of your computers.
+
+1. Open Settings → Sync on both. Both need the same app and the same version.
+2. Choose **Show a code** on one, and type the code on the other. A code works once, for 10 minutes.
+3. Choose **Sync now**. The first time it shows how much will be copied and about how long it takes,
+   and both computers make a safety copy first.
+
+- **Sync automatically** is off until you turn it on and agree to its notice (what is copied, how long
+  it takes, internet data, deletions). It syncs soon after a change and looks for changes every 2 minutes.
+- **Away from home** both computers need [Tailscale](https://tailscale.com/download), a private network
+  of your own computers. The Sync page shows whether it is installed and connected, can download and
+  open its installer (Mac and Windows; it is checked to be signed by Tailscale first), and explains each step.
+- **Changed on both:** a chat keeps the messages from both. For a project or bot, different parts are
+  joined; for the same text, the newer one is used and the older one is listed on the Sync page.
+- **Deleted on one:** it moves to Recently Deleted on the other, unless it was changed there since.
+  Many deletions at once are asked about first.
+- **Not synced:** API keys, sign-ins and passwords, connections, project folders on disk, Auto-approve,
+  bot schedules and Telegram, and skills.
+
+The computers connect straight to each other (port 47831). Every message is encrypted and signed with a
+key made when you pair, which is kept in the system's key store; nothing goes through a server of ours.
+
 ### Packaging apps (DMG on a Mac, setup.exe on Windows)
 
 On **Windows**, **Package** writes `packaging\build-installer.ps1` instead and builds a
@@ -476,7 +501,7 @@ tools. Artifact previews run in sandboxed frames that cannot reach the network.
 | Folder | What |
 |---|---|
 | `app/` | React + TypeScript + Tailwind interface; `app/preview/` is the sandboxed React preview runtime |
-| `engine/` | provider (Ollama / Tiiny / OpenAI-compatible), agent loop, tools, permissions, conversation store, HTTP server, packaging detection; `router.ts` (Auto), `validate.ts` (Always validate), `git.ts` (Git and GitHub) |
+| `engine/` | provider (Ollama / Tiiny / OpenAI-compatible), agent loop, tools, permissions, conversation store, HTTP server, packaging detection; `router.ts` (Auto), `validate.ts` (Always validate), `git.ts` (Git and GitHub), `sync.ts` (syncing two computers) |
 | `engine/skills/` | built-in skills: `package-dmg` (with script templates) and `build-app` |
 | `src-tauri/` | the desktop shell (macOS and Windows) and bundler config |
 | `scripts/` | build, icon, check and dev scripts |
@@ -497,6 +522,7 @@ tools. Artifact previews run in sandboxed frames that cannot reach the network.
 | `.cruzapp/` in an app's folder | the preview's working files, test data and what was published; never published or zipped |
 | `…/CruzCode/backgrounds/` | background pictures you uploaded |
 | `…/CruzCode/repo-backups/` | backups made before deleting a GitHub repository |
+| `…/CruzCode/sync/` | paired computers, and what each had in common after the last sync (the keys are in the system's key store) |
 | `…/CruzCode/activity.json` | what you've asked for recently, for skill suggestions (Settings → Skills → Forget my activity clears it) |
 
 ---

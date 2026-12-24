@@ -169,6 +169,15 @@ export function createBot(raw: any): Bot {
   saveBots();
   return b;
 }
+/** A bot exactly as given, new or in place of the one with its id (sync). */
+export function putBot(raw: any) {
+  const b = normalize(raw);
+  if (!b) throw new Error('That bot arrived damaged.');
+  const i = listBots().findIndex((x) => x.id === b.id);
+  if (i < 0) listBots().unshift(b);
+  else listBots()[i] = b;
+  saveBots();
+}
 export function updateBot(id: string, patch: any): Bot {
   const b = must(id);
   const f = botFields({ ...b, ...patch });
