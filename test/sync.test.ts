@@ -6,6 +6,7 @@ import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 
@@ -38,7 +39,7 @@ async function computer(name: string, env: any = {}): Promise<Pc> {
     return { status: r.status, ...((await r.json()) as any) };
   };
   pc.start = async (more = {}) => {
-    pc.proc = spawn(process.execPath, ['--no-warnings', '-e', `import(${JSON.stringify(path.join(ROOT, 'engine/server.ts'))}).then((m) => m.startGuiServer({}))`], {
+    pc.proc = spawn(process.execPath, ['--no-warnings', '-e', `import(${JSON.stringify(pathToFileURL(path.join(ROOT, 'engine/server.ts')).href)}).then((m) => m.startGuiServer({}))`], {
       env: { ...process.env, NODE_TEST_CONTEXT: '', CRUZ_HOME: path.join(dir, 'home'), CRUZ_DATA: path.join(dir, 'data'), CRUZ_PROJECTS_DIR: path.join(dir, 'proj'), CRUZ_VAULT: 'file', CRUZ_GUI_TOKEN: 't', CRUZ_GUI_PORT: String(pc.gui), CRUZ_SYNC_PORT: String(pc.port), CRUZ_TAILSCALE: '', CRUZ_SYNC_TICK_MS: '400', ...env, ...more },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
