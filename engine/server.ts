@@ -993,6 +993,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     const MAX = 3;
     if (c.mode === 'project') {
       if (!(run.worked || agent.changes > 0) || agent.mode === 'plan') return final;
+      const sent: { design?: boolean } = {};
       for (let attempt = 1; attempt <= MAX && !run.stopped; attempt++) {
         const root = c.folder!;
         const building = isBuild(c);
@@ -1030,7 +1031,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
             broadcast({ type: 'status', conv: run.convId, node: run.nodeId, text: t });
           };
           try {
-            results.push(...(await appChecks(root, c.build as 'web' | 'mobile', { say, reload: () => broadcast({ type: 'app_reload', root }), onReport: (r) => rememberReport(root, r), onFix: (what) => vlog(run, what), signal: run.abort.signal })));
+            results.push(...(await appChecks(root, c.build as 'web' | 'mobile', { say, reload: () => broadcast({ type: 'app_reload', root }), onReport: (r) => rememberReport(root, r), onFix: (what) => vlog(run, what), design: globalCfg().designCheck !== false ? { ask: (e) => broadcast({ ...e, conv: c.id }), sent } : undefined, signal: run.abort.signal })));
           } catch (e: any) {
             // not something the model can fix (no internet for a package, a missing tool)
             vlog(run, `Couldn't check the app: ${e?.message ?? e}`);
@@ -2188,6 +2189,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
             learnActivity: g.learnActivity !== false,
             autoValidate: g.autoValidate !== false,
             runCheck: g.runCheck !== false,
+            designCheck: g.designCheck !== false,
             routePrefs: g.routePrefs ?? {},
             parallelPerServer: g.parallelPerServer ?? null,
             assist: { enabled: assistOf(g).enabled, planner: assistOf(g).planner },
@@ -2244,7 +2246,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
             }
           if (typeof b.webFetch === 'boolean') g.webFetch = b.webFetch;
           if (typeof b.tourNews === 'string' && /^[\d.]{1,20}$/.test(b.tourNews)) g.tourNews = b.tourNews;
-          for (const k of ['autoRoute', 'tiinyAutoLoad', 'directMode', 'crossChat', 'autoValidate', 'runCheck', 'learnActivity', 'tourDone'] as const) if (typeof b[k] === 'boolean') g[k] = b[k];
+          for (const k of ['autoRoute', 'tiinyAutoLoad', 'directMode', 'crossChat', 'autoValidate', 'runCheck', 'designCheck', 'learnActivity', 'tourDone'] as const) if (typeof b[k] === 'boolean') g[k] = b[k];
           if (b.routePrefs && typeof b.routePrefs === 'object') {
             const prefs: Record<string, string> = {};
             for (const k of ['code', 'vision', 'reasoning', 'long', 'chat']) if (typeof b.routePrefs[k] === 'string' && b.routePrefs[k]) prefs[k] = b.routePrefs[k];

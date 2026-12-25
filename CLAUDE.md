@@ -76,6 +76,11 @@ rules and the release process here rather than only in one machine's memory.
   addresses the engine registers. `appchecks.ts` runs after every reply; `backend.ts` writes the PocketBase rules
   (the model never does) and runs the stranger test; `storecheck.ts` holds the store rules with `RULES_DATE`: recheck
   them against Apple's and Google's pages, and the guides in `app/src/lib/guides-data.ts`, before a release.
+- **Layout check and Point and change**: `designprobe.ts` is a script the preview proxy adds to the page; it measures the
+  page and reports clicks. The proxy also makes React write `data-cruz-at="file:line:col"` on elements, in the preview only.
+  `design.ts` asks the window (`app_measure`) to load the app in hidden frames at three sizes, repairs what has an exact
+  answer (kept only if a second look is better), and sends serious leftovers to the model once per reply. With no window
+  open it gives up after 3 seconds. `designedit.ts` makes the edits, with its own undo. What the page sends is untrusted.
 - `hosting.ts` and `stores.ts` have only been run against mock servers. Publishing and submitting need
   `confirmed: true` from the user's own click. Never write "approved" about a store.
 - Try the modes without a real model: `node test/build-dev.ts`, then `http://127.0.0.1:47322/?token=devtoken`.

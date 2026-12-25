@@ -5,6 +5,7 @@ import { applyEvent } from '@engine/blocks.ts';
 import type { Block, Conversation, ServerState, Node } from './types';
 import type { Artifact } from './lib/artifacts';
 import { appEvent, isBuild } from './lib/appstate';
+import { measureApp } from './lib/design';
 import { installEvent } from './lib/installs';
 import { tiinyEvent } from './lib/tiiny';
 import { syncEvent } from './lib/sync';
@@ -211,6 +212,9 @@ export function handleEvent(e: any) {
     case 'app_reload':
     case 'app_job':
       appEvent(e);
+      break;
+    case 'app_measure':
+      void measureApp(e);
       break;
     case 'checkpoints':
       useStore.setState({ checkpointsTick: st.checkpointsTick + 1 });

@@ -9,6 +9,7 @@ import { appCall, ask, tryCall, useApp } from '../lib/appstate';
 import type { Finding } from '../lib/appstate';
 import { Button, Field, Modal, Spinner, Toggle, inputCls } from './ui';
 import { GuideLink, openGuide } from './Guides';
+import { LayoutCheck } from './DesignTools';
 
 export async function checkApplication() {
   useStore.getState().setPanel({ open: true, tab: 'check' });
@@ -111,6 +112,7 @@ export function CheckPanel() {
           )}
         </>
       )}
+      <LayoutCheck />
     </div>
   );
 }

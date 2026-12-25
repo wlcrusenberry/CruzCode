@@ -77,6 +77,60 @@ const logs = Object.values(conv.nodes).flatMap((n: any) => (n.blocks ?? []).filt
     assert.equal(app.phase, 'ready', JSON.stringify(app));
     const page = await (await fetch(`http://127.0.0.1:${app.port}/`)).text();
     assert.match(page, /cruzPreview/);
+    // the design tools: the page script, code that says where each part comes from, and the check itself
+    assert.match(page, /cruzDesign/);
+    const code = await (await fetch(`http://127.0.0.1:${app.port}/src/App.jsx`)).text();
+    const react = code.match(/"([^"]*react_jsx-dev-runtime\.js\?v=[^"]*)"/)![1];
+    assert.match(react, /&cruz=1$/);
+    assert.match(await (await fetch(`http://127.0.0.1:${app.port}${react}`)).text(), /data-cruz-at/);
+    const file = path.join(conv.folder, 'src/App.jsx');
+    const watch = new AbortController();
+    const looks: number[] = [];
+    // stands in for the window: the heading is faint until its color is in the code, and one thing no rule can mend
+    const windowDone = (async () => {
+      const rd = (await fetch(`${base}/events?token=tok`, { signal: watch.signal })).body!.getReader();
+      let buf = '';
+      for (;;) {
+        buf += new TextDecoder().decode((await rd.read()).value);
+        for (const m of buf.matchAll(/data: (\{"type":"app_measure".*\})\n/g)) {
+          const e = JSON.parse(m[1]);
+          if (looks.includes(e.id)) continue;
+          looks.push(e.id);
+          assert.equal(e.conv, conv.id);
+          assert.deepEqual(e.sizes, ['phone', 'tablet', 'computer']);
+          await call(`/api/app/${conv.id}/measured`, { id: e.id, pages: 'started' });
+          const src = fs.readFileSync(file, 'utf8');
+          const col = src.split('\n')[1].indexOf('<h1') + 1;
+          const h1 = { tag: 'h1', cls: '', at: `${file}:2:${col}`, near: '', text: 'Tea Timer', bad: 3 };
+          await call(`/api/app/${conv.id}/measured`, { id: e.id, pages: [{ size: 'phone', problems: [...(src.includes('text-[#333333]') ? [] : [{ ...h1, size: 'phone', kind: 'contrast', what: 'faint', cure: { color: '#333333' } }]), { ...h1, size: 'phone', kind: 'cut-off', what: 'cut' }] }] });
+        }
+      }
+    })().catch(() => {});
+    await new Promise((r) => setTimeout(r, 100));
+    const seen = await call(`/api/app/${conv.id}/design`, {});
+    assert.deepEqual(seen.design.problems.map((x: any) => x.kind).sort(), ['contrast', 'cut-off'], JSON.stringify(seen).slice(0, 800));
+    assert.equal(fs.readFileSync(file, 'utf8'), GOOD, 'only looking changes nothing');
+    const put = await call(`/api/app/${conv.id}/design`, { repair: true });
+    assert.deepEqual([put.design.problems.map((x: any) => x.kind), put.design.repaired, put.canUndo], [['cut-off'], ['Made faint text easier to read'], true]);
+    assert.match(fs.readFileSync(file, 'utf8'), /<h1 className="text-\[#333333\]">/);
+    assert.match((await call(`/api/app/${conv.id}/design-fix`, {})).text, /src\/App\.jsx, line 2.*cut/);
+    await call(`/api/app/${conv.id}/edit`, { undo: true });
+    assert.equal(fs.readFileSync(file, 'utf8'), GOOD);
+    // a click in the preview: words, a look, and a look that isn't allowed
+    const spotAt = `${file}:2:${GOOD.split('\n')[1].indexOf('<h1') + 1}`;
+    await call(`/api/app/${conv.id}/edit`, { at: spotAt, was: 'Tea Timer', words: 'Tea & time' });
+    await call(`/api/app/${conv.id}/edit`, { at: spotAt, look: { 'font-size': '30px' } });
+    assert.match(fs.readFileSync(file, 'utf8'), /<h1 className="text-\[30px\]\/\[1\.15\]">Tea &amp; time<\/h1>/);
+    assert.match((await call(`/api/app/${conv.id}/edit`, { at: spotAt, look: { color: 'url(x)' } })).error, /can’t be set/);
+    await call(`/api/app/${conv.id}/edit`, { undo: true });
+    await call(`/api/app/${conv.id}/edit`, { undo: true });
+    assert.equal(fs.readFileSync(file, 'utf8'), GOOD);
+    watch.abort();
+    await windowDone;
+    // no window: says so, and soon
+    const t0 = Date.now();
+    assert.match((await call(`/api/app/${conv.id}/design`, {})).error, /preview has to be open/);
+    assert.ok(Date.now() - t0 < 6000);
     // another site can't reach the preview by pointing its own name at this computer
     const status = await new Promise((res, rej) => http.get({ host: '127.0.0.1', port: app.port, path: '/', headers: { host: 'evil.example' } }, (r) => (r.resume(), res(r.statusCode))).on('error', rej));
     assert.equal(status, 403);

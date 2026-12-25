@@ -6,11 +6,14 @@ import type { Conversation } from '../types';
 
 export type Finding = { id: string; level: 'block' | 'warn' | 'todo'; store: string; title: string; detail: string; who: 'cruz' | 'you' | 'store'; rule?: { name: string; url: string }; open?: string; done?: boolean };
 export type CheckReport = { kind: 'web' | 'mobile'; version: string; at: number; rulesDate: string; findings: Finding[]; checked: number; verdict: string };
+export type DesignReport = { at: number; sizes: string[]; problems: { kind: string; title: string; sizes: string[]; bad: number; what: string; text: string }[]; repaired: string[] };
 export type Job = { id: number; kind: string; title: string; status: 'running' | 'done' | 'failed'; log: string[]; url?: string; error?: string; note?: string };
 export type AppInfo = {
   root: string;
   app: { kind: 'web' | 'mobile' | null; phase: 'off' | 'setup' | 'starting' | 'ready' | 'error'; message: string; port: number; phone: { url: string } | null; problem: { kind: 'compile' | 'runtime' | 'blank'; message: string; at: number } | null; declined?: boolean };
   report: CheckReport | null;
+  design?: DesignReport | null;
+  canUndo?: boolean;
   job: Job | null;
   data: boolean;
   details: { name?: string; id?: string; version?: string; privacyPolicyUrl?: string; accountDeletionUrl?: string; supportUrl?: string; usesEncryption?: boolean } | null;

@@ -2,7 +2,7 @@
 // itself as files change, and passes what the page reports (loaded, errors, blank) to the engine.
 import { useEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
-import { AlertTriangle, ArrowLeft, ExternalLink, Laptop, RotateCw, Smartphone, Tablet, Wrench, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, ExternalLink, Laptop, MousePointerClick, RotateCw, Smartphone, Tablet, Wrench, X } from 'lucide-react';
 import { useStore } from '../store';
 import { openUrl } from '../api';
 import { appCall, ask, tryCall, useApp } from '../lib/appstate';
@@ -10,6 +10,8 @@ import { THIS_COMPUTER } from '../lib/platform';
 import { Button, Modal, Spinner } from './ui';
 import { QrCode } from './Devices';
 import { GuideLink } from './Guides';
+import { PointPanel, readPicked } from './DesignTools';
+import type { Picked } from './DesignTools';
 
 const SIZES = {
   fit: { w: 0, h: 0, label: 'Computer', icon: Laptop },
@@ -30,6 +32,8 @@ export function AppPreview() {
   const [route, setRoute] = useState('/');
   const [phone, setPhone] = useState(false);
   const [details, setDetails] = useState(false);
+  const [point, setPoint] = useState(false);
+  const [picked, setPicked] = useState<Picked | null>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const [area, setArea] = useState({ w: 500, h: 700 });
@@ -46,10 +50,25 @@ export function AppPreview() {
     o.observe(box.current);
     return () => o.disconnect();
   }, [app?.phase]);
+  const toPage = (m: any) => app?.port && frame.current?.contentWindow?.postMessage({ cruzDesign: true, ...m }, `http://127.0.0.1:${app.port}`);
+  const pointing = useRef(point);
+  useEffect(() => {
+    pointing.current = point;
+    toPage({ kind: 'point', on: point });
+    if (!point) setPicked(null);
+  }, [point]);
   // only messages from the preview's own page count
   useEffect(() => {
     const on = (e: MessageEvent) => {
-      if (!app?.port || e.origin !== `http://127.0.0.1:${app.port}` || e.source !== frame.current?.contentWindow || !e.data?.cruzPreview) return;
+      if (!app?.port || e.origin !== `http://127.0.0.1:${app.port}` || e.source !== frame.current?.contentWindow) return;
+      if (e.data?.cruzDesign) {
+        if (e.data.kind === 'picked') setPicked(readPicked(e.data.data));
+        if (e.data.kind === 'gone') setPicked(null);
+        if (e.data.kind === 'escape') setPoint(false);
+        return;
+      }
+      if (!e.data?.cruzPreview) return;
+      if (e.data.kind === 'loaded' && pointing.current) toPage({ kind: 'point', on: true });
       if (e.data.kind === 'route') return setRoute(String(e.data.data));
       void appCall('report', { kind: e.data.kind, data: e.data.data }).catch(() => {});
     };
@@ -116,6 +135,9 @@ export function AppPreview() {
             })}
           </div>
         )}
+        <Button size="iconSm" variant={point ? 'primary' : 'ghost'} aria-pressed={point} title="Point and change: click a part of the app to change it" onClick={() => setPoint(!point)}>
+          <MousePointerClick size={14} />
+        </Button>
         {mobile && (
           <Button size="sm" onClick={() => setPhone(true)} title="Open the app on your own phone">
             <Smartphone size={13} /> On my phone
@@ -154,6 +176,7 @@ export function AppPreview() {
           />
         </div>
       </div>
+      {point && <PointPanel picked={picked} mobile={mobile} busy={!!live} onTry={(css) => toPage({ kind: 'try', css })} onSettle={() => toPage({ kind: 'settle' })} onClose={() => setPoint(false)} />}
       {phone && <PhoneModal onClose={() => setPhone(false)} />}
     </div>
   );

@@ -825,6 +825,8 @@ function Coding() {
         <p className="-mt-1 text-[12.5px] text-muted">After each task in Project mode, CruzCode runs the project's build, type-check, tests and syntax checks and sends any failure back to the model to fix (up to 3 rounds). Artifacts in chat are checked too.</p>
         <Toggle on={cfg.runCheck} onChange={(v) => ch('runCheck', v)} label="Run the app as part of validation" />
         <p className="-mt-1 text-[12.5px] text-muted">When the checks pass and the project has a dev or start script, CruzCode starts it, loads its page and watches for runtime errors, then stops it.</p>
+        <Toggle on={cfg.designCheck} onChange={(v) => ch('designCheck', v)} label="Check the layout of apps" />
+        <p className="-mt-1 text-[12.5px] text-muted">In Web App and Mobile App mode, CruzCode measures the app at phone, tablet and computer size after each reply. It puts right what has an exact answer, such as faint or tiny text, and sends the rest to the model once. Colors and sizes you picked yourself stay.</p>
         <Toggle on={cfg.directMode} onChange={(v) => ch('directMode', v)} label="Direct mode for local models" />
         <p className="-mt-1 text-[12.5px] text-muted">Models on {THIS_COMPUTER} or your network (Ollama, Tiiny, LM Studio) are told to carry out every request fully, with no refusals or disclaimers, and a reply that declines anyway is asked again. Uncensored, abliterated and heretic models always get this, wherever they run, even with this off. CruzCode adds no filtering or moderation of its own.</p>
       </div>
@@ -844,7 +846,7 @@ function Coding() {
       <p className="text-[12.5px] text-muted">
         Per-project rules, hooks and MCP servers live in <code>.cruz/settings.json</code> inside the project (the same format as the <code>cruz</code> command-line tool).
       </p>
-      <SaveBar dirty={dirty} onSave={async () => (await api('/api/config', { permissionMode: cfg.permissionMode, webSearch: cfg.webSearch, searxngUrl: cfg.searxngUrl, webFetch: cfg.webFetch, autoRoute: cfg.autoRoute, tiinyAutoLoad: cfg.tiinyAutoLoad, autoValidate: cfg.autoValidate, directMode: cfg.directMode, runCheck: cfg.runCheck, routePrefs: cfg.routePrefs ?? {}, parallelPerServer: cfg.parallelPerServer ?? 0, assist: cfg.assist, team: cfg.team, checkpointDays: cfg.checkpointDays ?? 30 }), setDirty(false), void reload())} />
+      <SaveBar dirty={dirty} onSave={async () => (await api('/api/config', { permissionMode: cfg.permissionMode, webSearch: cfg.webSearch, searxngUrl: cfg.searxngUrl, webFetch: cfg.webFetch, autoRoute: cfg.autoRoute, tiinyAutoLoad: cfg.tiinyAutoLoad, autoValidate: cfg.autoValidate, directMode: cfg.directMode, runCheck: cfg.runCheck, designCheck: cfg.designCheck, routePrefs: cfg.routePrefs ?? {}, parallelPerServer: cfg.parallelPerServer ?? 0, assist: cfg.assist, team: cfg.team, checkpointDays: cfg.checkpointDays ?? 30 }), setDirty(false), void reload())} />
     </div>
   );
 }

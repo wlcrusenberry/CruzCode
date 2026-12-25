@@ -7,6 +7,9 @@ import path from 'node:path';
 import * as A from './appbuild.ts';
 import type { BuildKind } from './appbuild.ts';
 import * as B from './backend.ts';
+import { takePictures } from './browsershot.ts';
+import * as D from './design.ts';
+import { canUndo, rememberChoice, setLook, setWords, undoEdit } from './designedit.ts';
 import * as S from './storecheck.ts';
 import * as H from './hosting.ts';
 import { KEY_NAMES, deleteKey, getKey, setKey } from './keys.ts';
@@ -200,7 +203,10 @@ export async function keysRoute(method: string, b: any): Promise<any> {
 export async function appAction(c: Conversation & { build: BuildKind; folder: string }, action: string, b: any, d: BuildDeps): Promise<any> {
   const root = c.folder;
   const kind = c.build;
-  const state = () => ({ root, app: A.appState(root), report: reports.get(root) ?? null, job: jobs.get(root)?.job ?? null, data: B.usesData(root), details: kind === 'mobile' ? S.readDetails(root) : null, published: A.readNotes(root).published ?? {}, store: A.readNotes(root).store ?? {} });
+  const state = () => ({ root, app: A.appState(root), report: reports.get(root) ?? null, design: D.designReport(root), canUndo: canUndo(root), job: jobs.get(root)?.job ?? null, data: B.usesData(root), details: kind === 'mobile' ? S.readDetails(root) : null, published: A.readNotes(root).published ?? {}, store: A.readNotes(root).store ?? {} });
+  const notNow = () => {
+    if (d.busy(root)) throw new Error('CruzCode is changing this app right now. Wait until it’s done.');
+  };
   switch (action) {
     case 'state':
       return state();
@@ -218,6 +224,36 @@ export async function appAction(c: Conversation & { build: BuildKind; folder: st
     case 'report':
       A.reportFromPage(root, String(b.kind), String(b.data ?? ''));
       return { ok: true };
+    case 'measured':
+      D.designMeasured(root, Number(b.id), b.pages);
+      return { ok: true };
+    case 'design': {
+      notNow();
+      const r = await D.checkDesign(root, kind, (e) => d.broadcast({ ...e, conv: c.id }), { repair: b.repair === true });
+      if (!r) throw new Error('The preview has to be open to look at the layout. Open the App tab, wait until the app shows, and try again.');
+      return state();
+    }
+    case 'design-fix': {
+      const r = D.designReport(root);
+      if (!r?.problems.length) throw new Error('There’s nothing to fix.');
+      return { text: D.fixRequest(r) };
+    }
+    case 'pictures': {
+      const st = A.appState(root);
+      if (st.phase !== 'ready') throw new Error('The app isn’t running yet. Open the App tab and wait until it shows.');
+      const [computer, phone] = await takePictures(`http://127.0.0.1:${st.port}/`, [[1280, 860], [390, 844]]);
+      return { pictures: [{ name: 'computer.png', data: computer.toString('base64') }, { name: 'phone.png', data: phone.toString('base64') }] };
+    }
+    case 'edit': {
+      notNow();
+      if (b.undo) undoEdit(root);
+      else if (typeof b.words === 'string') setWords(root, String(b.at ?? ''), String(b.was ?? ''), b.words);
+      else {
+        setLook(root, String(b.at ?? ''), b.look ?? {});
+        rememberChoice(root, b.look);
+      }
+      return state();
+    }
     case 'phone':
       if (kind !== 'mobile') throw new Error('Only phone apps open in Expo Go.');
       await A.phoneMode(root, !!b.on);

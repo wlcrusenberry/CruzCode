@@ -4,11 +4,13 @@ import { addMissingImports } from './autoimport.ts';
 import { compileCheck, installApp, needsInstall, openApp, orStop, restartApp, runtimeCheck } from './appbuild.ts';
 import type { BuildKind } from './appbuild.ts';
 import { dataCheck } from './backend.ts';
+import { designStep } from './design.ts';
+import type { Ask } from './design.ts';
 import { codeRules, isStarterApp } from './storecheck.ts';
 import type { CheckReport } from './storecheck.ts';
 import type { CheckResult } from './validate.ts';
 
-export async function appChecks(root: string, kind: BuildKind, o: { say: (t: string) => void; reload: () => void; onReport: (r: CheckReport) => void; onFix?: (what: string) => void; signal?: AbortSignal }): Promise<CheckResult[]> {
+export async function appChecks(root: string, kind: BuildKind, o: { say: (t: string) => void; reload: () => void; onReport: (r: CheckReport) => void; onFix?: (what: string) => void; design?: { ask: Ask; sent: { design?: boolean } }; signal?: AbortSignal }): Promise<CheckResult[]> {
   const out: CheckResult[] = [];
   const first = kind === 'web' ? 'src/App.jsx' : 'App.js';
   if (isStarterApp(root, first)) return [{ label: 'the app is written', ok: false, output: `${first} is still the empty starter, so nothing is built yet. Write the app in it now, complete and working.`, ms: 0 }];
@@ -29,6 +31,10 @@ export async function appChecks(root: string, kind: BuildKind, o: { say: (t: str
   if (!add(await compileCheck(root, kind, o.signal))) return out;
   o.say('Trying the app…');
   if (!add(await runtimeCheck(root, o.reload, o.signal))) return out;
+  if (o.design) {
+    o.say('Looking at the layout…');
+    if (!add(await designStep(root, kind, o.design.ask, { sent: o.design.sent, onFix: o.onFix, signal: o.signal }))) return out;
+  }
   o.say(kind === 'mobile' ? 'Checking the stores’ rules…' : 'Checking the app…');
   const t0 = Date.now();
   const { report, problems } = await codeRules(root, kind);

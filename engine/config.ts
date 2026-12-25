@@ -153,6 +153,8 @@ export type Config = {
   autoValidate?: boolean;
   /** Validation also starts the app (dev/start script) and loads its page. Default true. */
   runCheck?: boolean;
+  /** Web and Mobile App mode: measure the layout after each reply. */
+  designCheck?: boolean;
   /** Auto: your model for a kind of task, "profile/model" (code, vision, reasoning, long, chat). */
   routePrefs?: Partial<Record<'code' | 'vision' | 'reasoning' | 'long' | 'chat', string>>;
   /** Where new versions of CruzCode are published: the address of a latest.json made by scripts/release.mjs.

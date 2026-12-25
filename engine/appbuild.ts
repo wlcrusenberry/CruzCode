@@ -12,6 +12,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { dataDir, templatesDir, writeAtomic } from './paths.ts';
+import { DESIGN_PROBE, markSource } from './designprobe.ts';
 import { IS_WIN, killTree } from './platform.ts';
 import { ensureTool, npmCli, offerNodeOnPath, runTool, toolEnv } from './toolchain.ts';
 import { tail } from './validate.ts';
@@ -328,9 +329,16 @@ function startProxy(a: App, host: string): Promise<http.Server> {
     const data = isData(req.url);
     const port = data ? a.dataPort : a.devPort;
     if (!port) return void res.writeHead(200, { 'content-type': 'text/html' }).end(page('Starting your app…', 'It appears here in a moment.'));
-    const up = http.request({ host: '127.0.0.1', port, method: req.method, path: req.url, headers: headersFor(req.headers, port) }, (r) => {
+    const headers = headersFor(req.headers, port);
+    // the app's own code, and the React build it uses: marked, so a click in the preview leads back to the code. A new
+    // address for that build, as browsers keep the unmarked one for a year
+    const file = (req.url ?? '').split('?')[0];
+    const code = a.kind === 'web' && host === '127.0.0.1' && !data && (/^\/src\/.*\.[jt]sx?$/.test(file) || /react_jsx-dev-runtime\.js$/.test(file));
+    if (code) for (const h of ['if-none-match', 'if-modified-since']) delete headers[h];
+    const up = http.request({ host: '127.0.0.1', port, method: req.method, path: req.url, headers }, (r) => {
       const html = !data && /text\/html/.test(r.headers['content-type'] ?? '');
-      if (!html) {
+      const js = code && /javascript/.test(r.headers['content-type'] ?? '');
+      if (!html && !js) {
         res.writeHead(r.statusCode ?? 502, r.headers);
         return void r.pipe(res);
       }
@@ -338,10 +346,11 @@ function startProxy(a: App, host: string): Promise<http.Server> {
       r.on('data', (d) => parts.push(d));
       r.on('end', () => {
         const body = Buffer.concat(parts).toString('utf8');
-        const tag = `<script>${REPORTER}</script>`;
         const h = { ...r.headers };
         for (const k of ['content-length', 'transfer-encoding', 'content-encoding', 'etag']) delete h[k];
         res.writeHead(r.statusCode ?? 200, { ...h, 'cache-control': 'no-store' });
+        if (js) return void res.end(markSource(body).replace(/(react_jsx-dev-runtime\.js\?v=[\w-]+)(?=["'])/g, '$1&cruz=1'));
+        const tag = `<script>${REPORTER}</script>${host === '127.0.0.1' ? `<script>${DESIGN_PROBE}</script>` : ''}`;
         res.end(/<head[^>]*>/i.test(body) ? body.replace(/<head[^>]*>/i, (m) => m + tag) : tag + body);
       });
     });
