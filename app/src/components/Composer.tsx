@@ -35,6 +35,9 @@ const change = (key: string, fn: (x: Draft) => Draft) =>
     return { d: next.text || next.files.length ? { ...rest, [key]: next } : rest };
   });
 
+/** Put text in a chat's message box, ahead of anything typed there. */
+export const backToBox = (conv: string, items: { text: string }[]) => change(conv, (x) => ({ ...x, text: [...items.map((i) => i.text), x.text].filter(Boolean).join('\n\n') }));
+
 export function Composer({ conv, editing, onCancelEdit, onEditLast, autoFocus, placeholder }: { conv: Conversation | null; editing?: { id: string; text: string } | null; onCancelEdit?: () => void; onEditLast?: () => void; autoFocus?: boolean; placeholder?: string }) {
   const draftKey = editing ? `edit:${editing.id}` : (conv?.id ?? 'new');
   const { text, files } = useDrafts((s) => s.d[draftKey] ?? EMPTY);

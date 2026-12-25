@@ -11,7 +11,7 @@ import { tiinyEvent } from './lib/tiiny';
 import { syncEvent } from './lib/sync';
 
 export type View = { kind: 'chat' } | { kind: 'projects' } | { kind: 'project'; id: string } | { kind: 'models' } | { kind: 'trash' } | { kind: 'bots' } | { kind: 'bot'; id: string; draft?: any };
-export type PanelTab = 'artifact' | 'files' | 'preview' | 'git' | 'checkpoints' | 'app' | 'check' | 'data' | 'publish';
+export type PanelTab = 'artifact' | 'files' | 'preview' | 'git' | 'checkpoints' | 'app' | 'check' | 'data' | 'publish' | 'log';
 export type Toast = { id: number; text: string; kind?: 'ok' | 'err' | 'info'; action?: { label: string; run: () => void } };
 
 type Live = { conv: string; node: string; blocks: Block[]; status: string | null };

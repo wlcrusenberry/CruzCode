@@ -63,7 +63,15 @@ export function normalizePlan(raw: any, max: number): Job[] | null {
     if (jobs.length >= max) break;
   }
   for (const j of jobs) j.dependsOn = j.dependsOn.filter((d) => d !== j.id && jobs.some((x) => x.id === d));
-  if (jobs.length < 2) return null;
+  // one maker and its checkers is one job: the lead checks the result anyway, and a checker that starts together with
+  // the maker only looks again and again for a file that isn't there yet
+  if (jobs.length < 2 || (jobs.some((j) => j.files.length) && jobs.filter((j) => j.files.length).length < 2)) return null;
+  // a job that speaks of another job's new file waits for that job
+  for (const j of jobs)
+    for (const o of jobs) {
+      if (o === j || j.dependsOn.includes(o.id) || o.dependsOn.includes(j.id)) continue;
+      if (!j.files.length && o.files.some((f) => `${j.title} ${j.instructions}`.includes(path.basename(f)))) j.dependsOn.push(o.id);
+    }
   // a dependency cycle can't be scheduled: drop the dependencies that close it
   const order = waves(jobs);
   if (!order) for (const j of jobs) j.dependsOn = [];
@@ -138,6 +146,7 @@ export async function runTeam(d: TeamDeps): Promise<string | null> {
           content:
             'You coordinate a team of coding agents working in one project folder at the same time. Decide whether this request splits into independent jobs. ' +
             `Split only when there are at least 2 substantial pieces of work that touch different files (for example separate modules, pages, or a feature and its tests). ` +
+            'Every job must be something the request asks for: never add work of your own, such as linking a new file from a page. One file to make is one job, so do not split it. ' +
             `Use at most ${d.maxAgents} jobs. Each job lists the files it will create or change; no two jobs may share a file. ` +
             'Each job\'s instructions must stand alone: the worker sees only them and the file list. Use dependsOn only when a job truly needs another\'s result. ' +
             'Small, single-file or tightly coupled tasks, questions, and debugging a single problem should NOT be split: answer {"split": false, "jobs": []}. Reply with JSON only.',

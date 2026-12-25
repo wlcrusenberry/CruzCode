@@ -15,6 +15,9 @@ export function redact(s: string): string {
     .replace(/\b(sk|pk|rk)-[A-Za-z0-9_-]{8,}/g, '$1-••••')
     .replace(/\b(gh[pousr]_|github_pat_)[A-Za-z0-9_]{8,}/g, '$1••••')
     .replace(/(authorization|x-api-key|api[_-]?key|token|password|secret)(["']?\s*[:=]\s*["']?)(Bearer\s+)?[^\s"',}&]{6,}/gi, '$1$2$3••••')
+    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)/g, '[private key ••••]')
+    .replace(/\b([A-Z][A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|PASS|KEY|CREDENTIALS?)[A-Z0-9_]*\s*=\s*["']?)[^\s"']+/g, '$1••••')
+    .replace(/(\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]*:)[^\s/@]+@/gi, '$1••••@')
     .replace(/(\?|&)(token|key|api_key)=[^&\s]+/gi, '$1$2=••••');
 }
 

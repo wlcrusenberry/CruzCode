@@ -87,6 +87,10 @@ rules and the release process here rather than only in one machine's memory.
 - Project checkpoints (`engine/checkpoints.ts`) are stored by content hash in the data folder, never in the
   project or its Git. Going back always saves the current state first, so it can be undone.
 
+- **Loops** (`loopguard.ts`): notes alone don't stop a stuck model, so repeated calls are held back and the turn ends after three warnings.
+  A new tool whose call may rightly give the same result many times (waiting, pressing a key) needs a place in `limit()`.
+- **Build log** (`buildlog.ts`): agents report through `journal`; everything written goes through `redact`. It lives in the data folder, never
+  in the project (it would be published or packed).
 ## Commands
 
 ```bash

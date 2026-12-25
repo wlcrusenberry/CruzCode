@@ -83,6 +83,7 @@ import { FEEDBACK_FORM, feedbackProblem, sendFeedback } from './feedback.ts';
 import { routeStats, recordOutcome, resetRouteStats } from './routestats.ts';
 import { knowledgeTool, needsSearch, embedKnowledge, embeddingModel } from './knowledge.ts';
 import { CLOUD_SERVICES, cloudService } from './cloud.ts';
+import { addStep, readLog } from './buildlog.ts';
 import { startLog, log, tailLog, logFile, redact } from './log.ts';
 
 const MIME: Record<string, string> = {
@@ -772,6 +773,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
       skills,
       state: cached?.agent.state,
       planner: c.mode === 'project' ? () => plannerFor(provider) : undefined,
+      journal: c.mode === 'project' && c.folder ? (s) => addStep(root, s) : undefined,
       team: c.mode === 'project' && !isBuild(c) ? { worker: () => workerFor(provider) } : undefined, // one small app is one job
       systemPrompt: () =>
         systemPromptFor({
@@ -1409,6 +1411,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
     const prof = globalCfg().profiles[profName];
     const limit = Math.max(1, Number((globalCfg() as any).parallelPerServer) || (prof?.type === 'tiiny' ? 1 : 2));
     log('info', `turn start · conv ${c.id} · ${c.mode} · ${provider.model}${routed ? ` (auto: ${routed.reason})` : ''}`);
+    if (c.mode === 'project' && c.folder) addStep(c.folder, { kind: 'start', text: userNode.content, model: provider.model, mode: c.permissionMode ?? 'default', chat: c.title, how: routed ? `chosen by Auto: ${routed.reason}` : undefined });
     let retry = false;
     let loadFailed = false;
     let loadNote = '';
@@ -1451,6 +1454,7 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
             if (g.watching) guarded = watchRoot;
             else log('warn', `${watchRoot} has too many files to keep a safety copy: deletions this turn can't be undone`);
             if (g.recovered) announceKept(g.recovered);
+            if (run.status === 'Making a safety copy of the project…') broadcast({ type: 'status', conv: c.id, node: asst.id, text: (run.status = 'Thinking…') });
           } catch (e: any) {
             log('warn', `safety copy of ${watchRoot}: ${e?.message ?? e}`);
           }
@@ -1547,6 +1551,10 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           } catch (e: any) {
             log('warn', `checkpoint of ${watchRoot}: ${e?.message ?? e}`);
           }
+        }
+        if (c.mode === 'project' && c.folder) {
+          if (asst.error) addStep(c.folder, { kind: 'problem', text: asst.error });
+          addStep(c.folder, { kind: 'end', why: run.stopped ? 'stopped by you' : retry ? 'trying again with another model' : asst.error ? 'stopped by a problem' : 'finished', ms: Date.now() - run.startedAt, steps: run.blocks.filter((x) => x.t === 'tool').length, files: [...run.changed] });
         }
         if (retry) starting.add(c.id); // still answering: no second message or delete in between
         if (runs.get(c.id) === run) runs.delete(c.id);
@@ -2416,6 +2424,8 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
           }
           return json(res, 200, { ok: true });
         }
+        case 'GET /api/build-log':
+          return json(res, 200, readLog(folderOf(url.searchParams.get('conv'), url.searchParams.get('project'))));
         case 'GET /api/fs/tree': {
           const root = folderOf(url.searchParams.get('conv'), url.searchParams.get('project'));
           return json(res, 200, { root, files: tree(root) });

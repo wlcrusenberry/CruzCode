@@ -221,7 +221,7 @@ test('lean mode: small models get fewer tools and trimmed old results; big model
   const big = 'x'.repeat(5000);
   const script = (msgs: any[]) => {
     const n = toolResults(msgs).length;
-    return n < 8 ? { calls: [{ name: 'Bash', args: { command: `printf '${big.slice(0, 10)}%.0s' $(seq 1 500)` } }] } : { text: 'done' };
+    return n < 8 ? { calls: [{ name: 'Bash', args: { command: `printf '${big.slice(0, 10)}%.0s' $(seq 1 500); echo step ${n}` } }] } : { text: 'done' };
   };
   const mock = await startMock({ script });
   const small = agentFor(mock.url, 'gemma-4-12b');

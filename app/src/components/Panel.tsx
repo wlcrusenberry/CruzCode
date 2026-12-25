@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import clsx from 'clsx';
 import {
   X, Copy, Check, Download, ChevronLeft, ChevronRight, Code2, Eye, FolderDown, ExternalLink, RotateCw, Folder, FolderOpen, File as FileIcon,
-  ChevronDown, Boxes, FolderTree, Terminal, Wand2, Package, GitBranch, History, ShieldCheck, Database, Rocket,
+  ChevronDown, ScrollText, Boxes, FolderTree, Terminal, Wand2, Package, GitBranch, History, ShieldCheck, Database, Rocket,
 } from 'lucide-react';
 import JSZip from 'jszip';
 import { useStore } from '../store';
@@ -13,6 +13,7 @@ import { api, openPath, reveal, textToBase64, fileToBase64, saveFile } from '../
 import { useArtifacts } from './ChatView';
 import { GitPanel } from './GitPanel';
 import { CheckpointsPanel } from './Checkpoints';
+import { BuildLogPanel } from './BuildLog';
 import { CodeBlock, Markdown } from './Markdown';
 import { Button, Menu, copyText, Spinner, fmtBytes } from './ui';
 import { fileNameFor, langOfPath, slugify } from '../lib/artifacts';
@@ -82,6 +83,7 @@ export function Panel() {
         {isProject && !app && <TabBtn active={tab === 'preview'} onClick={() => setPanel({ tab: 'preview' })} icon={<Eye size={14} />} label="Preview" />}
         {isProject && !app && <TabBtn active={tab === 'git'} onClick={() => setPanel({ tab: 'git' })} icon={<GitBranch size={14} />} label="Git" />}
         {isProject && <TabBtn active={tab === 'checkpoints'} onClick={() => setPanel({ tab: 'checkpoints' })} icon={<History size={14} />} label={app ? 'Undo' : 'Checkpoints'} />}
+        {isProject && <TabBtn active={tab === 'log'} onClick={() => setPanel({ tab: 'log' })} icon={<ScrollText size={14} />} label="Log" />}
         </div>
         <Button variant="ghost" size="iconSm" className="shrink-0" onClick={() => setPanel({ open: false })} title="Close panel">
           <X size={16} />
@@ -97,6 +99,7 @@ export function Panel() {
         {tab === 'preview' && isProject && <LivePreview />}
         {tab === 'git' && isProject && <GitPanel />}
         {tab === 'checkpoints' && isProject && <CheckpointsPanel />}
+        {tab === 'log' && isProject && <BuildLogPanel key={conv!.id} conv={conv!.id} />}
       </div>
     </div>
   );

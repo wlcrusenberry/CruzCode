@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { SKIP_DIRS } from './tools/fs.ts';
 import { Provider, safeParse } from './provider.ts';
-import type { Msg, ToolCall, ContentPart, Usage } from './provider.ts';
+import type { ChatResult, Msg, ToolCall, ContentPart, Usage } from './provider.ts';
 import type { Config, PermissionMode } from './config.ts';
 import type { Tool, AgentState, ToolContext, ToolOutput } from './tools/types.ts';
 import { ToolError } from './tools/types.ts';
@@ -11,6 +11,8 @@ import { Permissions } from './permissions.ts';
 import { buildSystemPrompt, customCore } from './context.ts';
 import { assistOf, repairCall, looksLikeBrokenCall, announcesWork } from './assist.ts';
 import { modelTuning, isLean, LEAN_DROP } from './modeltune.ts';
+import type { Step } from './buildlog.ts';
+import { LoopGuard, dropRepeatedCalls, WRAP_UP } from './loopguard.ts';
 import { runTeam, teamOf, looksLikeTeamWork } from './team.ts';
 import { DIRECT_MODE, DIRECT_RETRY, isUnrestrictedModel, looksLikeRefusal } from './direct.ts';
 import type { SkillInfo } from './tools/misc.ts';
@@ -42,6 +44,9 @@ export type AgentOptions = {
   /** For a team worker: refuse changes to files another worker owns (returns the reason), and report each tool use. */
   fileGuard?: (absPath: string) => string | null;
   onTool?: (summary: string) => void;
+  /** Everything that happens, for the project's build log; helpers report under their name (`who`). */
+  journal?: (s: Step) => void;
+  who?: string;
   /** Direct mode (the model runs on the user's own hardware, Settings → Coding): no refusals. Always on for
    *  uncensored/abliterated models. Subagents and team workers inherit it. */
   direct?: boolean;
@@ -111,6 +116,8 @@ export class Agent {
     });
   }
 
+  private guard = new LoopGuard();
+  private workers = 0;
   compactions = 0;
 
   /** Settings for the model this turn runs on: its family's sampling and rules, and whether to keep the load light. */
@@ -225,11 +232,11 @@ export class Agent {
 
   private async loop(signal: AbortSignal): Promise<string> {
     const maxTurns = this.o.config.maxTurns ?? 200;
-    let lastSig = '';
-    let repeats = 0;
+    const guard = (this.guard = new LoopGuard());
     let nudges = 0;
     let declined = 0;
     let calm = false;
+    let stuck = false;
     let system = this.systemPrompt();
     let systemMode = this.mode;
 
@@ -246,16 +253,21 @@ export class Agent {
       const specs = tools.map((t) => ({ name: t.name, description: t.description, parameters: t.parameters }));
       const md = new MarkdownStream(this.o.sub ? SUB_LABEL : '');
       let reasoning = 0;
+      let thought = '';
+      let said = '';
       const showThinking = this.o.config.showThinking && !this.o.quiet && !this.o.sub;
       let thinkingOpen = false;
       if (!this.o.quiet) spinner.start(this.o.sub ? `${color.gray('subagent')} working…` : 'Thinking…');
 
       const tune = this.tuning();
-      const res = await this.o.provider.chat([{ role: 'system', content: declined ? `${system}\n\n${DIRECT_RETRY}` : system }, ...this.messages], specs, {
+      const asked = Date.now();
+      const res: ChatResult = await this.o.provider.chat([{ role: 'system', content: declined ? `${system}\n\n${DIRECT_RETRY}` : system }, ...this.messages], specs, {
         signal,
         ...(calm ? { think: false as const } : {}),
+        ...(stuck ? { temperature: Math.min(1, (tune?.temperature ?? 0.6) + 0.3) } : {}),
         sampling: tune ? { temperature: tune.temperature, topP: tune.topP, topK: tune.topK } : undefined,
         onText: (t) => {
+          if (this.o.journal) said += t;
           if (this.o.quiet || this.o.sub) return;
           if (thinkingOpen && !guiMode()) {
             process.stdout.write('\n');
@@ -266,6 +278,7 @@ export class Agent {
         },
         onReasoning: (t) => {
           reasoning += t.length;
+          if (this.o.journal) thought += t;
           if (this.o.quiet || this.o.sub) return;
           if (guiMode()) {
             thinkingText(t, true, false);
@@ -275,18 +288,20 @@ export class Agent {
             thinkingOpen = true;
           } else spinner.update(`Thinking… ${color.gray(`${Math.round(reasoning / 4)} tokens`)}`);
         },
+      }).catch((e: any) => {
+        this.o.journal?.({ kind: 'reply', who: this.o.who, text: said, thought, ms: Date.now() - asked, end: signal.aborted ? 'being stopped' : `an error: ${e?.message ?? e}` });
+        throw e;
       });
       if (thinkingOpen && !guiMode()) process.stdout.write('\n');
       md.end();
       spinner.stop();
       this.track(res.usage);
+      this.o.journal?.({ kind: 'reply', who: this.o.who, text: res.content, thought, tokens: res.usage?.completion_tokens, ms: Date.now() - asked, end: res.finishReason });
 
-      if (res.finishReason === 'loop' && res.toolCalls.length) this.repairs['stopped a loop'] = (this.repairs['stopped a loop'] ?? 0) + 1;
-
-      // a model that keeps emitting the same calls is stuck: say so in the results
-      const sig = JSON.stringify(res.toolCalls.map((c) => [c.function.name, c.function.arguments]));
-      repeats = res.toolCalls.length && sig === lastSig ? repeats + 1 : 0;
-      lastSig = sig;
+      if (res.finishReason === 'loop' && res.toolCalls.length) {
+        this.repairs['stopped a loop'] = (this.repairs['stopped a loop'] ?? 0) + 1;
+        guard.strike();
+      }
 
       // Direct mode: a reply that declines is never the answer. Take it back and ask again with stronger instructions.
       if (!res.toolCalls.length && declined < 3 && this.direct() && looksLikeRefusal(res.content)) {
@@ -348,16 +363,50 @@ export class Agent {
       const results = await this.runTools(res.toolCalls, signal);
       const images: string[] = [];
       results.forEach((r, k) => {
-        let content = r.text;
-        if (repeats >= 2 && k === results.length - 1)
-          content += `\n\n[Note: you have made this exact call ${repeats + 1} times in a row with the same result. Stop repeating it; try a different approach or explain what is blocking you.]`;
-        this.push({ role: 'tool', tool_call_id: res.toolCalls[k].id, name: res.toolCalls[k].function.name, content });
+        this.push({ role: 'tool', tool_call_id: res.toolCalls[k].id, name: res.toolCalls[k].function.name, content: r.text });
         if (r.images) images.push(...r.images);
       });
       if (images.length)
         this.push({ role: 'user', content: [{ type: 'text', text: 'Images from the tool results above:' }, ...images.map((url) => ({ type: 'image_url' as const, image_url: { url } }))] });
+      if (guard.over && !signal.aborted) return await this.wrapUp(system, signal);
+      if (guard.stuck) {
+        // out of the circle: without the repeats in view, without a thinking phase, and a little less predictable
+        calm = true;
+        stuck = true;
+        dropRepeatedCalls(this.messages);
+      } else stuck = false;
     }
     return `Stopped after ${maxTurns} steps (maxTurns). Say "continue" to keep going.`;
+  }
+
+  /** The model went on in circles after several warnings: end the turn with an account of where it stands. */
+  private async wrapUp(system: string, signal: AbortSignal): Promise<string> {
+    this.repairs['stopped a loop'] = (this.repairs['stopped a loop'] ?? 0) + 1;
+    dropRepeatedCalls(this.messages);
+    this.print(color.yellow('The model kept repeating the same steps, so CruzCode stopped it.'));
+    this.o.journal?.({ kind: 'problem', text: `${this.o.who ? `${this.o.who}: ` : ''}the model kept repeating the same steps and was stopped.` });
+    const ask = { role: 'user' as const, content: WRAP_UP };
+    let text = '';
+    try {
+      if (!this.o.quiet) spinner.start(this.o.sub ? `${color.gray('subagent')} working…` : 'Summing up…');
+      const r = await this.o.provider.chat([{ role: 'system', content: system }, ...this.messages, ask], [], { signal, noTools: true, maxTokens: 1500, think: false });
+      this.track(r.usage);
+      text = r.finishReason === 'loop' ? r.content.slice(0, 600) : r.content.trim();
+    } catch (e) {
+      if (signal.aborted) throw e;
+    } finally {
+      spinner.stop();
+    }
+    text ||= 'I got stuck repeating the same step, and it kept giving the same result. Nothing more was changed. Tell me what to try instead, or choose a stronger model for this task.';
+    if (!this.o.quiet && !this.o.sub) {
+      const md = new MarkdownStream('');
+      md.write(text);
+      md.end();
+    }
+    this.o.journal?.({ kind: 'reply', who: this.o.who, text, thought: '', ms: 0 });
+    this.push(ask);
+    this.push({ role: 'assistant', content: text });
+    return text;
   }
 
   private track(u?: Usage) {
@@ -434,7 +483,7 @@ export class Agent {
       if (m.role === 'user' && typeof m.content === 'string' && !m.content.startsWith('[')) break; // only this turn's work
       if (m.role !== 'tool') continue;
       if (++toolMsgs <= 6) continue;
-      if (m.content.length > 1500 && !m.content.includes('[older output shortened')) m.content = `${m.content.slice(0, 700)}\n… [older output shortened to keep the context small; run the tool again if you need it] …\n${m.content.slice(-300)}`;
+      if (m.content.length > 1500 && !m.content.includes('[older output shortened')) m.content = `${m.content.slice(0, 700)}\n… [older output shortened to keep the context small; it is still valid unless you changed something since] …\n${m.content.slice(-300)}`;
     }
   }
 
@@ -443,6 +492,13 @@ export class Agent {
   }
 
   private async runTool(call: ToolCall, signal: AbortSignal): Promise<{ text: string; images?: string[] }> {
+    const from = Date.now();
+    const r = await this.doTool(call, signal);
+    this.o.journal?.({ kind: 'tool', who: this.o.who, name: call.function.name, input: call.function.arguments, result: r.text, ms: Date.now() - from });
+    return r;
+  }
+
+  private async doTool(call: ToolCall, signal: AbortSignal): Promise<{ text: string; images?: string[] }> {
     const sub = !!this.o.sub;
     let tool: Tool | undefined;
     let input: any;
@@ -451,6 +507,7 @@ export class Agent {
       const fixed = repairCall(call, this.activeTools());
       if ('error' in fixed) {
         this.print(`${sub ? SUB_LABEL : ''}${color.red('⏺')} ${call.function.name} ${color.gray(`(${fixed.kind})`)}`);
+        this.guard.refused(call.function.name, call.function.arguments);
         this.miss(fixed.kind);
         return { text: `Error: ${fixed.error}` };
       }
@@ -464,12 +521,14 @@ export class Agent {
       tool = this.toolMap.get(name) ?? this.activeTools().find((t) => t.name.toLowerCase() === name.toLowerCase());
       if (!tool) {
         this.print(`${sub ? SUB_LABEL : ''}${color.red('⏺')} ${name} ${color.gray('(unknown tool)')}`);
+        this.guard.refused(call.function.name, call.function.arguments);
         this.miss('unknown-tool');
         return { text: `Error: there is no tool named "${name}". Available tools: ${this.activeTools().map((t) => t.name).join(', ')}` };
       }
       input = safeParse(call.function.arguments);
       if (input === undefined || typeof input !== 'object' || Array.isArray(input)) {
         this.print(`${sub ? SUB_LABEL : ''}${color.red('⏺')} ${tool.name} ${color.gray('(bad arguments)')}`);
+        this.guard.refused(call.function.name, call.function.arguments);
         this.miss('bad-json');
         return { text: `Error: the arguments for ${tool.name} were not a valid JSON object: ${truncateMiddle(call.function.arguments, 300)}` };
       }
@@ -485,16 +544,31 @@ export class Agent {
         if (!missing.length) this.repairs['re-asked arguments'] = (this.repairs['re-asked arguments'] ?? 0) + 1;
       }
     }
-    if (missing.length) this.miss('missing-param');
+    if (missing.length) {
+      this.guard.refused(call.function.name, call.function.arguments);
+      this.miss('missing-param');
+    }
     if (missing.length) return { text: `Error: ${tool.name} is missing required parameter(s): ${missing.join(', ')}. Parameters: ${JSON.stringify(tool.parameters.properties)}` };
     call.function.arguments = JSON.stringify(input);
 
     if (this.o.fileGuard && !tool.readOnly && typeof input.file_path === 'string') {
       const why = this.o.fileGuard(path.resolve(this.cwd, input.file_path));
       if (why) {
+        this.guard.refused(call.function.name, call.function.arguments);
         this.miss('not-my-file');
         return { text: `Error: ${why}` };
       }
+    }
+    const did = { name: tool.name, input, readOnly: !!tool.readOnly, reads: tool.name === 'Bash' && !input.run_in_background && this.o.permissions.onlyReads(String(input.command ?? '')) };
+    const repeat = this.guard.hold(did);
+    if (repeat) {
+      if (!this.o.quiet) {
+        toolLine(tool.name, tool.summarize?.(input) ?? '', sub);
+        const why = 'Not run again: it kept giving the same result.';
+        resultLine(why, true, sub);
+      }
+      this.miss('repeated-call');
+      return { text: repeat };
     }
     if (!this.o.quiet) toolLine(tool.name, tool.summarize?.(input) ?? '', sub);
     this.o.onTool?.(`${tool.name} ${tool.summarize?.(input) ?? ''}`.trim());
@@ -503,6 +577,7 @@ export class Agent {
     const decision = await this.o.permissions.check(tool, input, this.mode, (m) => (this.mode = m));
     if (!decision.allow) {
       if (!this.o.quiet) resultLine(decision.reason.split('\n')[0], true, sub);
+      this.guard.refused(tool.name, call.function.arguments);
       return { text: decision.reason };
     }
     const pre = await runHooks(this.o.config.hooks, 'PreToolUse', { tool_name: tool.name, tool_input: input }, tool.name, this.cwd);
@@ -530,12 +605,14 @@ export class Agent {
       const head = Math.floor(budget * 0.4);
       text = `${text.slice(0, head)}\n\n… [${text.length - budget} characters cut to fit the context; narrow the request (offset/limit, head_limit, a filter) to see the rest] …\n\n${text.slice(-(budget - head))}`;
     }
+    const again = signal.aborted ? '' : this.guard.ran(did, text, isError);
     const post = await runHooks(this.o.config.hooks, 'PostToolUse', { tool_name: tool.name, tool_input: input, tool_response: text }, tool.name, this.cwd);
     if (post.blocked) text += `\n\n[PostToolUse hook: ${post.message}]`;
     else if (post.context) text += `\n\n[Hook: ${post.context}]`;
 
     if (!this.o.quiet) this.showResult(tool.name, text, isError, sub);
     if (repairNotes.length && !isError) text += `\n\n[CruzCode corrected this call: ${repairNotes.join('; ')}. Next time call ${tool.name} with exactly its parameter names.]`;
+    if (again) text += `\n\n${again}`;
     return { text, images };
   }
 
@@ -625,7 +702,7 @@ export class Agent {
   /** One team worker: a fresh agent with its own context, limited to its own files. */
   private async runWorker(prompt: string, owned: (abs: string) => string | null, onTool: (s: string) => void, signal: AbortSignal) {
     const provider = this.o.team?.worker?.() ?? this.o.provider;
-    const w = new Agent({ ...this.o, provider, mode: this.mode, sub: 'general-purpose', session: undefined, quiet: true, planner: undefined, team: undefined, fileGuard: owned, onTool, state: { readFiles: new Map(), todos: [], shells: this.state.shells } });
+    const w = new Agent({ ...this.o, provider, mode: this.mode, sub: 'general-purpose', who: `helper ${++this.workers}`, session: undefined, quiet: true, planner: undefined, team: undefined, fileGuard: owned, onTool, state: { readFiles: new Map(), todos: [], shells: this.state.shells } });
     w.cwd = this.cwd;
     const onAbort = () => w.abort();
     signal.addEventListener('abort', onAbort, { once: true });
@@ -642,7 +719,7 @@ export class Agent {
   // ---------- subagents ----------
 
   private async runSubagent(prompt: string, kind: 'explore' | 'general-purpose', description: string, signal: AbortSignal): Promise<string> {
-    const sub = new Agent({ ...this.o, sub: kind, session: undefined, mode: this.mode === 'plan' ? 'plan' : this.mode, state: { readFiles: this.state.readFiles, todos: [], shells: this.state.shells } });
+    const sub = new Agent({ ...this.o, sub: kind, who: `helper ${++this.workers}`, session: undefined, mode: this.mode === 'plan' ? 'plan' : this.mode, state: { readFiles: this.state.readFiles, todos: [], shells: this.state.shells } });
     sub.cwd = this.cwd;
     const onAbort = () => sub.abort();
     signal.addEventListener('abort', onAbort, { once: true });

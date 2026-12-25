@@ -112,7 +112,7 @@ test('repeated identical calls get a loop warning; bad tool names get a helpful 
       calls++;
       const r = toolResults(msgs);
       if (calls === 1) return { calls: [{ name: 'NoSuchTool', args: {} }] };
-      if (r.at(-1)?.includes('Stop repeating')) return { text: 'ok I will stop' };
+      if (r.at(-1)?.includes('same result as before')) return { text: 'ok I will stop' };
       if (calls > 8) return { text: 'gave up' };
       return { calls: [{ name: 'LS', args: { path: '.' } }] };
     },

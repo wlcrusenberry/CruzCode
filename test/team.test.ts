@@ -125,3 +125,12 @@ test('a task the coordinator does not split runs with one agent; team off skips 
   assert.ok(!mock.requests.slice(n).some((r) => r.response_format), 'no coordinator call when team mode is off');
   mock.close();
 });
+
+test('a maker with its checker is no team, and a checker waits for what it checks', () => {
+  const make = (id: string, f: string) => ({ id, title: `Make ${f}`, instructions: `Make ${f}`, files: [f] });
+  const check = { id: 'c', title: 'Verify', instructions: 'Check that sales.xlsx is right', files: [] };
+  assert.equal(normalizePlan({ split: true, jobs: [make('a', 'sales.xlsx'), check] }, 6), null);
+  const jobs = normalizePlan({ split: true, jobs: [make('a', 'sales.xlsx'), make('b', 'page.html'), check] }, 6)!;
+  assert.deepEqual(jobs.find((j) => j.id === 'c')!.dependsOn, ['a']);
+  assert.equal(waves(jobs)!.length, 2);
+});
