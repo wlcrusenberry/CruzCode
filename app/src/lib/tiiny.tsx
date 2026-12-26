@@ -5,7 +5,7 @@ import { api } from '../api';
 import { useStore } from '../store';
 import { Button, Modal } from '../components/ui';
 import { gb } from '@engine/tiinyview.ts';
-import type { Row } from '@engine/tiinyview.ts';
+import type { Row, TiinyUpdates } from '@engine/tiinyview.ts';
 
 export type Ask = { id: string; name: string; unload: { id: string; name: string }[]; unloaded: number; npuRequired?: number; npuAvailable?: number };
 type Confirm = { profile: string; kind: 'delete' | 'update'; row: Row };
@@ -28,8 +28,26 @@ const failed = (text: string) => {
   useStore.getState().toast(text, 'err');
 };
 
+const count = (n: number) => `${n} model update${n === 1 ? '' : 's'}`;
+/** "0.1.65 for the Tiiny and 2 model updates"; '' when nothing is waiting. */
+export const updateWords = (u: TiinyUpdates) => [u.system?.available ? `version ${u.system.latest ?? ''}`.trim() : '', u.models.length ? count(u.models.length) : ''].filter(Boolean).join(' and ');
+const TOLD = 'cruz.tiinyUpdatesTold';
+/** What the automatic check found: said once for each version or model, not at every start. */
+export function offerTiinyUpdates(all: TiinyUpdates[]) {
+  if (useStore.getState().remote) return;
+  let told: string[] = [];
+  try {
+    told = JSON.parse(localStorage.getItem(TOLD) ?? '[]');
+  } catch {}
+  const keys = (u: TiinyUpdates) => [...(u.system?.available ? [`${u.profile}|${u.system.latest}`] : []), ...u.models.map((m) => `${u.profile}|${m.id}`)];
+  for (const u of all) if (keys(u).some((k) => !told.includes(k))) useStore.getState().toast(`${u.label} has updates: ${updateWords(u)}.`, 'info', { label: 'Show', run: () => openModels() });
+  // only what still waits is remembered, so the next version of the same model is told again
+  localStorage.setItem(TOLD, JSON.stringify(all.flatMap(keys)));
+}
+
 /** Engine events about a Tiiny. True when it was one. */
 export function tiinyEvent(e: any): boolean {
+  if (e.type === 'tiiny-updates') return offerTiinyUpdates(e.updates ?? []), true;
   if (e.type !== 'tiiny') return false;
   if (e.ask && e.profiles?.[0]) set({ ask: { profile: e.profiles[0], ask: e.ask } });
   if (e.note?.kind === 'err') failed(e.note.text);

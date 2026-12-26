@@ -1,6 +1,7 @@
 // Models: what is on the user's Tiiny and what its store offers. Load, unload, download, update and delete, with the
 // downloads and their queue always in view. The Tiiny does the downloading; this page asks the engine how it's going
 // every 2.5 s while it is open and on screen. Everything the device sends is drawn as plain text.
+import { TiinyVersion } from './TiinyUpdates';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import clsx from 'clsx';
@@ -218,6 +219,7 @@ export function ModelsPage() {
           {problem}
         </Banner>
       )}
+      {up && profile && <TiinyVersion key={profile} profile={profile} />}
       {state?.op && (
         <div role="status" className="mt-4 flex items-center gap-2.5 rounded-xl border border-line bg-card px-4 py-2.5 text-[13px] text-fg-2">
           <Spinner size={13} /> {state.op.text}…

@@ -5,6 +5,7 @@ import { exportDiagnostics } from '../lib/diagnostics';
 import { CheckLine } from './ModelCheck';
 import { SafetyCopies } from './Backups';
 import { checkForUpdates } from '../lib/updates';
+import { TiinyUpdateCheck } from './TiinyUpdates';
 import { FEEDBACK_ON } from './ReportProblem';
 import { AdminSettings } from './Admin';
 import { useAdmin } from '../lib/admin';
@@ -1116,6 +1117,7 @@ function Updates() {
           </div>
         </Field>
       )}
+      <TiinyUpdateCheck />
     </div>
   );
 }

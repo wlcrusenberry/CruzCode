@@ -6,14 +6,14 @@ import type { Profile } from './config.ts';
 import type { ModelInfo } from './provider.ts';
 import { route } from './router.ts';
 import type { TaskKind } from './router.ts';
-import { cleanAddress, deviceOf, getCatalog, getDevice, getIcon, getRunning, getStorage, isTiinyName, TiinyError } from './tiiny.ts';
+import { cleanAddress, deviceOf, getCatalog, getDevice, getIcon, getRunning, getStorage, getSystem, isTiinyName, TiinyError } from './tiiny.ts';
 import type { Device } from './tiiny.ts';
 import { mergeModels } from './tiinyview.ts';
 import { createTiinyJobs } from './tiinyjobs.ts';
 import type { JobsDeps, Outcome, Timing } from './tiinyjobs.ts';
 import { CLEARLY, isMaking, needOf, scoreFor, suggest, suits } from './tiinysuggest.ts';
 import type { Need } from './tiinysuggest.ts';
-import type { Row } from './tiinyview.ts';
+import type { Row, TiinyUpdates } from './tiinyview.ts';
 
 export type TiinyDeps = {
   dataDir: string;
@@ -120,6 +120,24 @@ export function tiinyApi(deps: TiinyDeps) {
     return p;
   };
 
+  /** What is waiting on each Tiiny: its own software and its models. Only reads; one that is off says so in `error`. */
+  async function updates(profile?: string): Promise<TiinyUpdates[]> {
+    return Promise.all(
+      devices()
+        .filter((d) => !profile || d.profile === profile)
+        .map(async ({ profile, label, device }) => {
+          const [system, models] = await Promise.all([getSystem(device).then((s) => ({ s, e: '' }), (e) => ({ s: undefined, e: String(e?.message ?? e) })), getDevice(device).catch(() => [])]);
+          return {
+            profile,
+            label,
+            system: system.s,
+            models: models.filter((m) => m.needUpdate && m.presence === 'installed').map((m) => ({ id: m.id, name: m.name ?? m.id.split('/').pop()! })),
+            ...(system.s ? {} : { error: system.e || 'This Tiiny can’t say which version it has. That works from version 0.1.60 on: update it once in the TiinyOS app.' }),
+          };
+        }),
+    );
+  }
+
   /** The chat model last seen loaded on each Tiiny: the one to bring back when a picture model pushed it out. */
   const lastChat = new Map<string, string>();
 
@@ -214,6 +232,7 @@ export function tiinyApi(deps: TiinyDeps) {
     try {
       if (method === 'GET') {
         if (action === 'devices') return ok({ devices: devices().map((d) => ({ profile: d.profile, label: d.label, address: d.device.base })), selected: jobs.selected() ?? null });
+        if (action === 'updates') return ok({ ok: true, updates: await updates(query.get('profile') || undefined) });
         if (action === 'icon') {
           const png = await getIcon(pick(query.get('profile')).device, query.get('id') ?? '');
           return png ? { code: 200, png } : { code: 404, body: { error: 'No icon' } };
@@ -312,5 +331,5 @@ export function tiinyApi(deps: TiinyDeps) {
     }
   }
 
-  return { handle, plan, bringUp, close: jobs.close, devicesChanged: () => (looked.clear(), jobs.devicesChanged()) };
+  return { handle, updates, plan, bringUp, close: jobs.close, devicesChanged: () => (looked.clear(), jobs.devicesChanged()) };
 }

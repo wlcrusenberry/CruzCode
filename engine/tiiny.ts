@@ -2,8 +2,8 @@
 // Every call goes out from here, never from the window, so the key stays in the engine. Errors keep the device's own
 // words, with the key cut out of them in case the device repeats it.
 import type { Profile } from './config.ts';
-import { validId, parseCatalog, parseDevice, parseRunning, parseFit, parseStorage } from './tiinyview.ts';
-import type { StoreModel, DeviceModel, Running, Fit, Storage } from './tiinyview.ts';
+import { validId, parseCatalog, parseDevice, parseRunning, parseFit, parseStorage, parseSystem } from './tiinyview.ts';
+import type { StoreModel, DeviceModel, Running, Fit, Storage, System } from './tiinyview.ts';
 
 /** One Tiiny as the engine talks to it. Never sent to the window: it holds the key. */
 export type Device = { base: string; key: string; headers?: Record<string, string> };
@@ -140,6 +140,19 @@ export const getDevice = async (d: Device): Promise<DeviceModel[]> => parsed(par
 export const getRunning = async (d: Device): Promise<Running> => parsed(parseRunning, await request(d, 'GET', `${V1}/running`, 15_000));
 export const getFit = async (d: Device, id: string): Promise<Fit> => parseFit(await request(d, 'GET', `${V1}/${enc(id)}/unload_candidate`, 30_000));
 export const getStorage = async (d: Device): Promise<Storage> => parsed(parseStorage, await request(d, 'GET', '/api/v1/sys/storage', 5_000));
+/** Its own software version and any update to it. Undefined: this Tiiny is too old to say (before 0.1.60). Only reads. */
+export async function getSystem(d: Device): Promise<System | undefined> {
+  const paths = ['/services/hardware-upgrade/status', '/upgrade/api/v2/versions', '/upgrade/api/v2/device'];
+  const got = await Promise.all(paths.map((p) => request(d, 'GET', p, 20_000).catch((e) => e as Error)));
+  const said = got.map((x) => (x instanceof Error ? undefined : x));
+  const system = parseSystem(said[0], said[1], said[2]);
+  if (system) return system;
+  const bad = got.find((x) => x instanceof TiinyError && x.status !== 404);
+  if (bad) throw bad;
+  const proxy = got.find((x) => x instanceof TiinyError && x.kind === 'proxy');
+  if (proxy) throw proxy;
+  return undefined;
+}
 export const launch = async (d: Device, id: string) => request(d, 'POST', `${V1}/${enc(id)}/launch`, 120_000, { model_id: id });
 export const stop = async (d: Device, id: string) => request(d, 'POST', `${V1}/${enc(id)}/stop`, 120_000);
 export const unloadAll = async (d: Device) => request(d, 'POST', `${V1}/unload_all`, 120_000);

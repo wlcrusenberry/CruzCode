@@ -53,6 +53,9 @@ export async function startFakeTiiny(o: { port?: number; key?: string } = {}) {
     /** false: downloads answer 200, then the row turns to "error" */
     internet: true,
     storeDown: false,
+    /** a version waiting for the Tiiny itself; 'old': one from before 0.1.60, which can't say */
+    system: '' as string,
+    updateServer: true,
     noStorage: false,
     total: 500 * GB,
     used: 100 * GB,
@@ -134,6 +137,12 @@ export async function startFakeTiiny(o: { port?: number; key?: string } = {}) {
       if (sw.picture === 'plain') return json(200, { data: [{ b64_json: Buffer.from('<html>').toString('base64') }] });
       if (sw.picture === 'url') return json(200, { data: [{ url: 'http://inside.device:9/files/made.png' }] });
       return json(200, { created: 1, data: [{ b64_json: PNG.toString('base64') }] });
+    }
+    if (/^\/(services\/hardware-upgrade|upgrade)\//.test(p) && req.method === 'GET' && sw.system !== 'old') {
+      const latest = sw.system || '0.1.64';
+      if (p.endsWith('/status')) return json(200, { error_code: '0', data: { current_version: '0.1.64', available_version: latest, update_available: !!sw.system, upgrade_process: { status: 'SUCCESS' } } });
+      if (p.endsWith('/device')) return json(200, { code: 0, data: { versions: { current: '0.1.64' }, activity: { status: 'idle' }, network: { status: 'online' }, reboot_pending: false, backend_connectivity: [{ kind: 'index', reachable: sw.updateServer }] } });
+      if (p.endsWith('/versions')) return json(200, { code: 0, data: { current_version: '0.1.64', latest, version_selection: { target_versions: sw.system ? [latest] : [] }, versions: [{ info: { version: latest, subtitle: `Service v${latest}`, description: '**Important:** see [Tiiny Help](https://help.tiiny.ai/#/updates).\n- **Faster:** <b>loads</b> models sooner.', required: false } }] } });
     }
     if (p === '/api/v1/sys/storage') return sw.noStorage ? json(500, { detail: 'disk service is off' }) : json(200, { data: { total_bytes: sw.total, used_bytes: sw.used, remaining_bytes: sw.total - sw.used } });
     if (p === '/api/v1/models/online_models') return sw.storeDown ? json(503, { error: 'The store is offline' }) : json(200, catalog);

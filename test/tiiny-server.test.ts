@@ -48,6 +48,25 @@ test('Tiiny routes', async (t) => {
     other.close();
   });
 
+  await t.test('updates: the Tiiny and its models, only by reading', async () => {
+    const n = f.requests.length;
+    let [u] = (await call('/api/tiiny/updates')).updates;
+    assert.deepEqual([u.profile, u.system.current, u.system.available, u.system.notes, u.models.map((m: any) => m.id)], ['My Tiiny', '0.1.64', false, undefined, [TINY]]);
+    f.sw.system = '0.1.65';
+    [u] = (await call('/api/tiiny/updates?profile=My%20Tiiny')).updates;
+    assert.deepEqual([u.system.available, u.system.latest, u.system.subtitle], [true, '0.1.65', 'Service v0.1.65']);
+    assert.equal(u.system.notes, 'Important: see Tiiny Help (https://help.tiiny.ai/#/updates).\n• Faster: <b>loads</b> models sooner.');
+    Object.assign(f.sw, { system: '', updateServer: false });
+    assert.equal((await call('/api/tiiny/updates')).updates[0].system.offline, true, 'not called up to date when it can’t know');
+    f.sw.system = 'old';
+    [u] = (await call('/api/tiiny/updates')).updates;
+    assert.match(u.error, /from version 0\.1\.60 on/);
+    f.sw.locked = true;
+    assert.match((await call('/api/tiiny/updates')).updates[0].error, /locked/);
+    Object.assign(f.sw, { system: '', updateServer: true, locked: false });
+    assert.ok(f.requests.slice(n).every((r) => r.method === 'GET'));
+  });
+
   await t.test('state, store and icon through the engine', async () => {
     const s = await call('/api/tiiny/state');
     assert.deepEqual([s.ok, s.profile, s.npuUsed, s.device.length], [true, 'My Tiiny', 60, 2]);

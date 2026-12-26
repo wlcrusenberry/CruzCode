@@ -609,6 +609,13 @@ export async function startGuiServer(opts: { port?: number; openBrowser?: boolea
   };
   const autoCheck = async () => {
     if (globalCfg().autoUpdate === false) return;
+    void tiiny.updates().then(
+      (all) => {
+        const updates = all.filter((u) => u.system?.available || u.models.length);
+        if (updates.length) broadcast({ type: 'tiiny-updates', updates });
+      },
+      () => {},
+    );
     try {
       const r = await checkForUpdate();
       if (r.update) {

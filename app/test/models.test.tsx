@@ -57,6 +57,26 @@ describe('Models page', () => {
     expect(useTiiny.getState().confirm).toBeNull();
   });
 
+  it('says which version the Tiiny has, and what is new when an update waits', async () => {
+    replies['/api/tiiny/updates'] = { ok: true, updates: [{ profile: 'T', label: 'My Tiiny', system: { current: '0.1.64', available: false }, models: [] }] };
+    await open(state([]));
+    expect(screen.getByText(/has version 0\.1\.64, the latest/)).toBeTruthy();
+    replies['/api/tiiny/updates'] = { ok: true, updates: [{ profile: 'T', label: 'My Tiiny', system: { current: '0.1.64', available: true, latest: '0.1.65', notes: '<b>Faster</b>' }, models: [] }] };
+    fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }));
+    await tick();
+    expect(screen.getByText(/from 0\.1\.64 to 0\.1\.65/)).toBeTruthy();
+    expect(screen.getByText('<b>Faster</b>')).toBeTruthy();
+  });
+  it('tells about an update once, and again when the next one comes', () => {
+    const e = (latest: string) => ({ type: 'tiiny-updates', updates: [{ profile: 'T', label: 'My Tiiny', system: { current: '1', available: true, latest }, models: [{ id: 'a/b', name: 'b' }] }] });
+    const said = () => useStore.getState().toasts.map((t) => t.text);
+    act(() => void tiinyEvent(e('2')));
+    act(() => void tiinyEvent(e('2')));
+    expect(said()).toEqual(['My Tiiny has updates: version 2 and 1 model update.']);
+    act(() => void tiinyEvent(e('3')));
+    expect(said()).toHaveLength(2);
+  });
+
   it('deletes only after a confirmation that names the model and the space', async () => {
     await open(state([{ id: 'q/chat-30b', status: 'downloaded', size: 18 * GB }]));
     fireEvent.click(screen.getByRole('button', { name: 'Delete Chat 30B' }));

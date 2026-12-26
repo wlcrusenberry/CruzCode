@@ -203,6 +203,38 @@ export function parseStorage(raw: any): Storage {
   return { total, used, free };
 }
 
+// ---------- the Tiiny's own software ----------
+
+/** The software on the Tiiny itself (TiinyOS's "service"), and whether a newer one is waiting. */
+export type System = { current: string; available: boolean; latest?: string; subtitle?: string; notes?: string; required?: boolean; busy?: boolean; restart?: boolean; /** it couldn't ask its update server */ offline?: boolean };
+/** One Tiiny's updates: its own and its models'. */
+export type TiinyUpdates = { profile: string; label: string; system?: System; models: { id: string; name: string }[]; /** why the Tiiny's own version isn't known */ error?: string };
+
+/** Notes are written in Markdown; they are shown as plain words, with a link's address beside its name. */
+const plainNotes = (s: string) => s.replace(/\[([^\]\n]*)\]\(([^)\s]*)\)/g, '$1 ($2)').replace(/\*\*|__/g, '').replace(/^#+ +/gm, '').replace(/^[-*] +/gm, '• ').trim().slice(0, 4000);
+/** `status`: what is installed and offered. `versions`: the notes. `device`: whether it can reach its update server. Any may be missing. */
+export function parseSystem(status: any, versions: any, device: any): System | undefined {
+  const s = status?.data;
+  const v = versions?.data;
+  const d = device?.data;
+  const current = str(s?.current_version) ?? str(d?.versions?.current) ?? str(v?.current_version);
+  if (!current) return undefined;
+  const latest = str(s?.available_version) ?? str(v?.latest);
+  // the Tiiny decides whether that is newer; version numbers aren't compared here
+  const targets: unknown[] = Array.isArray(v?.version_selection?.target_versions) ? v.version_selection.target_versions : [];
+  const available = typeof s?.update_available === 'boolean' ? s.update_available : targets.length > 0;
+  const info = (Array.isArray(v?.versions) ? v.versions : []).map((x: any) => x?.info ?? x).find((x: any) => str(x?.version) === latest);
+  const reach = Array.isArray(d?.backend_connectivity) ? d.backend_connectivity : [];
+  return {
+    current,
+    available,
+    ...(available ? { latest, subtitle: str(info?.subtitle), notes: str(info?.description) && plainNotes(info.description), required: info?.required === true || undefined } : {}),
+    busy: (str(d?.activity?.status) ?? 'idle') !== 'idle' || undefined,
+    restart: d?.reboot_pending === true || undefined,
+    offline: d?.network?.status === 'offline' || (reach.length > 0 && reach.every((x: any) => x?.reachable === false)) || undefined,
+  };
+}
+
 // ---------- joining the lists ----------
 
 export const npuUsed = (r: Running) => Math.round(r.running.reduce((n, x) => n + (x.npu ?? 0), 0));
